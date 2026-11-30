@@ -1,6 +1,6 @@
-# TileSmith 3.10 - app specification for building a clone
+# TileSmith 3.11 - app specification for building a clone
 
-Generated 2026-11-20 from TileSmith v3.10 (`app/index.html`). This file describes what the app does, how it looks,
+Generated 2026-11-30 from TileSmith v3.11 (`app/index.html`). This file describes what the app does, how it looks,
 how every feature behaves and the exact numbers and formulas behind it, so another AI model or developer can rebuild it,
 for example as an Android app. Tables of presets, processors, patterns, settings and formats are read from the app
 itself when this file is generated, so they match the version it ships with. Section 15 has notes for Android.
@@ -39,7 +39,7 @@ Mac (Syphon.framework via node-syphon) and video export (via ffmpeg). All settin
 
 Desktop: three columns. Left panel (settings, 350 px), centre (top bar + viewport), right panel (engineering, 310 px).
 Below 900 px wide the columns stack. Colours: dark UI (`--bg`, `--pn` panel, `--ac` teal accent #22a0ac-ish, `--am`
-amber for the version). Header: "TileSmith v3.10" and subtitle "LED Wall Pixel Map & Test Pattern Generator".
+amber for the version). Header: "TileSmith v3.11" and subtitle "LED Wall Pixel Map & Test Pattern Generator".
 
 ### 3.1 Left panel sections and submenus (in order)
 
@@ -548,7 +548,7 @@ up. ROE figures come from the cabinet pages on roevisual.com (per panel, as prin
 | YES TECH MU 2.9 outdoor 500×1000 | 500 | 1000 | 168 | 336 | 2.98 | 12.6 | 350 | 73 |
 | YES TECH MU 3.9 outdoor | 500 | 500 | 128 | 128 | 3.91 | 7.6 | 175 | 73 |
 | YES TECH MU 3.9 outdoor 500×1000 | 500 | 1000 | 128 | 256 | 3.91 | 12.6 | 350 | 73 |
-| YES TECH Xtra 1.9 | 500 | 500 | 256 | 256 | 1.953 | 7.5 | 145 | 73 |
+| YES TECH Xtra 1.9 | 500 | 500 | 256 | 256 | 1.95 | 7.5 | 163 | 73 |
 | YES TECH Xtra 2.6 | 500 | 500 | 192 | 192 | 2.6 | 7.5 | 163 | 73 |
 | YES TECH Xtra 2.9 outdoor | 500 | 500 | 168 | 168 | 2.98 | 7.5 | 175 | 73 |
 | YES TECH Xtra 3.9 outdoor | 500 | 500 | 128 | 128 | 3.91 | 7.5 | 175 | 73 |
@@ -987,7 +987,7 @@ rectangle.
 ## 7. Rendering the canvas
 
 Redraw the whole canvas (opaque, #050608 background) each frame something moves, at most 60 fps (or at the output
-timer's rate while NDI, Spout or Syphon runs); when nothing moves, redraw 4 times a second as a safety net. For each wall:
+timer's rate while NDI, Spout or Syphon runs); when nothing moves, redraw once a second as a safety net (4 times a second while NDI, Spout or Syphon run; hovering the mouse without a button does not count as activity). For each wall:
 
 1. **Lit set**: during a build, the first `inst` pieces of the wall's build order; otherwise all.
 2. **Unlit outlines**: dashed #2a3340 rectangle for each piece not lit yet.
