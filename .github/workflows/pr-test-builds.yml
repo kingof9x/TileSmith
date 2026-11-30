@@ -65,12 +65,18 @@ jobs:
             [ -n "$name" ] || continue
             safe=$(printf '%s' "$name" | tr -c 'A-Za-z0-9._-' '_')
             gh run download "$RUN_ID" -R "$REPO" -n "$name" -D "dl/$safe"
-            count=$(find "dl/$safe" -type f | wc -l)
-            if [ "$count" -eq 1 ]; then
-              f=$(find "dl/$safe" -type f)
-              cp "$f" "upload/$(basename "$f")"
-            elif [ "$count" -gt 1 ]; then
+            # Put every file up on its own (no zip), so the Windows installer, the .dmg and so on download
+            # directly. Running TileSmith-windows-setup.exe from inside a zip can fail with
+            # "NSIS Error: Error launching installer". Only zip when two files would get the same name.
+            dupes=$(find "dl/$safe" -type f -printf '%f\n' | sort | uniq -d)
+            clash=""
+            while IFS= read -r f; do
+              if [ -e "upload/$(basename "$f")" ]; then clash=1; fi
+            done < <(find "dl/$safe" -type f)
+            if [ -n "$dupes" ] || [ -n "$clash" ]; then
               (cd "dl/$safe" && zip -qr "$GITHUB_WORKSPACE/upload/$safe.zip" .)
+            else
+              find "dl/$safe" -type f -exec cp {} upload/ \;
             fi
           done < names.txt
           ls -la upload
@@ -91,6 +97,10 @@ jobs:
           fi
           if compgen -G "upload/*" >/dev/null; then
             gh release upload "$tag" upload/* -R "$REPO" --clobber
+            # Remove files an older build left behind (for example the old windows.zip), so only this build's files show.
+            gh api "repos/$REPO/releases/tags/$tag" --jq '.assets[] | "\(.id) \(.name)"' | while read -r id name; do
+              [ -e "upload/$name" ] || gh api -X DELETE "repos/$REPO/releases/assets/$id"
+            done
           fi
 
       - name: Update the PR comment
