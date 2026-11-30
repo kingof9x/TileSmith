@@ -1,0 +1,14 @@
+# Lower idle CPU (2026-11-30)
+
+Callum: "Is there any further optimization or performance work that can be done to make things use resources more
+efficiently and or use less system resources?"
+- tick(): the still-picture safety-net redraw is once a second instead of 4 times (still 4 times while NDI®, Spout or
+  Syphon run, so their "Save CPU" rate is unchanged).
+- poke(): moving the mouse without a button pressed no longer counts as activity. It used to make the whole wall redraw
+  at 60 fps for 1.2 s whenever the mouse moved anywhere over the window, including the side panels.
+- loop(): naps when nothing moves, nobody is interacting and no output window or recording is running: it checks again
+  every 200 ms with a timer instead of asking for every screen refresh. poke() wakes it at once.
+- Measured in Electron 44 under Xvfb (software GPU), all TileSmith processes, % of one core:
+  idle default 8.3 -> 2.3; mouse over panel 55.6 -> 8.9; 4K 4-wall show idle 27.3 -> 8.2; same with mouse over panel
+  109 -> 13.4. Animations and outputs run as before.
+- Test: manual-src/tests/idle_test.py.

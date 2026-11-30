@@ -1571,7 +1571,8 @@ document.addEventListener('change',e=>{const t=e.target;if(t&&t.matches&&t.match
 // reading pixels back is cheap): background, each wall's test pattern (pat), tile labels and grid, data and power
 // paths, technicians, overlays. vpDraw() then scales M into the on-screen viewport; outDraw() copies it pixel for
 // pixel into full-screen output windows; grabFrame() reads it back (getImageData) for NDI®, Spout / Syphon and video
-// recording. A still picture is redrawn 4 times a second as a safety net and at full rate for 1.2 s after any input.
+// recording. A still picture is redrawn once a second as a safety net (4 times a second while outputs run) and at full rate for 1.2 s after any input
+// (moving the mouse without a button pressed does not count).
 //
 // ENGINEERING. pieces(w) turns a wall into its list of tiles (plain grid, removed tiles, half tiles); everything else is
 // built on it: wst() totals, portPlan() data runs per processor port, powerPlan() power circuits, distro / phase
@@ -6798,9 +6799,11 @@ setInterval(()=>{perfTick();const e=$('#fpsl');if(!e)return;const t=animNow()?' 
 setInterval(()=>{const e=$('#dvdStat');if(!e||!S.dvdOn)return;if(S.dvdLoop){const L=(S.dvdArea=='Whole canvas'?[dvdCanvasSt]:walls.map(w=>DVD_ST.get(w))).filter(x=>x&&x.P);if(!L.length)return;const B=L.reduce((a,x)=>a+x.P.B,0),C=L.reduce((a,x)=>a+x.P.C,0),sp=Math.hypot(L[0].P.vx,L[0].P.vy)/Math.max(1,.25*Math.min(L[0].P.Wr+L[0].P.lw,L[0].P.Hr+L[0].P.lh)),t=`Perfect loop: ${L[0].P.T} s · ${B} bounces · ${C} corner hit${C==1?'':'s'} per loop · speed ${sp.toFixed(1)}×`+(sp>S.dvdSpeed*1.5?' (use a longer loop to slow it down)':'');if(e.textContent!==tr(t))e.textContent=t;return}const[c,b]=dvdStats(),t=`Corner hits: ${c} of ${b} bounces${b?` (${Math.round(c/b*100)}%)`:''}`;if(e.textContent!==tr(t))e.textContent=t},500);
 // ---------- frame clock
 // The master canvas is redrawn at most at the output frame rate (60 fps, or the NDI rate while NDI is on) instead of
-// at the screen's refresh rate, and only while something is moving. A still picture is redrawn 4 times a second
-// as a safety net (late-loading images and fonts), and any mouse, keyboard or settings change redraws at once.
-const poke=()=>{lastAct=performance.now()};
+// at the screen's refresh rate, and only while something is moving. A still picture is redrawn once a second
+// as a safety net (late-loading images and fonts), and any click, drag, keyboard or settings change redraws at once.
+// Just moving the mouse (no button pressed) is ignored: hovering over the panel or the viewport changes nothing on the
+// canvas, and counting it made the whole wall redraw at 60 fps whenever the mouse moved anywhere over the window.
+const poke=e=>{if(e&&e.type=='pointermove'&&!e.buttons)return;lastAct=performance.now();loopWake()};
 ['pointerdown','pointermove','wheel','keydown','input','change'].forEach(ev=>addEventListener(ev,poke,{capture:true,passive:true}));addEventListener('resize',poke);
 const MOVE_PAT=['sweep'];let stepK=-1,stepK2=-1;
 // animNow(): true when something on the canvas is moving (DVD logo, recording, build playing, crew walking, repairs or
@@ -6817,20 +6820,27 @@ function tick(now){if(LOOPREC)return;const dt=Math.min(.1,Math.max(0,(now-lastSt
  T=REC&&REC.ph=='hold'?REC.tf:now/1000;if(REC)recTick();
  // c1 / c2: did a cycling pattern reach its next step this frame (so it needs a redraw even with nothing else moving)?
  const k1=Math.floor(T/STEP_S),c1=k1!==stepK;stepK=k1;const k2=Math.floor(T/TC_STEP),c2=k2!==stepK2||T-k2*TC_STEP>TC_STEP-TC_SLIDE-.02;stepK2=k2;
- // Redraw a canvas only when needed: forced, every 250 ms anyway, while busy or animating, or when a cycle steps.
+ // Redraw a canvas only when needed: forced, once a second anyway (4 times a second while NDI®, Spout or Syphon run,
+ // so their "Save CPU" still picture keeps its rate), while busy or animating, or when a cycle steps.
  // render() then bumps gen (the frame number outputs and grabFrame compare against).
- const per=now-lastRen>=250,fr=forceRen;forceRen=false;let did=false;
+ const per=now-lastRen>=(OC.on?250:1000),fr=forceRen;forceRen=false;let did=false;
  eachCv(()=>{fit_if();step(dt);dvdStep(dt);const need=fr||forceRen||per||busyNow(now)||c1&&walls.some(w=>w.pat=='cycle')||c2&&walls.some(w=>w.pat=='tileshade-cycle');forceRen=false;
   if(need){const a=performance.now();render();ema('render',performance.now()-a);PERF.frames++;gen++;did=true}if(OUTW.size)outDraw(CVS[cc])});
  if(OUTW.size)for(const[k,o]of[...OUTW])if(!CVS.includes(o.c))outClose(k);
  if(did){RG++;lastRen=now}}
 // loop(): requestAnimationFrame loop at up to 60 fps (the output timer takes over while NDI/Spout/Syphon run on
-// desktop).
-function loop(){requestAnimationFrame(loop);try{const now=performance.now();
+// desktop). When nothing moves, nobody is interacting and no output window is open, the loop sleeps: it checks again
+// every LOOP_NAP ms with a plain timer instead of asking for every screen refresh, so an idle window stops producing
+// 60 frames a second for the compositor and GPU. poke() (any click, key, wheel or setting change) wakes it at once.
+const LOOP_NAP=200;let loopNap=0;
+function loopWake(){if(loopNap){clearTimeout(loopNap);loopNap=0;requestAnimationFrame(loop)}}
+function loop(){let idle=false;try{const now=performance.now();
  // When the output clock runs (NDI®/Spout/Syphon) it calls tick itself; otherwise tick here at most 60 times a second.
  if(!OC.on||REC){const F=1000/60;if(now>=nextT-F*.25){tick(now);nextT+=F;if(nextT<now)nextT=now+F}}
  // The on-screen viewport is redrawn only when a new frame exists or the user is interacting (zoom, pan).
- if(RG!==vpGen||now-lastAct<1200){vpDraw();vpGen=RG}}catch(e){console.error(e)}}
+ if(RG!==vpGen||now-lastAct<1200){vpDraw();vpGen=RG}
+ idle=!busyNow(now)&&!forceRen&&!OUTW.size&&!REC&&!LOOPREC}catch(e){console.error(e)}
+ if(idle)loopNap=setTimeout(()=>{loopNap=0;requestAnimationFrame(loop)},LOOP_NAP);else requestAnimationFrame(loop)}
 // SKEY: the browser's localStorage key for the session; SKIP: settings never saved or undone (pictures are kept per wall,
 // play is a run-time switch).
 const SKEY='tilesmith-state-v1',SKIP=['patImg','boxImg','play'];let saveT=null;
