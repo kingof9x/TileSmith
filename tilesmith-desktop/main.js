@@ -82,6 +82,11 @@ app.whenReady().then(() => {
   });
   const changed = () => { if (!w.isDestroyed()) w.webContents.send('ts-displays-changed'); };
   screen.on('display-added', changed); screen.on('display-removed', changed); screen.on('display-metrics-changed', changed);
+  // Tell the page when the window is minimised or hidden. The switches above keep it running at full speed in the
+  // background (needed for NDI®, Spout, Syphon and recording), so the page itself pauses drawing while minimised and
+  // nothing is being sent or recorded.
+  const minimised = (v) => () => { if (!w.isDestroyed()) w.webContents.send('ts-minimized', v); };
+  w.on('minimize', minimised(true)); w.on('hide', minimised(true)); w.on('restore', minimised(false)); w.on('show', minimised(false));
   // closing the main window closes the outputs too
   w.on('closed', () => app.quit());
   w.loadFile('app/index.html');

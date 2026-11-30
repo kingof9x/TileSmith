@@ -1567,8 +1567,8 @@ document.addEventListener('change',e=>{const t=e.target;if(t&&t.matches&&t.match
 //
 // THE FRAME LOOP. loop() runs on requestAnimationFrame; tick() advances time, the build animation (step / stepSim), the
 // DVD logo and tile faults, and calls render() for each canvas when something changed or moves. render() draws the
-// whole output raster at full LED resolution on the hidden master canvas M (context mc, created willReadFrequently so
-// reading pixels back is cheap): background, each wall's test pattern (pat), tile labels and grid, data and power
+// whole output raster at full LED resolution on the hidden master canvas M (context mc; on the graphics card, moved to
+// main memory while NDI®/Spout/Syphon or a recording reads pixels back, see cvSwapCheck()): background, each wall's test pattern (pat), tile labels and grid, data and power
 // paths, technicians, overlays. vpDraw() then scales M into the on-screen viewport; outDraw() copies it pixel for
 // pixel into full-screen output windows; grabFrame() reads it back (getImageData) for NDI®, Spout / Syphon and video
 // recording. A still picture is redrawn once a second as a safety net (4 times a second while outputs run) and at full rate for 1.2 s after any input
@@ -3107,9 +3107,9 @@ let CVS=[],cc=0,CVID=0,CVX=0;
 // build animation, master canvas). Used at start and when a project is opened.
 function cvFromGlobals(name){return{id:++CVID,name:name||'Canvas 1',cw:S.cw,ch:S.ch,walls,cur,sims,loopW,crewNext,M,mc,gen,grabIm,grabGen,dvdSt:dvdCanvasSt,open:false}}
 // cvMake(name, cw, ch, walls, cur): a new canvas record with its own hidden master canvas of cw x ch pixels
-// (willReadFrequently: its pixels are read back for outputs).
+// (kept in main memory only while an output reads its pixels back, see cvSwapCheck()).
 function cvMake(name,cw,ch,wl,c0){const m=document.createElement('canvas');m.width=cw;m.height=ch;
- return{id:++CVID,name,cw,ch,walls:wl,cur:Math.max(0,Math.min(wl.length-1,c0|0)),sims:[],loopW:0,crewNext:0,M:m,mc:m.getContext('2d',{willReadFrequently:true}),gen:0,grabIm:null,grabGen:-1,dvdSt:null,open:false}}
+ return{id:++CVID,name,cw,ch,walls:wl,cur:Math.max(0,Math.min(wl.length-1,c0|0)),sims:[],loopW:0,crewNext:0,M:m,mc:m.getContext('2d',{willReadFrequently:mcRead()}),gen:0,grabIm:null,grabGen:-1,dvdSt:null,open:false}}
 // cvStore(): saves the globals of the canvas being edited back into its record in CVS.
 function cvStore(){const c=CVS[cc];if(!c)return;storeWall();Object.assign(c,{cw:S.cw,ch:S.ch,walls,cur,sims,loopW,crewNext,M,mc,gen,grabIm,grabGen,dvdSt:dvdCanvasSt})}
 // cvLoad(i): makes canvas i the one being edited: copies its record into the globals (S.cw/S.ch, walls, sims, M,
@@ -3242,7 +3242,7 @@ S.cw=Math.max(16,Math.min(8192,Math.max(...walls.map(w=>w.ox+wW(w)))));S.ch=Math
 // half or removed. Clicking selects the wall.
 function wallsUI(){const e=$('#wlist');if(e){const h=walls.map((w,i)=>`<button class="wl" data-wsel="${i}" aria-pressed="${i==cur}"><b>${esc(w.name||'Wall '+(i+1))}</b><span>${pieces(w).lay||pieces(w).ng?`${w.cols}×${w.rows} grid, ${tN(w)} tiles`:`${w.cols}×${w.rows} tiles`}${[pieces(w).nh?pieces(w).nh+' half':'',pieces(w).ng?pieces(w).ng+' removed':''].filter(Boolean).map((t,i,a)=>(i?'':' (')+t+(i==a.length-1?')':', ')).join('')}, ${wW(w)}×${wH(w)} px at ${w.ox}, ${w.oy}. Pattern: ${esc(w.pat)}. Starts ${esc(w.corner.toLowerCase())}, ${esc(w.dir.toLowerCase())}.</span></button>`).join('');if(e.__h!==h){e.innerHTML=h;e.__h=h}}
 document.querySelectorAll('.wn').forEach(x=>x.textContent=walls.length>1?(S.name||'Wall '+(cur+1)):'');const d=document.querySelector('[data-a=wdel]');if(d)d.disabled=walls.length<2}
-const $=s=>document.querySelector(s);let M=document.createElement('canvas'),mc=M.getContext('2d',{willReadFrequently:true});
+const $=s=>document.querySelector(s);let M=document.createElement('canvas'),mc=M.getContext('2d',{willReadFrequently:false});
 // gen counts how many times the master canvas has been redrawn; forceRen asks for one redraw on the next frame
 let gen=0,RG=0,forceRen=true;
 const n=()=>S.cols*S.rows,WW=()=>wW(S),WH=()=>wH(S);
@@ -4609,17 +4609,52 @@ function tFindPick(v){v=String(v||'').trim();if(!v||v=='Custom'||!(Object.hasOwn
 function brandPick(b){const k=Object.keys(P).find(x=>brandOf(x)==b);if(!k)return;S.preset=k;applyPreset();storeWall();showAll();sync()}
 // LYR (layered export): draw only that layer ('bg','pat','grid','lab','data','pow') on a clear canvas; LYW: only that wall
 let LYR=null,LYW=null;const LY=k=>!LYR||LYR==k;
+// ---------- layer cache. While something animates (DVD logo, moving patterns, the build, crew, glitches) the whole
+// canvas is redrawn every frame, but the tile borders, labels, position markers and data / power paths stay the same
+// from frame to frame and are most of the drawing work on a big wall. lay() keeps each of those two groups (A: borders
+// and labels, B: paths) per wall on its own small canvas and copies it in, redrawing it only when its key changes: the
+// settings and walls (as JSON, well under a millisecond), the language, the canvas, the installed tile count (the build)
+// and LAYGEN, which forceRen and a once-a-second refresh bump so late-loading fonts and images still show. When nothing
+// animates the cache is emptied and every group is drawn straight onto the canvas as before.
+const LAYC=new Map();let LAYGEN=0,LAYT=0;const LAYK={W:['W'],AB:['AB'],A:['A','B'],B:['A','B']};
+// mcRF(): whether the canvas being drawn keeps its pixels in main memory (willReadFrequently); a layer must match it, or
+// copying it in means a slow transfer between the graphics card and main memory every frame.
+const mcRF=()=>ctxRF(mc);
+const layRep=(k,v)=>v&&typeof v=='object'&&typeof Node!='undefined'&&v instanceof Node?'img'+(v.__src||'').length:v;
+// lcOn(): the key shared by every wall this frame, or null when the cache is off (still picture, layer export).
+function lcOn(){if(LYR||LYW!=null||!animNow()){if(LAYC.size)LAYC.clear();return null}
+ const now=performance.now();if(now-LAYT>1000){LAYT=now;LAYGEN++}
+ try{return LG+'|'+S.cw+'x'+S.ch+'|'+cc+'|'+LAYGEN+'|'+JSON.stringify(S,layRep)+JSON.stringify(walls,layRep)}catch(e){return null}}
+// wallMoves(w): true when something inside wall w changes from frame to frame (a moving, cycling or scrolling pattern,
+// the DVD logo, tile glitches or a repair), so the wall cannot be copied in whole from the cache.
+function wallMoves(w){return MOVE_PAT.includes(w.pat)||STEP_PAT.includes(w.pat)||scrolls(w)||S.dvdOn||REP.has(w)||!!S.glOn&&glArr(w).length>0}
+// lay(c,w,wi,cnt,fdy,k,need,draw): draws group k of wall w with draw(ctx): from the cache when possible, else straight on c.
+// Groups: W = the whole wall (pattern, borders, labels, paths) when it is finished and still; A (borders, labels and the
+// tile-shade footer) and B (paths), or both as one layer AB when nothing is drawn between them.
+function lay(c,w,wi,cnt,fdy,k,need,draw){const LC=c===mc?render.LC:null;if(!LC||fdy||!need){draw(c);return}
+ const m=Math.max(w.tw,w.th),x0=Math.max(0,Math.floor(w.ox-m)),y0=Math.max(0,Math.floor(w.oy-m)),x1=Math.min(S.cw,Math.ceil(w.ox+wW(w)+m)),y1=Math.min(S.ch,Math.ceil(w.oy+wH(w)+m));
+ if(x1<=x0||y1<=y0){draw(c);return}
+ let e=LAYC.get(w);if(!e){if(LAYC.size>64)LAYC.clear();e={};LAYC.set(w,e)}
+ // a wall keeps only the layers it uses now (W, or AB, or A and B), and all layers together stay under twice the canvas's
+ // own pixels; past that the group is drawn straight onto the canvas instead (bigger walls simply cache less).
+ for(const q of Object.keys(e))if(!LAYK[k].includes(q))delete e[q];
+ if(!e[k]){let px=0;LAYC.forEach(v=>Object.values(v).forEach(g=>px+=g.cv.width*g.cv.height));if(px+(x1-x0)*(y1-y0)>2*S.cw*S.ch){draw(c);return}}
+ const key=LC+'|'+wi+'|'+cnt+'|'+x0+','+y0+','+x1+','+y1;let g=e[k];
+ if(!g||g.key!==key){if(!g||g.cv.width!==x1-x0||g.cv.height!==y1-y0||g.rf!==mcRF()){const cv=document.createElement('canvas'),rf=mcRF();cv.width=x1-x0;cv.height=y1-y0;g=e[k]={cv,rf,cx:cv.getContext('2d',{willReadFrequently:rf})}}
+  const cx=g.cx;cx.setTransform(1,0,0,1,0,0);cx.clearRect(0,0,g.cv.width,g.cv.height);cx.save();cx.translate(-x0,-y0);draw(cx);cx.restore();g.key=key}
+ c.drawImage(g.cv,x0,y0)}
 // render(): Draws the whole master canvas (the output raster) for one frame: walls, patterns, overlays, data/power
 // paths, technicians, lock sparkles.
-function render(){CIDF=null;const c=mc,W=S.cw,H=S.ch,multi=walls.length>1,PLAN=S.showData&&procOn()?portPlan():[],PPL=S.showPow&&pdOn()?powerPlan():[];
+function render(){CIDF=null;const c=mc,W=S.cw,H=S.ch,multi=walls.length>1,PLAN=S.showData&&procOn()?portPlan():[],PPL=S.showPow&&pdOn()?powerPlan():[];render.LC=lcOn();
 // Background first (or a clear canvas when exporting one layer). During the blank intro of a build recording nothing else is drawn.
 if(LY('bg')){c.fillStyle='#050608';c.fillRect(0,0,W,H)}else c.clearRect(0,0,W,H);if(REC&&REC.ph=='blank'||LYR=='bg')return;
 const busy=[];
 // Each wall in turn. sm = its build simulation (how many tiles are installed so far), PW = its tile list from pieces()
 // (cached), inst = the keys of the tiles already installed, which are the only ones drawn lit.
 walls.forEach((w,wi)=>{if(LYW!=null&&wi!=LYW)return;const sm=sims[wi]||{done:true,inst:0,sp:[]},PW=pieces(w),N=PW.list.length,tw=w.tw,th=w.th,ox=w.ox,oy=w.oy,cnt=sm.done?N:Math.min(N,sm.inst),inst=new Set;
+ const body=c=>{const cB=c;
  const plain=!PW.lay&&!PW.ng,CC=e=>{const p=pieceOf(w,e);return p?[ox+p.x+p.w/2,oy+p.y+p.h/2,p]:null},lit=e=>{const p=pieceOf(w,e);return!!p&&inst.has(p.key)},
-  litClip=()=>{c.beginPath();if(cnt>=N&&plain)c.rect(ox,oy,wW(w),wH(w));else PW.list.forEach(p=>{if(inst.has(p.key))c.rect(ox+p.x,oy+p.y,p.w,p.h)});c.clip()};
+  litClip=(c=cB)=>{c.beginPath();if(cnt>=N&&plain)c.rect(ox,oy,wW(w),wH(w));else PW.list.forEach(p=>{if(inst.has(p.key))c.rect(ox+p.x,oy+p.y,p.w,p.h)});c.clip()};
  // The first cnt tiles of the build order (PW.seq) are installed.
  for(let k=0;k<cnt;k++)inst.add(PW.seq[k].key);
  // While the wall is still being built, tiles not yet installed show as dashed outlines.
@@ -4629,6 +4664,9 @@ walls.forEach((w,wi)=>{if(LYW!=null&&wi!=LYW)return;const sm=sims[wi]||{done:tru
  // The test pattern, clipped to the installed tiles so it appears tile by tile during the build.
  if(cnt>0&&LY('pat')){c.save();litClip();c.translate(ox,oy);pat(c,w,wW(w),wH(w));dvdDraw(c,w);c.restore()}
  const fs=Math.max(8,Math.min(tw/9,th/7)),bt=S.bt,pn=Math.max(4,bt*2);
+ // Tile borders, labels and position markers, then (below) the data and power paths: drawn straight onto the canvas,
+ // or, while something animates, kept as two ready-made layers per wall and only redrawn when the design changes (lay()).
+ const fA=c=>{
  // what the tile position markers must stay clear of: the tile label stack, the wall's text boxes and the footer band
  c.save();const PL=posLabel(c,w);c.restore();
  const CID=w.pat=='cabinet IDs';let TP=null;if(S.tpos&&!CID&&LY('lab')){const nL=(S.ids?1:0)+(S.addr?1:0)+(S.mm?1:0),sh=isShade(w.pat);c.save();
@@ -4647,8 +4685,8 @@ walls.forEach((w,wi)=>{if(LYW!=null&&wi!=LYW)return;const sm=sims[wi]||{done:tru
   if(TP){const nL=TP.nL,lab=nL?[th/2-1.1*fs-fs/2,th/2-1.1*fs+1.1*fs*(nL-1)+fs/2]:null,z=tposSize(c,tw,th,w.rows-r,cc+1);
    tposDraw(c,x,y,tw,th,w.rows-r,cc+1,tposTop(R.x,R.y,tw,th,z,lab,TP.boxes,TP.foot,R.y+th>=wH(w)-.5))}});
  if(PL&&inst.has(PL.p.key)&&LY('lab')){c.save();c.font=`500 ${PL.f}px sans-serif`;c.fillStyle='rgba(0,0,0,.62)';c.fillRect(ox+PL.x,oy+PL.y,PL.w,PL.h);c.fillStyle='#fff';c.textAlign='left';c.textBaseline='middle';c.fillText(PL.t,ox+PL.x+PL.f*.25,oy+PL.y+PL.h/2,PL.w-PL.f*.4);c.restore()}
- if(cnt>0&&isShade(w.pat)&&!scrolls(w)&&LY('lab')){c.save();litClip();c.translate(ox,oy);shadeFooter(c,w,wW(w),wH(w));c.restore()}
- if(LY('pat'))glDraw(c,w,wi,inst,ox,oy);
+ if(cnt>0&&isShade(w.pat)&&!scrolls(w)&&LY('lab')){c.save();litClip(c);c.translate(ox,oy);shadeFooter(c,w,wW(w),wH(w));c.restore()}};
+ const fB=c=>{
 // where the paths run: through the tile centres, or, when a wall shows both, data left of centre and power right of
  // centre and a little lower, so runs along a row do not sit on top of each other (and stay clear of the tile IDs)
  const CAB=cabOn(),both=(PLAN[wi]||[]).length>0&&(PPL[wi]||[]).length>0,DP=e=>{const[x,y,R]=CC(e);return[x-(both?R.w*.2:0),y]},PP=e=>{const[x,y,R]=CC(e);return both?[x+R.w*.2,y+R.h*.2]:[x,y]};
@@ -4677,7 +4715,14 @@ walls.forEach((w,wi)=>{if(LYW!=null&&wi!=LYW)return;const sm=sims[wi]||{done:tru
     c.fillStyle='#111';c.strokeStyle=col;c.lineWidth=Math.max(2,R1/5);c.beginPath();c.roundRect(x0,y-R1*.75,bw,R1*1.5,R1*.35);c.fill();c.stroke();
     c.fillStyle=col;bolt(c,x0+pad+bW/2,y,R1*1.05);c.textAlign='left';c.textBaseline='middle';c.fillText(lab,x0+pad+bW+gap,y+R1*.05);if(CAB)cabTag(c,x,y+R1*1.45,cFmt(cToU(cRunM(w,E0,1))),col,R1*.75)}
    c.restore()})}
- if(fdy)c.restore();
+ };
+ // With no tile glitch or repair on this wall nothing is drawn between the two groups, so they share one layer (AB).
+ const needB=(S.showData&&procOn()&&(PLAN[wi]||[]).length>0)||(PPL[wi]||[]).length>0;
+ if(!REP.has(w)&&!glList(w).length)lay(c,w,wi,cnt,fdy,'AB',true,c=>{fA(c);fB(c)});
+ else{lay(c,w,wi,cnt,fdy,'A',true,fA);if(LY('pat'))glDraw(c,w,wi,inst,ox,oy);lay(c,w,wi,cnt,fdy,'B',needB,fB)}
+ if(fdy)c.restore();};
+ // A finished wall whose picture does not move this frame is copied in whole from the layer cache (see lay()).
+ lay(c,w,wi,cnt,flyDy(w,sm),'W',sm.done&&!wallMoves(w),body);
  if(!sm.done&&sm.ph!='wait')busy.push(wi);
 });
 if(LYR)return;
@@ -6101,7 +6146,20 @@ const PERF={render:0,read:0,send:0,frames:0,t0:performance.now(),fps:0},ema=(k,v
 // perfTick(): once a second turns the frame counter PERF.frames into frames per second (PERF.fps) for the status bar.
 function perfTick(){const now=performance.now(),dt=(now-PERF.t0)/1000;if(dt>=1){PERF.fps=Math.round(PERF.frames/dt);PERF.frames=0;PERF.t0=now}}
 // tell the desktop app when NDI® output or a recording is running, so the system does not nap or throttle it
-function outSync(){const on=!!nd||!!shOut||!!REC||!!LOOPREC;if(on===outSync.v)return;outSync.v=on;if(DESK)try{require('electron').ipcRenderer.send('output-active',on)}catch(e){}}
+// Where the master canvases keep their pixels. Drawn on the graphics card (the browser's default) they are fast to draw
+// and to show on screen, but slow to read back; kept in main memory (willReadFrequently) reading back is cheap but every
+// frame has to be copied up to the graphics card to be shown. Only NDI®, Spout / Syphon, the desktop video recording and
+// the loop video export read pixels back every frame (grabFrame / getImageData), so the canvases live on the graphics
+// card the rest of the time and move to main memory only while one of those runs. A phone recording (MediaRecorder,
+// kind 'mr') captures the canvas element itself, so the canvases are never swapped while it runs.
+const mcRead=()=>!!(nd||shOut||LOOPREC||REC&&REC.kind!='mr'),ctxRF=x=>!!(x&&x.getContextAttributes&&x.getContextAttributes().willReadFrequently);
+// cvSwapCheck(): gives every master canvas the right kind for mcRead(): a new canvas element of the same size with the
+// old picture copied in. Called by outSync() whenever an output or recording starts or stops.
+function cvSwapCheck(){if(REC&&REC.kind=='mr')return;if(CVX){setTimeout(cvSwapCheck,0);return}const rf=mcRead();
+ const fresh=m=>{const n=document.createElement('canvas');n.width=m.width;n.height=m.height;const x=n.getContext('2d',{willReadFrequently:rf});x.drawImage(m,0,0);return[n,x]};
+ if(ctxRF(mc)!==rf){[M,mc]=fresh(M);grabIm=null;grabGen=-1;forceRen=true}
+ CVS.forEach((c,i)=>{if(i===cc){c.M=M;c.mc=mc;c.grabIm=grabIm;c.grabGen=grabGen;return}if(ctxRF(c.mc)!==rf){[c.M,c.mc]=fresh(c.M);c.grabIm=null;c.grabGen=-1;forceRen=true}})}
+function outSync(){cvSwapCheck();const on=!!nd||!!shOut||!!REC||!!LOOPREC;if(on===outSync.v)return;outSync.v=on;if(DESK)try{require('electron').ipcRenderer.send('output-active',on)}catch(e){}}
 // ndiOwn(fs, path): looks for the NDI® runtime library shipped inside TileSmith (resources/ndi, or bin/ndi in a source
 // checkout). Returns its path or null.
 function ndiOwn(fs,path){const N0=MAC?'libndi.dylib':LIN?'libndi.so.6':'Processing.NDI.Lib.x64.dll',c=[];if(process.resourcesPath)c.push(path.join(process.resourcesPath,'ndi',N0));
@@ -6823,7 +6881,7 @@ function tick(now){if(LOOPREC)return;const dt=Math.min(.1,Math.max(0,(now-lastSt
  // Redraw a canvas only when needed: forced, once a second anyway (4 times a second while NDI®, Spout or Syphon run,
  // so their "Save CPU" still picture keeps its rate), while busy or animating, or when a cycle steps.
  // render() then bumps gen (the frame number outputs and grabFrame compare against).
- const per=now-lastRen>=(OC.on?250:1000),fr=forceRen;forceRen=false;let did=false;
+ const per=now-lastRen>=(OC.on?250:1000),fr=forceRen;if(fr)LAYGEN++;forceRen=false;let did=false;
  eachCv(()=>{fit_if();step(dt);dvdStep(dt);const need=fr||forceRen||per||busyNow(now)||c1&&walls.some(w=>w.pat=='cycle')||c2&&walls.some(w=>w.pat=='tileshade-cycle');forceRen=false;
   if(need){const a=performance.now();render();ema('render',performance.now()-a);PERF.frames++;gen++;did=true}if(OUTW.size)outDraw(CVS[cc])});
  if(OUTW.size)for(const[k,o]of[...OUTW])if(!CVS.includes(o.c))outClose(k);
@@ -6834,7 +6892,13 @@ function tick(now){if(LOOPREC)return;const dt=Math.min(.1,Math.max(0,(now-lastSt
 // 60 frames a second for the compositor and GPU. poke() (any click, key, wheel or setting change) wakes it at once.
 const LOOP_NAP=200;let loopNap=0;
 function loopWake(){if(loopNap){clearTimeout(loopNap);loopNap=0;requestAnimationFrame(loop)}}
-function loop(){let idle=false;try{const now=performance.now();
+// WMIN: the desktop window is minimised or hidden (main.js sends 'ts-minimized'). main.js keeps the page at full speed in
+// the background for the outputs, so while minimised with no NDI®, Spout / Syphon, output window or recording running,
+// the loop draws nothing at all and only checks once a second. Animations pause and carry on when the window returns.
+let WMIN=false;const outsNeed=()=>!!(nd||shOut||REC||LOOPREC||VQ||OUTW.size);
+if(DESK)try{require('electron').ipcRenderer.on('ts-minimized',(e,v)=>{WMIN=!!v;if(!WMIN){forceRen=true;lastStep=performance.now();loopWake()}})}catch(e){}
+function loop(){if(WMIN&&!outsNeed()){loopNap=setTimeout(()=>{loopNap=0;requestAnimationFrame(loop)},1000);return}
+ let idle=false;try{const now=performance.now();
  // When the output clock runs (NDI®/Spout/Syphon) it calls tick itself; otherwise tick here at most 60 times a second.
  if(!OC.on||REC){const F=1000/60;if(now>=nextT-F*.25){tick(now);nextT+=F;if(nextT<now)nextT=now+F}}
  // The on-screen viewport is redrawn only when a new frame exists or the user is interacting (zoom, pan).
