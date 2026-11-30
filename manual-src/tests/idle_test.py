@@ -1,5 +1,7 @@
 # Idle CPU: a still picture is redrawn about once a second, hovering the mouse (no button) does not redraw the wall,
-# the frame loop naps when nothing happens, and a click or forced redraw still shows at once.
+# the frame loop naps when nothing happens, and a click or forced redraw still shows at once. While something animates,
+# walls, labels and paths drawn from the layer cache match drawing them directly, and the master canvases move to main
+# memory only while something reads their pixels back.
 from _paths import TS_APP_URL
 import asyncio
 from playwright.async_api import async_playwright
@@ -28,6 +30,24 @@ async def main():
         chk('a forced redraw shows within 0.3 s while napping', r >= 1, r)
         await pg.evaluate("()=>{S.play=true;document.querySelector('[data-a=bldgo]').click()}"); await pg.wait_for_timeout(500); await c(); await pg.wait_for_timeout(1000); r, f = await c()
         chk('an animation still runs at full rate', r >= 40, r)
+        # layer cache: a 4K show with labels and wiring, one moving wall; the cached frame matches a directly drawn one
+        r = await pg.evaluate("""()=>{S.cw=3840;S.ch=2160;S.cols=20;S.rows=10;S.ox=0;S.oy=0;S.tpos=true;S.addr=true;storeWall();
+          for(let i=1;i<4;i++){addWall(false);S.cols=20;S.rows=10;S.ox=(i%2)*1920;S.oy=Math.floor(i/2)*1080;storeWall()}
+          S.proc='NovaStar VX1000 Pro';applySpec();S.showData=true;distAct('dadd');S.showPow=true;storeWall();
+          walls.forEach((w,i)=>w.pat=i==2?'sweep':'tileshade');loadWall(cur);sync();fit_if();return 1}""")
+        await pg.wait_for_timeout(1500)
+        for setup, name in (('', 'one moving wall'), ('S.dvdOn=true;', 'DVD logo on every wall')):
+            r = await pg.evaluate("""(setup)=>{eval(setup);LAYGEN++;render();T+=.4;render();const kinds=[...LAYC.values()].map(e=>Object.keys(e).join('+'));
+              const W=M.width,H=M.height,a=mc.getImageData(0,0,W,H).data,o=lcOn;lcOn=()=>null;render();const b=mc.getImageData(0,0,W,H).data;lcOn=o;
+              let d=0,mx=0;for(let i=0;i<a.length;i++){const x=Math.abs(a[i]-b[i]);if(x){d++;if(x>mx)mx=x}}return{kinds,d:d/a.length,mx}}""", setup)
+            chk('layer cache in use (' + name + ')', sum(1 for k in r['kinds'] if k) >= 3, r['kinds'])
+            chk('cached frame matches a direct one (' + name + ')', (r['d'] < 0.01 or r['mx'] <= 4) and r['mx'] <= 32, r)  # rounding where see-through labels are blended
+        await pg.evaluate("()=>{S.dvdOn=false;walls[2].pat='tileshade';sync()}"); await pg.wait_for_timeout(600)
+        chk('cache emptied when nothing moves', await pg.evaluate("()=>{render();return LAYC.size}") == 0, '')
+        # master canvas: graphics card normally, main memory only while pixels are read back (a loop video export here)
+        r = await pg.evaluate("""()=>{const px=()=>Array.from(mc.getImageData(100,100,1,1).data).join(),r={gpu:!ctxRF(mc),p0:px()};
+          LOOPREC={cancel:false};cvSwapCheck();r.read=ctxRF(mc)&&CVS.every(c=>ctxRF(c.mc))&&CVS[cc].M===M;r.p1=px();LOOPREC=null;cvSwapCheck();r.back=!ctxRF(mc);return r}""")
+        chk('canvas moves to main memory only while read back, picture kept', r['gpu'] and r['read'] and r['back'] and r['p0'] == r['p1'], r)
         chk('no page errors', not errs, errs)
         await b.close()
     print('ALL OK' if ok else 'FAILED')

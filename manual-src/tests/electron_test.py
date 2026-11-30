@@ -4,6 +4,8 @@ SKIPPED and exits 0.
   windows.js       an output window on a display draws the canvas; a blank print window works; window.open of a web
                    address is refused and a clicked web link does not take over the app window (both go to the browser)
   update_digest.js Update now installs only a download whose SHA-256 matches the digest GitHub lists for the release file
+  minimise.js      while the window is minimised and nothing is sent or recorded, an animation stops drawing; it draws
+                   again when the window comes back (and keeps drawing while an output or export runs)
   autosave.js      a damaged state.json is kept as state.json.unreadable-<time>, the app starts fresh and says so, and
                    the next autosave writes a complete state.json"""
 import json, os, shutil, subprocess, sys, tempfile
@@ -35,6 +37,9 @@ def main():
     chk('does not match' in r.get('bad', {}).get('msg', '') and r['bad']['sent'] == 0, 'a download with the wrong SHA-256 is not installed')
     chk(r.get('good', {}).get('sent') == [['ts-update-run', '/bin/sh']] if sys.platform.startswith('linux') else r.get('good'), 'a matching download is installed')
     chk(r.get('none', {}).get('sent') == 1, 'a release without a digest still installs')
+    r = run('minimise.js') or {}; print(r)
+    chk(r.get('shown', 0) >= 30 and r.get('minimised', 99) <= 1 and r.get('back', 0) >= 30, 'a minimised window stops drawing and starts again when shown')
+    chk(r.get('minimisedExport') is True, 'while an output or export runs, a minimised window keeps going')
     cfg = tempfile.mkdtemp(); os.makedirs(os.path.join(cfg, 'TileSmith'))
     open(os.path.join(cfg, 'TileSmith', 'state.json'), 'w').write('{"S":{"cols":5},"walls":[{"cols":')
     r = run('autosave.js', {'XDG_CONFIG_HOME': cfg, 'APPDATA': cfg}) or {}; print(r)
