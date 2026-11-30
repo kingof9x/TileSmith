@@ -1,6 +1,6 @@
-# TileSmith 3.11 - app specification for building a clone
+# TileSmith 3.12 - app specification for building a clone
 
-Generated 2026-11-30 from TileSmith v3.11 (`app/index.html`). This file describes what the app does, how it looks,
+Generated 2026-11-30 from TileSmith v3.12 (`app/index.html`). This file describes what the app does, how it looks,
 how every feature behaves and the exact numbers and formulas behind it, so another AI model or developer can rebuild it,
 for example as an Android app. Tables of presets, processors, patterns, settings and formats are read from the app
 itself when this file is generated, so they match the version it ships with. Section 15 has notes for Android.
@@ -39,7 +39,7 @@ Mac (Syphon.framework via node-syphon) and video export (via ffmpeg). All settin
 
 Desktop: three columns. Left panel (settings, 350 px), centre (top bar + viewport), right panel (engineering, 310 px).
 Below 900 px wide the columns stack. Colours: dark UI (`--bg`, `--pn` panel, `--ac` teal accent #22a0ac-ish, `--am`
-amber for the version). Header: "TileSmith v3.11" and subtitle "LED Wall Pixel Map & Test Pattern Generator".
+amber for the version). Header: "TileSmith v3.12" and subtitle "LED Wall Pixel Map & Test Pattern Generator".
 
 ### 3.1 Left panel sections and submenus (in order)
 
@@ -987,7 +987,7 @@ rectangle.
 ## 7. Rendering the canvas
 
 Redraw the whole canvas (opaque, #050608 background) each frame something moves, at most 60 fps (or at the output
-timer's rate while NDI, Spout or Syphon runs); when nothing moves, redraw once a second as a safety net (4 times a second while NDI, Spout or Syphon run; hovering the mouse without a button does not count as activity). For each wall:
+timer's rate while NDI, Spout or Syphon runs); when nothing moves, redraw once a second as a safety net (4 times a second while NDI, Spout or Syphon run; hovering the mouse without a button does not count as activity; while something moves, finished still walls and the borders, labels and wiring paths of every wall are cached as layers and copied in, so only what moves is drawn; the master canvas lives on the GPU and moves to CPU memory only while NDI, Spout/Syphon or a recording reads its pixels; a minimised desktop window with no output running draws nothing). For each wall:
 
 1. **Lit set**: during a build, the first `inst` pieces of the wall's build order; otherwise all.
 2. **Unlit outlines**: dashed #2a3340 rectangle for each piece not lit yet.
