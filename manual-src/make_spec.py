@@ -506,7 +506,7 @@ rectangle.
 ## 7. Rendering the canvas
 
 Redraw the whole canvas (opaque, #050608 background) each frame something moves, at most 60 fps (or at the output
-timer's rate while NDI, Spout or Syphon runs); when nothing moves, redraw 4 times a second as a safety net. For each wall:
+timer's rate while NDI, Spout or Syphon runs); when nothing moves, redraw once a second as a safety net (4 times a second while NDI, Spout or Syphon run; hovering the mouse without a button does not count as activity). For each wall:
 
 1. **Lit set**: during a build, the first `inst` pieces of the wall's build order; otherwise all.
 2. **Unlit outlines**: dashed #2a3340 rectangle for each piece not lit yet.

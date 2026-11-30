@@ -588,7 +588,7 @@ toCv(e) = [(e.x - V.x) / V.z,
 
 <span class="k">function</span> tick(now) {
   <span class="k">const</span> dt = (now - lastStep) / <span class="n">1000</span>;  <span class="c">// seconds since last</span>
-  <span class="k">const</span> per = now - lastRen &gt;= <span class="n">250</span>;   <span class="c">// 4× a second anyway</span>
+  <span class="k">const</span> per = now - lastRen &gt;= <span class="n">1000</span>;  <span class="c">// once a second anyway</span>
   eachCv(() =&gt; {                       <span class="c">// every canvas</span>
     step(dt);                          <span class="c">// move the crew</span>
     dvdStep(dt);                       <span class="c">// move the DVD logo</span>
@@ -615,7 +615,7 @@ toCv(e) = [(e.x - V.x) / V.z,
     <ol class="walk">
       <li><b>requestAnimationFrame</b> is the browser's "call me before the next screen refresh". Calling it again at the top of <code>loop</code> keeps it going forever.</li>
       <li><b>tick</b> does the work: it moves every animation forward by <code>dt</code> seconds (so speed is the same at 30 or 60 fps), then decides whether to redraw.</li>
-      <li>It redraws if something forced it (<code>forceRen</code>, set when a setting or image changes), if 250 ms have passed, if you touched the app in the last 1.2 s, or if <code>animNow()</code> finds anything moving.</li>
+      <li>It redraws if something forced it (<code>forceRen</code>, set when a setting or image changes), if a second has passed (a quarter second while NDI® or Spout runs), if you clicked, dragged, typed or changed a setting in the last 1.2 s (just moving the mouse does not count), or if <code>animNow()</code> finds anything moving.</li>
       <li>Every redraw bumps a counter, <code>gen</code>. Outputs remember the last <code>gen</code> they sent, so a still picture is never read or sent twice (part 15).</li>
       <li>While NDI® or Spout is running, a separate output timer calls <code>tick</code> instead, at exactly the output's frame rate, even when the window is hidden (browsers slow down hidden tabs; <code>main.js</code> turns that off).</li>
     </ol>
