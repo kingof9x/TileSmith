@@ -4,6 +4,24 @@ Every program file attached to a TileSmith release is uploaded to [VirusTotal](h
 
 TileSmith is not code-signed, and a few engines now and then flag an unsigned Electron app by mistake (a false positive). The source code is public, so you can see exactly what was built. The manuals and the app spec are documents and are not scanned.
 
+## v3.11
+
+Scanned 2026-11-30 21:09 UTC.
+
+| File | Result | SHA-256 |
+|---|---|---|
+| TileSmith-android.apk | [0 / 66 engines flag it](https://www.virustotal.com/gui/file/60d3ec00dad71840e59c046337c877e78e5455822dc5a1e4b27a669d145e5139) | `60d3ec00dad71840e59c046337c877e78e5455822dc5a1e4b27a669d145e5139` |
+| TileSmith-linux-x64.AppImage | [0 / 63 engines flag it](https://www.virustotal.com/gui/file/112072ddd1acf78ecc3af8ce4d13e37b8c397c1df74305725e97284a4342150e) | `112072ddd1acf78ecc3af8ce4d13e37b8c397c1df74305725e97284a4342150e` |
+| TileSmith-linux-x64.deb | [0 / 55 engines flag it](https://www.virustotal.com/gui/file/5486e7601944d55e668c27ab6e25c3f42f52c782ec7b66e6cadacfaf0a23916b) | `5486e7601944d55e668c27ab6e25c3f42f52c782ec7b66e6cadacfaf0a23916b` |
+| TileSmith-linux-x64.flatpak | [0 / 60 engines flag it](https://www.virustotal.com/gui/file/15ea24a9068e0d42ecf7dfa158fdb073c7b07d6afa31a44a984722042cc7a97b) | `15ea24a9068e0d42ecf7dfa158fdb073c7b07d6afa31a44a984722042cc7a97b` |
+| TileSmith-linux-x64.pacman | [0 / 60 engines flag it](https://www.virustotal.com/gui/file/9fe6e73213c876985035ed07fbc5126fc577afac9aa8320e8766e572e39e0fb1) | `9fe6e73213c876985035ed07fbc5126fc577afac9aa8320e8766e572e39e0fb1` |
+| TileSmith-linux-x64.rpm | [0 / 61 engines flag it](https://www.virustotal.com/gui/file/c695a3bff1863b139eb0bc7c8f5bf077050eb7ff80e4dcaeb225a27d0e3a0e36) | `c695a3bff1863b139eb0bc7c8f5bf077050eb7ff80e4dcaeb225a27d0e3a0e36` |
+| TileSmith-linux-x64.snap | [0 / 60 engines flag it](https://www.virustotal.com/gui/file/fa09fc76aeebfafcbf0d75889432fdf9f1c9bc7f9fb2f1f3728a0ae967ce63ed) | `fa09fc76aeebfafcbf0d75889432fdf9f1c9bc7f9fb2f1f3728a0ae967ce63ed` |
+| TileSmith-mac-universal.dmg | [0 / 61 engines flag it](https://www.virustotal.com/gui/file/a0e04e3c869c2f7731a57294bb5cf309e2ded20c5c172f4c744eaaea0a556405) | `a0e04e3c869c2f7731a57294bb5cf309e2ded20c5c172f4c744eaaea0a556405` |
+| TileSmith-mac-universal.pkg | [0 / 61 engines flag it](https://www.virustotal.com/gui/file/cc444deb696875ef3f025f4b47da99a3f6440d5455122836a342159ba4e2e757) | `cc444deb696875ef3f025f4b47da99a3f6440d5455122836a342159ba4e2e757` |
+| TileSmith-windows-portable.exe | [0 / 62 engines flag it](https://www.virustotal.com/gui/file/9ee513596bb748c79364cc83e2e4029f02308a78df4291d8b1d0c141413432f1) | `9ee513596bb748c79364cc83e2e4029f02308a78df4291d8b1d0c141413432f1` |
+| TileSmith-windows-setup.exe | [0 / 65 engines flag it](https://www.virustotal.com/gui/file/e24298074f3f4f4a12c718e8279cafa743ab7cedbf8fef3be4ea7d102bdfcbd3) | `e24298074f3f4f4a12c718e8279cafa743ab7cedbf8fef3be4ea7d102bdfcbd3` |
+
 ## v3.10
 
 Scanned 2026-11-20 02:37 UTC.
