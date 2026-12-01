@@ -1478,6 +1478,12 @@ const TR={
 "Part of a name, e.g. AR3.9":["Parte del nombre, p. ej. AR3.9","Parte do nome, ex.: AR3.9","Teil eines Namens, z. B. AR3.9","Partie d’un nom, p. ex. AR3.9","名称的一部分，例如 AR3.9","名前の一部（例: AR3.9）","이름 일부, 예: AR3.9","Parte di un nome, es. AR3.9","Deel van een naam, bijv. AR3.9"],
 "Source":["Fuente","Fonte","Quelle","Source","来源","出典","출처","Fonte","Bron"],
 "Custom · your tile":["Personalizado · tu panel","Personalizado · seu gabinete","Eigene · dein Panel","Personnalisé · votre dalle","自定义 · 你的箱体","カスタム · 独自パネル","사용자 지정 · 내 캐비닛","Personalizzato · il tuo pannello","Eigen · je panel"],
+// Undo
+"Crew face picture":["Foto de la cara del técnico","Foto do rosto do técnico","Gesichtsfoto des Technikers","Photo du visage du technicien","技术员脸部照片","スタッフの顔写真","크루 얼굴 사진","Foto del volto del tecnico","Gezichtsfoto van de technicus"],
+"Pattern picture":["Imagen del patrón","Imagem do padrão","Musterbild","Image du motif","图案图片","パターン画像","패턴 이미지","Immagine del pattern","Patroonafbeelding"],
+"Screensaver picture":["Imagen del salvapantallas","Imagem do protetor de tela","Bildschirmschoner-Bild","Image de l’économiseur d’écran","屏保图片","スクリーンセーバー画像","화면 보호기 이미지","Immagine del salvaschermo","Schermbeveiligingsafbeelding"],
+"Vest logo picture":["Logo del chaleco","Logo do colete","Westen-Logo","Logo du gilet","背心标志图片","ベストのロゴ画像","조끼 로고 이미지","Logo del gilet","Hesjelogo"],
+"Wall logo picture":["Logo de la pantalla","Logo do painel","Wand-Logo","Logo du mur","屏体标志图片","ウォールのロゴ画像","월 로고 이미지","Logo della parete","Wandlogo"],
 // Updates
 "Updates":["Actualizaciones", "Atualizações", "Updates", "Mises à jour", "更新", "アップデート", "업데이트", "Aggiornamenti", "Updates"],
 "Check for updates":["Buscar actualizaciones", "Verificar atualizações", "Nach Updates suchen", "Rechercher des mises à jour", "检查更新", "アップデートを確認", "업데이트 확인", "Cerca aggiornamenti", "Controleren op updates"],
@@ -3609,12 +3615,12 @@ if(t.id=='cvName'){if(CVS[cc])CVS[cc].name=t.value.replace(/\s+/g,' ').slice(0,4
 if(t.dataset&&t.dataset.brand){brandPick(t.value);return}
 if(t.id=='tFind'){if(!e.inputType||e.inputType=='insertReplacementText')tFindPick(t.value);return}
 if(t.id=='opf'){const f=t.files[0];t.value='';if(f)openProjectAsk(f);return}
-if(t.id=='dvdf'){const f=t.files[0];if(f)loadImgFile(f,1024,'image/png',im=>{im.__id=++imgId;dvdImg=im;S.dvdSrc='Uploaded image';sync();saveSoon()});return}
-if(t.id=='bxf'){const f=t.files[0];if(f)loadImgFile(f,2048,'image/png',im=>{im.__id=++imgId;S.boxImg=im;S.boxMode='Logo';storeWall();sync();saveSoon()});return}
-if(t.id=='pf'){const f=t.files[0];if(f)loadImgFile(f,8192,'image/png',im=>{im.__id=++imgId;S.patImg=im;S.pat='custom';sync();saveSoon()});return}
-if(t.dataset.face!==undefined){const f=t.files[0],ix=+t.dataset.face;if(f)loadImgFile(f,256,'image/jpeg',im=>{crew[ix][2]=im;crewUI();saveSoon()});return}
+if(t.id=='dvdf'){const f=t.files[0];if(f)loadImgFile(f,1024,'image/png',im=>{im.__id=++imgId;dvdImg=im;S.dvdSrc='Uploaded image';sync();saveSoon();unCheck('Screensaver picture')});return}
+if(t.id=='bxf'){const f=t.files[0];if(f)loadImgFile(f,2048,'image/png',im=>{im.__id=++imgId;S.boxImg=im;S.boxMode='Logo';storeWall();sync();saveSoon();unCheck('Wall logo picture')});return}
+if(t.id=='pf'){const f=t.files[0];if(f)loadImgFile(f,8192,'image/png',im=>{im.__id=++imgId;S.patImg=im;S.pat='custom';sync();saveSoon();unCheck('Pattern picture')});return}
+if(t.dataset.face!==undefined){const f=t.files[0],ix=+t.dataset.face;if(f)loadImgFile(f,256,'image/jpeg',im=>{crew[ix][2]=im;crewUI();saveSoon();unCheck('Crew face picture')});return}
 if(t.dataset.c){crew[t.dataset.c][t.dataset.f]=t.value;if(t.dataset.f=='4'){crewUI();saveSoon()}return}
-if(t.id=='lf'){const f=t.files[0];if(f)loadImgFile(f,512,'image/png',im=>{logoImg=im;saveSoon()});return}
+if(t.id=='lf'){const f=t.files[0];if(f)loadImgFile(f,512,'image/png',im=>{logoImg=im;saveSoon();unCheck('Vest logo picture')});return}
 if(t.dataset&&(t.dataset.zn!=null||t.dataset.zc!=null||t.dataset.zw!=null||t.dataset.zg!=null)){zInput(t);return}
 if(t.dataset&&t.dataset.dk){const i=+t.dataset.di,d=S.dists&&S.dists[i];if(!d)return;let v=t.value;if(t.dataset.dk=='map'){v=v.toUpperCase().replace(/[^ABC]/g,'');if(v.length!=6)return}if(t.type=='number'){if(v===''||!isFinite(+v))return;v=+v}d[t.dataset.dk]=v;S.dists[i]=dsSan(d,i);sync();return}
 if(t.id=='shA'||t.id=='shB'||t.id=='shC')return;
@@ -6017,7 +6023,7 @@ function outOpen(c,id){const d=DISP.find(x=>String(x.id)===String(id));if(!d||!c
  const B=d.full||d.bounds,win=window.open('about:blank','tsout:'+String(d.id).replace(/[^\w#-]/g,'_')+':'+c.id,`popup,left=${B.x},top=${B.y},width=${B.width},height=${B.height}`);if(!win){toast(DESK?'Could not open the output window.':'The browser blocked the output window. Allow pop-ups for TileSmith and try again.',6000);return}
  const doc=win.document;doc.title='TileSmith output: '+c.name;doc.body.style.cssText='margin:0;background:#000;overflow:hidden;cursor:none';const cv=doc.createElement('canvas');cv.style.cssText='position:fixed;left:0;top:0;image-rendering:pixelated';doc.body.appendChild(cv);
  if(!DESK){const fb=doc.createElement('button');fb.textContent='Click to fill this display';fb.style.cssText='position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);z-index:2;font:600 22px sans-serif;padding:18px 28px;border-radius:12px;border:2px solid #fff;background:#0b6f86;color:#fff;cursor:pointer';fb.onclick=()=>{try{const q=doc.documentElement.requestFullscreen(d.web?{screen:d.web}:undefined);if(q&&q.catch)q.catch(()=>{})}catch(e){}fb.remove();doc.body.style.cursor='none'};doc.body.style.cursor='default';doc.body.appendChild(fb);try{win.moveTo(B.x,B.y);win.resizeTo(B.width,B.height)}catch(e){}}
- const o={c,win,cv,x:cv.getContext('2d',{alpha:false}),d,g:-1,dpr:0};win.addEventListener('keydown',e=>{if(e.key=='Escape'){outClose(k);cvUI()}});
+ const o={c,win,cv,x:cv.getContext('2d',{alpha:false}),d,g:-1,dpr:0};win.addEventListener('keydown',e=>{if(e.key=='Escape'){outClose(k);cvUI()}else unKeys(e)});
  win.addEventListener('beforeunload',()=>{if(OUTW.get(k)===o){OUTW.delete(k);setTimeout(cvUI)}});OUTW.set(k,o);
  [0,200,800].forEach(t=>setTimeout(()=>outDraw(c,true),t));setTimeout(outUI);toast(`${c.name} is on ${dispName(d,DISP.indexOf(d))}. Press Esc on that display to close it.`,5000)}
 // outClose(k): closes output window k (a display id) and forgets it in OUTW, then refreshes the Output panel.
@@ -6949,11 +6955,12 @@ function unRestore(sn){UN.busy=true;try{for(const k in sn.S)if(!SKIP.includes(k)
  loadWall(sn.cur);halfEdit=false;goneEdit=false;wiring=false;pwiring=false;drag=null;showAll();crewUI();sync();fit_if();saveSoon()}finally{UN.busy=false}}
 // unBase(): takes the current design as the base the next edit is compared with.
 function unBase(){UN.last=unSnap();UN.key=unKey(UN.last);UN.lbl='';UN.t=0}
-// called after an edit: record it as one undo step (typing in the same box within 1.5 s counts as one step)
+// called after an edit: record it as one undo step (more edits to the same box within 1.5 s, such as typing a number
+// one digit at a time, count as one step that keeps the newest label)
 function unCheck(label){if(UN.busy||!UN.last)return;const sn=unSnap(),k=unKey(sn);
  if(k===UN.key){UN.last.cur=sn.cur;return}
- const now=Date.now();if(!(label===UN.lbl&&now-UN.t<1500&&UN.st.length)){UN.st.push({label:label||'Change',snap:UN.last});if(UN.st.length>UN.MAX)UN.st.shift()}
- UN.rd=[];UN.last=sn;UN.key=k;UN.lbl=label;UN.t=now;unUI()}
+ const now=Date.now(),g=String(label||'').split(' → ')[0];if(g===UN.lbl&&now-UN.t<1500&&UN.st.length)UN.st[UN.st.length-1].label=label||'Change';else{UN.st.push({label:label||'Change',snap:UN.last});if(UN.st.length>UN.MAX)UN.st.shift()}
+ UN.rd=[];UN.last=sn;UN.key=k;UN.lbl=g;UN.t=now;unUI()}
 // unUndo(n): undoes n steps (the Undo menu can jump several), pushing each onto the redo list, and says what was
 // undone.
 function unUndo(n){let last='';n=n||1;while(n-->0&&UN.st.length){const e=UN.st.pop();UN.rd.push({label:e.label,snap:unSnap()});unRestore(e.snap);last=e.label}
@@ -6972,8 +6979,25 @@ function unLabel(e){const t=e.target;if(!t||!t.closest)return'Change';const k=t.
 ['input','change','click'].forEach(ev=>document.addEventListener(ev,e=>{if(ev=='click'&&e.target.closest&&e.target.closest('[data-a=undo],[data-a=redo],[data-a=undom]'))return;const l=unLabel(e);setTimeout(()=>unCheck(l),0)}));
 vp.addEventListener('pointerdown',()=>{UN.dm=drag?drag.mode:''});
 document.addEventListener('pointerup',e=>{const m=UN.dm;UN.dm='';if(!m||m=='pan')return;const nm=S.name||'wall',l=m=='wall'?'Moved '+nm:m=='half'?'Marked half tiles':m=='gone'?'Removed or restored tiles':m=='glk'?'Picked faulty tiles':m=='wire'?(pwiring?'Wired power':'Wired data'):'Edit';setTimeout(()=>unCheck(l),0)});
-addEventListener('keydown',e=>{const t=e.target,tx=t&&(t.tagName=='TEXTAREA'||t.tagName=='INPUT'&&/^(text|number|search|email|url|tel|password)$/.test(t.type));if(tx||!(e.ctrlKey||e.metaKey)||e.altKey)return;const k=e.key.toLowerCase();
- if(k=='z'&&!e.shiftKey){e.preventDefault();unUndo(1)}else if(k=='y'||k=='z'&&e.shiftKey){e.preventDefault();unRedo()}});
+// Ctrl+Z / Cmd+Z undoes and Ctrl+Y, Ctrl+Shift+Z or Cmd+Shift+Z redoes from anywhere in the app: the panels, the
+// canvas, the top bar and the output windows. In a text or number box the box's own undo is used only while what was
+// typed there has not changed the design (a search box, the bug report text); typing that changed the design is
+// undone like any other change. While the bug report is open, Ctrl+Z takes back the last pen stroke instead.
+const unTx=t=>!!t&&(t.tagName=='TEXTAREA'||t.tagName=='INPUT'&&/^(text|number|search|email|url|tel|password)$/.test(t.type)||!!t.isContentEditable);
+document.addEventListener('focusin',e=>{const t=e.target;if(unTx(t)){t.__uk=UN.key;t.__ty=0;t.__nu=0}});
+document.addEventListener('input',e=>{const t=e.target;if(unTx(t)&&!/^history/.test(e.inputType||''))t.__ty=1},true);
+// unKeys(e): the keyboard shortcut handler; returns true when it used the key.
+function unKeys(e){if(!(e.ctrlKey||e.metaKey)||e.altKey)return false;const k=(e.key||'').toLowerCase(),redo=k=='y'||k=='z'&&e.shiftKey;if(k!='z'&&k!='y')return false;
+ const br=$('#bugrpt');if(br&&br.classList.contains('on')){if(unTx(e.target))return false;e.preventDefault();if(!redo&&bugStrokes.length){bugStrokes.pop();bugRedraw()}return true}
+ if(document.querySelector('#newc,#openp'))return false;
+ const t=e.target&&e.target.ownerDocument===document?document.activeElement:null;
+ if(unTx(t)){if(t.__uk===undefined){t.__uk=UN.key;t.__ty=0;t.__nu=0}
+  // the box's own undo: nothing typed here has changed the design yet
+  if(t.__uk===UN.key){if(!redo&&t.__ty){t.__nu++;return false}if(redo&&t.__nu>0){t.__nu--;return false}}
+  if(redo?!UN.rd.length:!UN.st.length)return false;
+  e.preventDefault();t.blur();redo?unRedo():unUndo(1);if(t.isConnected){t.focus();t.__uk=UN.key;t.__ty=0;t.__nu=0}return true}
+ e.preventDefault();redo?unRedo():unUndo(1);return true}
+addEventListener('keydown',unKeys);
 // ---------- New Project: everything back to a fresh start (asks first; Undo brings it back)
 function newCanvasAsk(){let o=$('#newc');if(o)o.remove();o=document.createElement('div');o.id='newc';o.style.cssText='position:fixed;inset:0;z-index:99998;background:rgba(0,0,0,.6);display:flex;align-items:center;justify-content:center';
  o.innerHTML='<div role="dialog" aria-modal="true" aria-label="New Project" style="background:var(--pn,#1c1c1c);color:var(--tx,#eee);border:1px solid #555;border-radius:10px;padding:18px;max-width:420px;margin:16px"><h3 style="margin:0 0 8px">Start a new project?</h3><p style="margin:0 0 14px;font-size:14px">This erases every wall, wiring, half tile, pattern and setting (including output, label and video options) and starts from a blank canvas. You can bring it back with Undo.</p><div class="row" style="justify-content:flex-end"><button data-n="0">Cancel</button><button data-n="1" style="border-color:#e5484d;color:#e5484d">Erase everything</button></div></div>';
