@@ -395,10 +395,15 @@ goes to the output.
   (S_DEF); the canvas also refits when the window resizes. Undo menu (top bar, "Undo (n) v"): a snapshot of the whole design (all
   settings except images and play state, every wall's keys, the selected wall, crew and logos) is compared after every
   input/change/click and at the end of a wall/marking/wiring drag; if it differs the previous snapshot is pushed as a step
-  named after the control ("Columns -> 9", "Add wall", "Moved LED Wall", "Marked half tiles"). Typing in one box within 1.5 s
-  is one step. Up to 20 steps; the menu lists them newest first and picking step n restores the state before it (n undos);
-  a Redo item appears on top after an undo. Ctrl/Cmd+Z undoes, Ctrl/Cmd+Y or Ctrl/Cmd+Shift+Z redoes (not while typing in a
-  text or number box). Selecting a wall, panning/zooming, playing and exporting are not steps. New Project is one step.
+  named after the control ("Columns -> 9", "Add wall", "Moved LED Wall", "Marked half tiles"). Edits to one box within 1.5 s
+  are one step, named after the newest value. A picture (pattern, wall logo, screensaver, crew face, vest logo) is one step
+  once it has loaded. Up to 20 steps; the menu lists them newest first and picking step n restores the state before it (n undos);
+  a Redo item appears on top after an undo. Ctrl/Cmd+Z undoes, Ctrl/Cmd+Y or Ctrl/Cmd+Shift+Z redoes, from anywhere: the
+  panels, the canvas, the top bar and output windows. In a focused text or number box the box's own undo is used only while
+  what was typed there has not changed the design yet (a search box, typing not yet applied); otherwise the design is undone
+  and the box shows the restored value. While the bug report is open, Ctrl/Cmd+Z takes back the last pen stroke. Not in
+  the New Project / Open project questions. Selecting a wall, panning/zooming, playing and exporting are not steps. New
+  Project is one step.
 - Editing modes (one at a time): manual data wiring, manual power wiring, Mark half tiles, Remove tiles. In these modes
   the cursor is a crosshair over the selected wall and drags edit instead of moving the wall. While Remove tiles or
   Mark half tiles is on, empty spots of the selected wall show a red dashed outline with an X (viewport only).

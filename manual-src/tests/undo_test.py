@@ -1,4 +1,5 @@
-"""Undo/redo (20 steps, menu, Ctrl+Z), centre/show-all buttons, New Project. Prints ALL OK."""
+"""Undo/redo (20 steps, menu, Ctrl+Z), centre/show-all buttons, New Project, and Ctrl+Z from anywhere: a focused number
+or text box, a search box (its own undo), the bug report (pen strokes), an output window, picture uploads. Prints ALL OK."""
 import os
 from _paths import TS_APP_URL, TS_DESK
 import asyncio, json
@@ -58,6 +59,44 @@ async def main():
         r = await ev("()=>({walls:walls.length,cols:S.cols,pat:S.pat,ndi:S.ndiName,last:UN.st[UN.st.length-1].label})"); print('NEW', r); ok = ok and bool(r['walls'] == 1 and r['cols'] == 6 and r['ndi'] == 'TileSmith-LED-Out' and r['last'] == 'New Project')
         await pg.keyboard.press('Control+z'); await pg.wait_for_timeout(300)
         r = await ev("()=>({walls:walls.length,cols:walls[0].cols,ndi:S.ndiName})"); print('NEW UNDO', r); ok = ok and bool(r['walls'] == 2 and r['ndi'] == 'MyNdi')
+        # Ctrl+Z from anywhere (2026-12-01)
+        await ev("()=>{S.cols=6;S.rows=4;sync();UN.st=[];UN.rd=[];unBase()}")
+        await pg.evaluate("()=>document.querySelectorAll('#left details,.subd').forEach(d=>d.open=true)")
+        cols = pg.locator('input[data-k=cols]').first; rows = pg.locator('input[data-k=rows]').first
+        # typed but not applied yet: the box's own undo
+        await cols.click(); await cols.press('Control+a'); await pg.keyboard.type('12'); await pg.keyboard.press('Control+z'); await pg.wait_for_timeout(150)
+        r = await ev("()=>({v:document.querySelector('input[data-k=cols]').value,st:UN.st.length,cols:S.cols})"); print('BOX OWN UNDO', r); ok = ok and bool(r['v'] == '6' and r['st'] == 0)
+        # applied with Enter, still focused: undoes the change and the box shows it
+        await cols.press('Control+a'); await pg.keyboard.type('9'); await pg.keyboard.press('Enter'); await pg.wait_for_timeout(150)
+        await pg.keyboard.press('Control+z'); await pg.wait_for_timeout(150)
+        r = await ev("()=>({v:document.querySelector('input[data-k=cols]').value,cols:S.cols,f:document.activeElement.dataset.k,rd:UN.rd.length})"); print('FOCUSED BOX', r); ok = ok and bool(r['v'] == '6' and r['cols'] == 6 and r['f'] == 'cols' and r['rd'] == 1)
+        await pg.keyboard.press('Control+Shift+z'); await pg.wait_for_timeout(150)
+        r = await ev("()=>S.cols"); print('FOCUSED REDO', r); ok = ok and bool(r == 9)
+        # focus in another box without typing: Ctrl+Z still undoes the last change
+        await rows.click(); await pg.keyboard.press('Control+z'); await pg.wait_for_timeout(150)
+        r = await ev("()=>S.cols"); print('OTHER BOX', r); ok = ok and bool(r == 6)
+        # a search box keeps its own undo and never touches the design
+        n = await ev("()=>UN.st.length+'/'+UN.rd.length")
+        await pg.click('#tFind'); await pg.keyboard.type('roe'); await pg.keyboard.press('Control+z'); await pg.wait_for_timeout(150)
+        r = await ev("()=>[document.querySelector('#tFind').value,UN.st.length+'/'+UN.rd.length]"); print('SEARCH', r); ok = ok and bool(r == ['', n])
+        await ev("()=>document.activeElement.blur()")
+        # picture upload: one step once it has loaded
+        import base64, tempfile
+        png = os.path.join(tempfile.mkdtemp(), 'red.png'); open(png, 'wb').write(base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg=='))
+        await pg.set_input_files('#pf', png); await pg.wait_for_timeout(500)
+        r = await ev("()=>({pat:S.pat,top:UN.st[UN.st.length-1].label})"); print('PICTURE', r); ok = ok and bool(r == {'pat': 'custom', 'top': 'Pattern picture'})
+        await pg.mouse.click(700, 880); await pg.keyboard.press('Control+z'); await pg.wait_for_timeout(150)
+        r = await ev("()=>S.pat"); print('PICTURE UNDO', r); ok = ok and bool(r != 'custom')
+        # an output window forwards Ctrl+Z (its key events come from another document)
+        await ev("()=>{S.cols=8;sync();unCheck('c8')}")
+        r = await ev("()=>{const d=document.implementation.createHTMLDocument('o');unKeys({ctrlKey:true,key:'z',target:d.body,preventDefault(){}});return S.cols}"); print('OUTPUT WINDOW', r); ok = ok and bool(r == 6)
+        # bug report open: Ctrl+Z takes back a pen stroke, not a design change
+        n = await ev("()=>UN.st.length")
+        await ev("()=>showBugReport()"); await pg.wait_for_timeout(600)
+        await ev("()=>{bugStrokes.push({c:'#f00',w:4,p:[[1,1],[5,5]]});document.activeElement.blur()}")
+        await pg.keyboard.press('Control+z'); await pg.wait_for_timeout(150)
+        r = await ev("()=>[bugStrokes.length,UN.st.length]"); print('BUG REPORT', r); ok = ok and bool(r == [0, n])
+        await ev("()=>hideBugReport()")
         print('errors', errs); ok = ok and bool(not errs)
         await b.close()
     print('ALL OK' if ok else 'PROBLEMS')
