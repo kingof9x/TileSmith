@@ -52,5 +52,8 @@ If you reuse that code under the GPL, replace the technician's artwork and name 
 - Pixel crew style and Wiring animation (app/index.html): the pixel look, sparkle, lightning and fire follow pixelfx,
   (c) 2026 patch-gg, MIT licence (https://github.com/patch-gg/pixelfx), whose lightning and fire adapt Sprite Fusion's
   open-source pixel art VFX, (c) 2026 Hugo Duprez, MIT licence (https://www.spritefusion.com/pixel-art-vfx).
+- Pixel shading (Sculpted and Splat-painted, app/index.html): the idea of lighting 3D shapes, snapping them to a pixel
+  palette ramp with dithering and painting with splats follows pixel-splats, (c) 2026 patch-gg, Apache-2.0 licence
+  (https://github.com/patch-gg/pixel-splats). The TileSmith code is written from scratch; no pixel-splats code is copied.
 
 Each third-party component keeps its own licence and copyright.

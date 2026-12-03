@@ -12,7 +12,7 @@ def chk(c, msg):
     print(('PASS ' if c else 'FAIL ') + msg); ok = ok and bool(c)
 async def main():
     async with async_playwright() as p:
-        b = await p.chromium.launch(**({'executable_path': os.environ['CHROME']} if os.environ.get('CHROME') else {}))
+        b = await p.chromium.launch(args=['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'], **({'executable_path': os.environ['CHROME']} if os.environ.get('CHROME') else {}))
         pg = await b.new_page(viewport={'width': 1500, 'height': 900}); errs = []
         pg.on('pageerror', lambda e: errs.append(str(e)))
         await pg.goto(TS_APP_URL); await pg.evaluate("()=>localStorage.clear()"); await pg.reload(); await pg.wait_for_timeout(800)
@@ -56,6 +56,29 @@ async def main():
         chk(await ev("()=>walls.some(w=>REP.has(w))"), 'Fix glitch repair running')
         for t in [3, 6, 9]:
             await ev("(t)=>{walls.forEach(w=>{const R=REP.get(w);if(R)R.t=t});render()}", t); await shot(f'pixel-fix-{t}')
+        # Pixel shading and Pixel detail: only offered for Pixel, each look draws differently, high detail stays quick
+        r = await ev("()=>({o:[...document.querySelector('[data-k=pxShade]').options].map(o=>o.value),v:getComputedStyle(document.querySelector('[data-k=pxDetail]').closest('label')).display})")
+        chk(r['o'] == ['Flat', 'Sculpted', 'Splat-painted'], f"Pixel shading choices {r['o']}"); chk(r['v'] != 'none', 'Pixel detail shown for Pixel')
+        await ev("()=>{walls.forEach(w=>REP.delete(w));S.cols=4;S.rows=2;storeWall();sync();eachCv(()=>reset());S.play=true}"); await pg.wait_for_timeout(2500)
+        await ev("()=>{S.play=false}")
+        frames = {}
+        for sh in ['Flat', 'Sculpted', 'Splat-painted']:
+            for det in [56, 200]:
+                ms = await ev("([s,d])=>{S.pxShade=s;S.pxDetail=d;sync();render();const t0=performance.now();for(let i=0;i<5;i++)render();return (performance.now()-t0)/5}", [sh, det])
+                frames[(sh, det)] = await ev("()=>M.toDataURL()"); print(f'   {sh} detail {det}: {ms:.1f} ms a frame'); await shot(f'pixel-{sh}-{det}')
+        chk(len(set(frames.values())) == 6, 'each shading and detail draws differently')
+        await ev("()=>{S.tstyle='Classic';sync()}")
+        chk(await ev("()=>getComputedStyle(document.querySelector('[data-k=pxDetail]').closest('label')).display") == 'none', 'Pixel detail hidden for Classic')
+        # Wiring Detail and Depth
+        await ev("()=>{S.pxShade='Flat';S.pxDetail=56;S.wfxD='Light pulse';S.wfxP='Firecon';eachCv(()=>{S.play=false;showAll()});sync()}")
+        wf = {}
+        for det, dp in [(1, False), (4, False), (4, True)]:
+            await ev("([d,p])=>{S.wfxDet=d;S.wfxDepth=p;sync()}", [det, dp]); wf[(det, dp)] = await ev("()=>{T=10;render();return M.toDataURL()}")
+            await shot(f'wiring-detail{det}{"-depth" if dp else ""}')
+        chk(len(set(wf.values())) == 3, 'wiring Detail and Depth each change the drawing')
+        await ev("()=>{S.wfxSize=60;sync()}"); sz = await ev("()=>{T=10;render();return M.toDataURL()}"); await shot('wiring-detail4-depth-size60')
+        chk(sz != wf[(4, True)], 'wiring Size changes the drawing'); await ev("()=>{S.wfxSize=100;sync()}")
+        chk(await ev("()=>{S.wfxDet=99;const e=document.querySelector('[data-k=wfxDet]');e.value=99;e.dispatchEvent(new Event('input',{bubbles:true}));return S.wfxDet}") == 6, 'wiring Detail is capped at 6')
         chk(not errs, 'no page errors ' + '; '.join(errs[:3]))
         await b.close()
     print('ALL OK' if ok else 'SOME FAILED')
