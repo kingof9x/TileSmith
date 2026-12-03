@@ -26,6 +26,10 @@ tilesmith-desktop/bin/ndi/*
 tilesmith-desktop/bin/mac/ndi/*
 !tilesmith-desktop/bin/mac/ndi/README.txt
 
+# Tauri trial: Rust build output and generated schemas (tauri build / cargo make them)
+tilesmith-desktop/tauri/src-tauri/target/
+tilesmith-desktop/tauri/src-tauri/gen/
+
 # Documentation tools: generated screenshots, kit builds and test output
 manual-src/kit/
 manual-src/shots/

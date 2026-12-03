@@ -1,0 +1,15 @@
+{
+  "name": "tilesmith-tauri",
+  "version": "3.5.0",
+  "private": true,
+  "description": "TileSmith desktop app on Tauri (trial). Uses the same app page as the Electron build (../app); Rust replaces Electron's main process and the Node.js calls.",
+  "license": "GPL-3.0-or-later",
+  "scripts": {
+    "web": "node scripts/prepare.js",
+    "start": "tauri dev",
+    "dist": "tauri build"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "2.13.0"
+  }
+}
