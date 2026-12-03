@@ -34,7 +34,7 @@
       "appimage",
       "deb"
     ],
-    "category": "Graphics",
+    "category": "GraphicsAndDesign",
     "shortDescription": "LED Wall Builder",
     "longDescription": "TileSmith - LED Wall Builder: pixel mapping, engineering layout and live NDI output.",
     "copyright": "Callum Davenport-Lambton, GPL-3.0-or-later",
