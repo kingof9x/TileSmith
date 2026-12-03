@@ -76,6 +76,8 @@ async def main():
             await ev("([d,p])=>{S.wfxDet=d;S.wfxDepth=p;sync()}", [det, dp]); wf[(det, dp)] = await ev("()=>{T=10;render();return M.toDataURL()}")
             await shot(f'wiring-detail{det}{"-depth" if dp else ""}')
         chk(len(set(wf.values())) == 3, 'wiring Detail and Depth each change the drawing')
+        await ev("()=>{S.wfxSize=60;sync()}"); sz = await ev("()=>{T=10;render();return M.toDataURL()}"); await shot('wiring-detail4-depth-size60')
+        chk(sz != wf[(4, True)], 'wiring Size changes the drawing'); await ev("()=>{S.wfxSize=100;sync()}")
         chk(await ev("()=>{S.wfxDet=99;const e=document.querySelector('[data-k=wfxDet]');e.value=99;e.dispatchEvent(new Event('input',{bubbles:true}));return S.wfxDet}") == 6, 'wiring Detail is capped at 6')
         chk(not errs, 'no page errors ' + '; '.join(errs[:3]))
         await b.close()
