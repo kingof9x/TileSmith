@@ -23,7 +23,7 @@ html:lang(ko) body{font-family:var(--font-ui),"Apple SD Gothic Neo","Malgun Goth
 #app.no-eng #right{display:none}
 @media(min-width:901px){#app.no-eng{grid-template-columns:350px minmax(0,1fr) 0}}
 aside{background:var(--pn);overflow-y:auto;overflow-x:hidden;padding:14px 18px 24px;border-right:1px solid var(--ln);scrollbar-width:thin;scrollbar-color:var(--ln) transparent}
-aside::-webkit-scrollbar{width:8px}aside::-webkit-scrollbar-thumb{background:var(--ln);border-radius:4px}aside::-webkit-scrollbar-track{background:transparent}
+*{scrollbar-width:thin;scrollbar-color:var(--ln) transparent}::-webkit-scrollbar{width:8px;height:8px}::-webkit-scrollbar-thumb{background:var(--ln);border-radius:4px}::-webkit-scrollbar-track,::-webkit-scrollbar-corner{background:transparent}
 #right{border-right:0;border-left:1px solid var(--ln)}
 h1{font-size:19px;margin:0 0 2px}#right h1{margin-bottom:8px}
 .g{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px 12px}.g label{display:flex;flex-direction:column;gap:3px;min-width:0;color:var(--mu);font-size:12px}
