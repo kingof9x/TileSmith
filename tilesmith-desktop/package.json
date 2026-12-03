@@ -42,6 +42,7 @@
       "main.js",
       "app/**/*",
       "TileSmith-Manual.pdf",
+      "TileSmith-Manual-*.pdf",
       "package.json"
     ],
     "asarUnpack": [

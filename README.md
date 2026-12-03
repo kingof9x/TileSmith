@@ -245,7 +245,7 @@ TileSmith 3.10 uses about **380 to 410 MB** of RAM with the default project and 
 
 **Documentation** (always the latest release):
 
-- [TileSmith-Manual.pdf](https://github.com/kingof9x/TileSmith/releases/latest/download/TileSmith-Manual.pdf): user manual for the desktop app (Windows, Mac, Linux)
+- [TileSmith-Manual.pdf](https://github.com/kingof9x/TileSmith/releases/latest/download/TileSmith-Manual.pdf): user manual for the desktop app (Windows, Mac, Linux), also in [Spanish](https://github.com/kingof9x/TileSmith/releases/latest/download/TileSmith-Manual-es.pdf) and [Portuguese (Brazil)](https://github.com/kingof9x/TileSmith/releases/latest/download/TileSmith-Manual-pt-BR.pdf)
 - [TileSmith-Mobile-Manual.pdf](https://github.com/kingof9x/TileSmith/releases/latest/download/TileSmith-Mobile-Manual.pdf): manual for the Android and iOS app
 - [TileSmith-App-Spec.md](https://github.com/kingof9x/TileSmith/releases/latest/download/TileSmith-App-Spec.md): full written specification of the app, for developers
 - [How TileSmith works](https://kingof9x.github.io/TileSmith/how-it-works/): a 23-part tour of the code: what each part of the app does and how its code works, for power users and sysadmins curious about code (source in `website/`)
@@ -301,7 +301,7 @@ software listed in *Software to install* above.
 | **Linux (Snap)** | [TileSmith-linux-x64.snap](https://github.com/kingof9x/TileSmith/releases/latest/download/TileSmith-linux-x64.snap) | `sudo snap install --dangerous TileSmith-linux-x64.snap` |
 | **Linux (Flatpak)** | [TileSmith-linux-x64.flatpak](https://github.com/kingof9x/TileSmith/releases/latest/download/TileSmith-linux-x64.flatpak) | `flatpak install --user TileSmith-linux-x64.flatpak` |
 | **Android** 7.0 or newer (phone, tablet or emulator) | [TileSmith-android.apk](https://github.com/kingof9x/TileSmith/releases/latest/download/TileSmith-android.apk) | Test build. Copy it to the device, tap it and allow *Install unknown apps*; or on a computer run `adb install TileSmith-android.apk`. Debug-signed, so not for Google Play. |
-| **All platforms** | [TileSmith-Manual.pdf](https://github.com/kingof9x/TileSmith/releases/latest/download/TileSmith-Manual.pdf) | User manual for the desktop app. |
+| **All platforms** | [TileSmith-Manual.pdf](https://github.com/kingof9x/TileSmith/releases/latest/download/TileSmith-Manual.pdf) | User manual for the desktop app. Also in [Spanish](https://github.com/kingof9x/TileSmith/releases/latest/download/TileSmith-Manual-es.pdf) and [Portuguese (Brazil)](https://github.com/kingof9x/TileSmith/releases/latest/download/TileSmith-Manual-pt-BR.pdf). |
 | **Android / iOS** manual | [TileSmith-Mobile-Manual.pdf](https://github.com/kingof9x/TileSmith/releases/latest/download/TileSmith-Mobile-Manual.pdf) | Manual for the phone and tablet app (the iPhone/iPad app has to be built on a Mac with Xcode: see `BUILD-IOS.txt`). |
 | **Developers** | [TileSmith-App-Spec.md](https://github.com/kingof9x/TileSmith/releases/latest/download/TileSmith-App-Spec.md) | Full written specification of the app. |
 
@@ -318,7 +318,7 @@ After every release the files are scanned on VirusTotal and the results are writ
 | `tilesmith-desktop/mobile/` | The Android and iOS app (Capacitor 8). |
 | `tilesmith-desktop/android-aistudio/` | The Android app as Kotlin + Jetpack Compose (for Google AI Studio or Android Studio). |
 | `tilesmith-desktop/BUILD-*.txt` | Step-by-step build guides: Windows, Mac, Android, iOS. |
-| `tilesmith-desktop/TileSmith-Manual.pdf` | User manual (desktop). |
+| `tilesmith-desktop/TileSmith-Manual.pdf` | User manual (desktop). `TileSmith-Manual-es.pdf` and `TileSmith-Manual-pt-BR.pdf` are the Spanish and Portuguese (Brazil) versions. |
 | `tilesmith-desktop/TileSmith-Mobile-Manual.pdf` | User manual (Android and iOS). |
 | `tilesmith-desktop/TileSmith-App-Spec.md` | Full specification of the app, for rebuilding it elsewhere. |
 | `docs/` | README screenshots, [REVIEW-GUIDE.md](docs/REVIEW-GUIDE.md) (how the app is built, tests, known limitations) and [MEMORY.md](docs/MEMORY.md) (measured memory use). |

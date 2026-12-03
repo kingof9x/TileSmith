@@ -6470,11 +6470,13 @@ catch(e){shStop();shMsg(SHN+' error: '+(e.message||e),1)}}
 addEventListener('beforeunload',shStop);
 // showAbout(on): opens or closes the About box (and refreshes its add-on list on desktop); moves keyboard focus into
 // it and back to the About button for accessibility.
-// openManual(): the 📖 Manual button. The desktop app opens the manual that ships with it (TileSmith-Manual.pdf, built by
-// manual-src/make_manual.py) in its own window, offline ('ts-manual' in main.js). The web version, and a desktop build
-// without the PDF, open the latest release's manual from GitHub; the mobile app opens the mobile manual.
-const MANUAL_WEB='https://github.com/kingof9x/TileSmith/releases/latest/download/TileSmith-'+(MOBILE?'Mobile-':'')+'Manual.pdf';
-async function openManual(){if(DESK){try{if(await require('electron').ipcRenderer.invoke('ts-manual'))return}catch(e){}}openLink(MANUAL_WEB)}
+// openManual(): the 📖 Manual button. The desktop app opens the manual that ships with it in its own window, offline
+// ('ts-manual' in main.js), in the language chosen in Preferences when that manual exists (MANUAL_LANGS, built by
+// manual-src/make_manual.py), otherwise in English. The web version, and a desktop build without the PDF, open the
+// latest release's manual from GitHub in the same way; the mobile app opens the mobile manual (English only).
+const MANUAL_LANGS=['es','pt-BR'];
+const manualWeb=()=>'https://github.com/kingof9x/TileSmith/releases/latest/download/TileSmith-'+(MOBILE?'Mobile-Manual':'Manual'+(MANUAL_LANGS.includes(LG)?'-'+LG:''))+'.pdf';
+async function openManual(){if(DESK){try{if(await require('electron').ipcRenderer.invoke('ts-manual',LG))return}catch(e){}}openLink(manualWeb())}
 function showAbout(on){const o=$('#about');o.classList.toggle('on',!!on);if(on&&DESK)try{addonUI()}catch(e){}if(on)$('#cls').focus();else{const b=document.querySelector('[data-a=about]');b&&b.focus()}}
 $('#cls').onclick=()=>showAbout(0);$('#about').addEventListener('click',e=>{if(e.target.id=='about')showAbout(0)});
 addEventListener('keydown',e=>{if(e.key=='Escape'){showAbout(0);hideBugReport();ddClose();if(halfEdit){stopMarking();sync()}}});
