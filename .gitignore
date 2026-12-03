@@ -33,6 +33,8 @@ tilesmith-desktop/tauri/src-tauri/gen/
 # Documentation tools: generated screenshots, kit builds and test output
 manual-src/kit/
 manual-src/shots/
+manual-src/shots-*/
+manual-src/manual-i18n/missing-*.json
 manual-src/manual.html
 manual-src/tests/aout/
 manual-src/tests/kstub/out/

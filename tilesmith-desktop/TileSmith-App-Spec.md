@@ -1,6 +1,6 @@
-# TileSmith 3.12 - app specification for building a clone
+# TileSmith 3.5 - app specification for building a clone
 
-Generated 2026-11-30 from TileSmith v3.12 (`app/index.html`). This file describes what the app does, how it looks,
+Generated 2026-12-03 from TileSmith v3.5 (`app/index.html`). This file describes what the app does, how it looks,
 how every feature behaves and the exact numbers and formulas behind it, so another AI model or developer can rebuild it,
 for example as an Android app. Tables of presets, processors, patterns, settings and formats are read from the app
 itself when this file is generated, so they match the version it ships with. Section 15 has notes for Android.
@@ -39,7 +39,7 @@ Mac (Syphon.framework via node-syphon) and video export (via ffmpeg). All settin
 
 Desktop: three columns. Left panel (settings, 350 px), centre (top bar + viewport), right panel (engineering, 310 px).
 Below 900 px wide the columns stack. Colours: dark UI (`--bg`, `--pn` panel, `--ac` teal accent #22a0ac-ish, `--am`
-amber for the version). Header: "TileSmith v3.12" and subtitle "LED Wall Pixel Map & Test Pattern Generator".
+amber for the version). Header: "TileSmith v3.5" and subtitle "LED Wall Pixel Map & Test Pattern Generator".
 
 ### 3.1 Left panel sections and submenus (in order)
 
@@ -77,6 +77,7 @@ others open. Add canvas opens the new canvas alone. Header text is not selectabl
   - DVD screensaver
   - LED build
   - Tile faults
+  - Wiring animation
   - Technicians
   - Video export
 - **Output options**
@@ -95,7 +96,7 @@ Visibility rules:
 
 ### 3.2 Top bar
 
-Buttons: **New Project**, **Save**, **Open**, **Undo ▾**, **Show entire canvas**, **Center canvas**, **Data**, **Power**, **Phase**, **Next pattern**, **Start NDI®**, **Start Spout / Syphon**, **Export PNG**, **Export PDF**, **Export binder**, **Export layers ▾**, **Resolume XML ▾**, **Start LED Build**, **Start DVD Screensaver**, **Start Tile Faults**, **ⓘ Info**, **Report a bug / feedback**, **Hide Engineering Data**. Then a red recording status, the zoom level (e.g. "41%") and an fps readout ("still" when nothing
+Buttons: **New Project**, **Save**, **Open**, **Undo ▾**, **Show entire canvas**, **Center canvas**, **Data**, **Power**, **Phase**, **Next pattern**, **Start NDI®**, **Start Spout / Syphon**, **Export PNG**, **Export PDF**, **Export binder**, **Export layers ▾**, **Resolume XML ▾**, **Start LED Build**, **Start DVD Screensaver**, **Start Tile Faults**, **ⓘ Info**, **📖 Manual**, **Report a bug / feedback**, **Hide Engineering Data**. Then a red recording status, the zoom level (e.g. "41%") and an fps readout ("still" when nothing
 moves). Resolume XML is a drop-down (One slice per LED wall / One slice per tile). "Export layers ▾" is a drop-down (Layered SVG… / Layered PSD…). "Start NDI®" toggles NDI; while
 live it is green with a dot and reads "Stop NDI®". Right after it, "Start Spout" (Windows) or "Start Syphon" (Mac)
 toggles that output the same way ("Stop Spout" / "Stop Syphon", green); the button is hidden in the web version and in a
@@ -257,7 +258,7 @@ dialog) deletes the state and reloads.
 | `lblSkip` | 1 | First label position to use on a sheet (skips used labels). |
 | `hat` | #ffcc00 | Technician hard hat colour. |
 | `vest` | #b6ff00 | Technician vest colour. |
-| `tstyle` | Classic | Technician character style: Classic \| Hand-drawn (Rocketbox workers rendered with three.js and an ink shader; files in app/crew, loaded only when picked; Classic is drawn without WebGL) \| Backlit (dark Canvas 2D figure with a rim of wall light and reflective tape). |
+| `tstyle` | Classic | Technician character style: Classic \| Hand-drawn (Rocketbox workers rendered with three.js and an ink shader; files in app/crew, loaded only when picked; Classic is drawn without WebGL) \| Backlit (dark Canvas 2D figure with a rim of wall light and reflective tape) \| Pixel (the same figure drawn about 56 px tall into a small canvas, alpha snapped, 1 px ink outline, top-left light, scaled up without smoothing). |
 | `logo` | TILESMITH | Vest logo text. |
 | `cd` | true | Show crew details editor and name tags. |
 | `play` | true | Build animation playing (not saved). |
@@ -286,6 +287,8 @@ dialog) deletes the state and reloads.
 | `zones` | [] | Zones: [{id, name, c (colour)}] in pull sheet order, at most 20 (see Zones). |
 | `zHide` | [] | Zone ids whose walls are hidden in the viewport only. |
 | `zProc` | 0 | Zone of the processor (0 = no zone). |
+| `pxShade` | Flat | Pixel techs only: Flat (the 2D figure snapped to pixels) \| Sculpted (the figure built from 3D round cones and ellipsoids on the same skeleton, ray-marched on the GPU with WebGL2, lit from the top left with a rim light, snapped to a 5-step hue-shifted palette ramp with 50% checker dither, inked outline and depth edges) \| Splat-painted (Sculpted plus small hashed splats that pick their own shade). Falls back to Flat without WebGL2. Idea from pixel-splats (Apache-2.0). |
+| `pxDetail` | 56 | Pixel techs only: art pixels a tech is drawn tall (32-240, default 56), never more than their height on screen in screen pixels. Higher is finer for very large screens. |
 | `pf` | 1 | Power factor 0.5-1 (default 1). Usable watts per circuit = V x A x (0.8) x PF; amps everywhere = W / (V x PF). |
 | `pload` | Max (spec) | Design load for distro and leg totals: Max (spec) \| Typical (% of max) \| Measured (W per tile). Circuits are always checked at max. |
 | `ptyp` | 40 | Typical design load in % of each tile's max watts (1-100, default 40). |
@@ -311,6 +314,11 @@ dialog) deletes the state and reloads.
 | `font` | JetBrains Mono | UI font: JetBrains Mono (default), OpenDyslexic, or Current (the original Barlow-based stack). Set from Preferences in the Info popup; applies to the app chrome via --font-ui, not to canvas-drawn text. |
 | `hideEng` | false | Hide the Engineering data panel entirely. Toggled from the Hide / Show Engineering Data button in the top bar (desktop only). |
 | `updAuto` | true | Check for updates when TileSmith starts (desktop and phone apps): at most once a day, asks the GitHub API for the latest release and, when it is newer than APP_VERSION, shows a note with Download (the file for this platform), Release notes and Not now. |
+| `wfxD` | Off | Wiring animation for data cables, drawn over the data paths when a processor is picked and Show data paths is on: Off \| Signal packets (pixel packets run each port from P to R) \| Run the cable (each port laid tile by tile from P with a spark per tile, tiles not reached yet dark, then packets; repeats) \| Light pulse (a comet with a long tail) \| Data snake (a pixel snake eats a blinking data bit on each tile) \| Binary stream (pixel 0s and 1s march along). |
+| `wfxP` | Off | Wiring animation for power cables, drawn over the power runs when a distro is picked and Show power runs is on: Off \| Electric arc (a pixel lightning pulse runs each circuit) \| Power up (each circuit switched on tile by tile with a bolt per tile, then a hum; repeats) \| Firecon (a burning fuse runs each circuit, flames die down to embers) \| Plasma (glowing tube with bright blobs) \| Spark shower (sparks burst from each tile connector, fall and bounce) \| Overload (the cable glows red hot from the feed and smokes, then cools; 7 s cycle). |
+| `wfxDet` | 1 | Wiring animation detail (1-6, default 1): each layer pixel of the animation is split into this many finer pixels per side (capped at the layer scale, so never below one screen pixel). 1 is the original chunky look. |
+| `wfxSize` | 100 | Wiring animation size (40-100%, default 100): scales the layer pixel down so the effects are smaller; each fine pixel stays a whole number of screen pixels. |
+| `wfxDepth` | false | Wiring animation depth (default off): lit top-left and shaded bottom-right tile edges on installed tiles, a drop shadow one layer pixel down-right, and a soft glow blurred at half layer resolution and scaled up blocky. |
 
 ### 4.2 Per-wall settings
 
@@ -1355,6 +1363,16 @@ for each build phase with the walk blended in, rendered by three.js r147 into an
 outline / flat-colour shader, then drawn onto the wall like the Classic tech. The files load only when Hand-drawn is
 picked; without them or without WebGL the Classic tech is drawn and #crewNote says why. Backlit is a dark Canvas 2D
 figure with a rim of wall light and bright reflective tape. Hat, vest, logo and name tags apply to every style.
+Pixel (drawPixel in CX) poses the same skeleton, draws it with the Backlit figure code in full colour about 56 px
+tall into a small canvas, snaps alpha and colour, adds a 1 px ink outline, an ink line where a dark part meets a light
+one and a top-left light, and scales it up without smoothing; LED build and Fix glitch both use it.
+
+Wiring animation (S.wfxD, S.wfxP; wfxDraw after the repairs in render()): pixel effects over the data paths and power
+runs, on a layer of about 20 pixels per tile drawn on the master canvas (so every output shows them). Data: Signal
+packets, Run the cable, Light pulse, Data snake, Binary stream. Power: Electric arc, Power up, Firecon, Plasma, Spark
+shower, Overload. Run the cable and Power up lay each cable tile by tile
+(0.32 s a tile, then a 4.5 s hold): tiles not reached yet are covered 78 % black and a tile flashes white as it is
+reached. While one shows, animNow() is true so the canvas keeps redrawing. Effects follow pixelfx (MIT).
 
 Build mode (wall key bmode): Ground stack builds up from the floor from any start corner, row by row or column by
 column. Flown from motors and Flown from truss hang the wall top row first, a row at a time: each row goes on at floor

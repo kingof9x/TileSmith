@@ -103,7 +103,7 @@ KEYDESC = {
   'hat': 'Technician hard hat colour.',
   'vest': 'Technician vest colour.',
   'logo': 'Vest logo text.',
-  'tstyle': 'Technician character style: Classic | Hand-drawn (Rocketbox workers rendered with three.js and an ink shader; files in app/crew, loaded only when picked; Classic is drawn without WebGL) | Backlit (dark Canvas 2D figure with a rim of wall light and reflective tape).',
+  'tstyle': 'Technician character style: Classic | Hand-drawn (Rocketbox workers rendered with three.js and an ink shader; files in app/crew, loaded only when picked; Classic is drawn without WebGL) | Backlit (dark Canvas 2D figure with a rim of wall light and reflective tape) | Pixel (the same figure drawn about 56 px tall into a small canvas, alpha snapped, 1 px ink outline, top-left light, scaled up without smoothing).',
   'cd': 'Show crew details editor and name tags.',
   'play': 'Build animation playing (not saved).',
   'font': 'UI font: JetBrains Mono (default), OpenDyslexic, or Current (the original Barlow-based stack). Set from Preferences in the Info popup; applies to the app chrome via --font-ui, not to canvas-drawn text.',
@@ -178,6 +178,9 @@ KEYDESC = {
   'fibLen': 'Fibre trunk lengths you own, comma separated, in cunit.',
   'fibTail': 'Copper tail lengths you own (breakout box to the first tile), comma separated, in cunit.',
   # Power cabling
+  # Pixel shading
+  'pxShade': 'Pixel techs only: Flat (the 2D figure snapped to pixels) | Sculpted (the figure built from 3D round cones and ellipsoids on the same skeleton, ray-marched on the GPU with WebGL2, lit from the top left with a rim light, snapped to a 5-step hue-shifted palette ramp with 50% checker dither, inked outline and depth edges) | Splat-painted (Sculpted plus small hashed splats that pick their own shade). Falls back to Flat without WebGL2. Idea from pixel-splats (Apache-2.0).',
+  'pxDetail': 'Pixel techs only: art pixels a tech is drawn tall (32-240, default 56), never more than their height on screen in screen pixels. Higher is finer for very large screens.',
   'pown': 'Per wall: start this wall on its own cable (default on), so walls too far apart never share a Socapex; unused circuits on it are spare.',
   'pcabs': 'Per wall: cables run to this wall (0 = as many as it needs). Circuits past them are marked over capacity.',
   'pmk': 'Per wall, internal: the power link limit TileSmith last set from the maker data (PWR), so a limit the user lowered is kept.',
@@ -210,6 +213,12 @@ KEYDESC = {
   'glk': 'Wall key: faulty tiles of the wall: [[tile key, fault index]].',
   # Updates
   'updAuto': 'Check for updates when TileSmith starts (desktop and phone apps): at most once a day, asks the GitHub API for the latest release and, when it is newer than APP_VERSION, shows a note with Download (the file for this platform), Release notes and Not now.',
+  # Wiring animation
+  'wfxD': 'Wiring animation for data cables, drawn over the data paths when a processor is picked and Show data paths is on: Off | Signal packets (pixel packets run each port from P to R) | Run the cable (each port laid tile by tile from P with a spark per tile, tiles not reached yet dark, then packets; repeats) | Light pulse (a comet with a long tail) | Data snake (a pixel snake eats a blinking data bit on each tile) | Binary stream (pixel 0s and 1s march along).',
+  'wfxDet': 'Wiring animation detail (1-6, default 1): each layer pixel of the animation is split into this many finer pixels per side (capped at the layer scale, so never below one screen pixel). 1 is the original chunky look.',
+  'wfxSize': 'Wiring animation size (40-100%, default 100): scales the layer pixel down so the effects are smaller; each fine pixel stays a whole number of screen pixels.',
+  'wfxDepth': 'Wiring animation depth (default off): lit top-left and shaded bottom-right tile edges on installed tiles, a drop shadow one layer pixel down-right, and a soft glow blurred at half layer resolution and scaled up blocky.',
+  'wfxP': 'Wiring animation for power cables, drawn over the power runs when a distro is picked and Show power runs is on: Off | Electric arc (a pixel lightning pulse runs each circuit) | Power up (each circuit switched on tile by tile with a bolt per tile, then a hum; repeats) | Firecon (a burning fuse runs each circuit, flames die down to embers) | Plasma (glowing tube with bright blobs) | Spark shower (sparks burst from each tile connector, fall and bounce) | Overload (the cable glows red hot from the feed and smokes, then cools; 7 s cycle).',
 }
 PATSPEC = {
  'tileshade': 'Classic pixel map. Tiles alternate (checkerboard by grid cell) between Tile-shade colour and that colour mixed 50% with white. White 1.5 px+ lines corner to corner across the wall, a centre circle of radius h/4. Wall name (light box, dark text) and "W {w} X H {h}" (dark box, white text) in the middle, font f = max(12, min(h/22, w/30)). Position label "X {x},Y {y}" (canvas position of the first tile\'s top-left corner; first tile = top row, then leftmost) drawn as an overlay at that corner: white text on rgba(0,0,0,.62). Footer centred at the bottom: "{name} / Position: X {ox}, Y {oy} / {cols}.0 Columns X {rows}.0 Rows - {N} Cabinets Total ({n} half) / Resolution: {w} x {h} ( {w*h} ) / Aspect Ratio: {w/h}" in a light box, font max(10, min(h/50, tileH/10)) shrunk to fit 98% of the wall width; drawn again above the tile borders.',
@@ -811,6 +820,16 @@ for each build phase with the walk blended in, rendered by three.js r147 into an
 outline / flat-colour shader, then drawn onto the wall like the Classic tech. The files load only when Hand-drawn is
 picked; without them or without WebGL the Classic tech is drawn and #crewNote says why. Backlit is a dark Canvas 2D
 figure with a rim of wall light and bright reflective tape. Hat, vest, logo and name tags apply to every style.
+Pixel (drawPixel in CX) poses the same skeleton, draws it with the Backlit figure code in full colour about 56 px
+tall into a small canvas, snaps alpha and colour, adds a 1 px ink outline, an ink line where a dark part meets a light
+one and a top-left light, and scales it up without smoothing; LED build and Fix glitch both use it.
+
+Wiring animation (S.wfxD, S.wfxP; wfxDraw after the repairs in render()): pixel effects over the data paths and power
+runs, on a layer of about 20 pixels per tile drawn on the master canvas (so every output shows them). Data: Signal
+packets, Run the cable, Light pulse, Data snake, Binary stream. Power: Electric arc, Power up, Firecon, Plasma, Spark
+shower, Overload. Run the cable and Power up lay each cable tile by tile
+(0.32 s a tile, then a 4.5 s hold): tiles not reached yet are covered 78 % black and a tile flashes white as it is
+reached. While one shows, animNow() is true so the canvas keeps redrawing. Effects follow pixelfx (MIT).
 
 Build mode (wall key bmode): Ground stack builds up from the floor from any start corner, row by row or column by
 column. Flown from motors and Flown from truss hang the wall top row first, a row at a time: each row goes on at floor
