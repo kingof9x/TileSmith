@@ -10,6 +10,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod ndi;
+#[cfg(windows)]
+mod shm;
 
 use std::collections::HashMap;
 use std::io::Write;
@@ -154,8 +156,44 @@ async fn ndi_send(n: State<'_, ndi::Ndi>, request: Request<'_>) -> Result<(), St
     )
 }
 #[tauri::command]
-fn ndi_destroy(n: State<'_, ndi::Ndi>, id: u32) {
-    n.destroy(id)
+fn ndi_destroy(app: AppHandle, n: State<'_, ndi::Ndi>, id: u32) {
+    n.destroy(id);
+    #[cfg(windows)]
+    if let Some(w) = app.get_webview_window("main") {
+        app.state::<shm::Shm>().close(&w, id);
+    }
+    #[cfg(not(windows))]
+    let _ = app;
+}
+
+// Windows: shared memory for NDI® source `id` (see shm.rs). false = not available here, use ndi_send.
+#[tauri::command]
+async fn ndi_shared(app: AppHandle, id: u32, size: usize) -> Result<bool, String> {
+    #[cfg(windows)]
+    {
+        let w = app.get_webview_window("main").ok_or("no window")?;
+        app.state::<shm::Shm>().create(&w, id, size)?;
+        Ok(true)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (app, id, size);
+        Ok(false)
+    }
+}
+// Windows: send the frame the page has just written into source `id`'s shared memory
+#[tauri::command]
+async fn ndi_send_shared(app: AppHandle, n: State<'_, ndi::Ndi>, id: u32, w: i32, h: i32, rate_n: i32, rate_d: i32) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        let len = (w.max(0) as usize) * (h.max(0) as usize) * 4;
+        app.state::<shm::Shm>().with(id, len, |px| n.send(id, w, h, rate_n, rate_d, w * 4, px))?
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (app, n, id, w, h, rate_n, rate_d);
+        Err("shared memory is only used on Windows".into())
+    }
 }
 
 // The window only ever shows the app itself (and blank windows the app writes into). A link that would take it
@@ -183,9 +221,13 @@ fn main() {
             ndi_load,
             ndi_create,
             ndi_send,
-            ndi_destroy
+            ndi_destroy,
+            ndi_shared,
+            ndi_send_shared
         ])
         .setup(|app| {
+            #[cfg(windows)]
+            app.manage(shm::Shm::default());
             let cfg = app.config().app.windows.first().cloned().ok_or("no window in tauri.conf.json")?;
             let h = app.handle().clone();
             tauri::WebviewWindowBuilder::from_config(app.handle(), &cfg)?

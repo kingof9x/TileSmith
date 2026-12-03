@@ -6430,7 +6430,7 @@ function perfTick(){const now=performance.now(),dt=(now-PERF.t0)/1000;if(dt>=1){
 // the loop video export read pixels back every frame (grabFrame / getImageData), so the canvases live on the graphics
 // card the rest of the time and move to main memory only while one of those runs. A phone recording (MediaRecorder,
 // kind 'mr') captures the canvas element itself, so the canvases are never swapped while it runs.
-const mcRead=()=>!!(nd||shOut||LOOPREC||REC&&REC.kind!='mr'),ctxRF=x=>!!(x&&x.getContextAttributes&&x.getContextAttributes().willReadFrequently);
+const mcRead=()=>!!((nd||shOut)&&RB.ok===false||LOOPREC||REC&&REC.kind!='mr'),ctxRF=x=>!!(x&&x.getContextAttributes&&x.getContextAttributes().willReadFrequently);
 // cvSwapCheck(): gives every master canvas the right kind for mcRead(): a new canvas element of the same size with the
 // old picture copied in. Called by outSync() whenever an output or recording starts or stops.
 function cvSwapCheck(){if(REC&&REC.kind=='mr')return;if(CVX){setTimeout(cvSwapCheck,0);return}const rf=mcRead();
@@ -6504,6 +6504,29 @@ let grabIm=null,grabGen=-1;
 // grabFrame(): reads the master canvas pixels (RGBA) once per drawn frame and caches them (grabIm, keyed by gen and
 // size), so NDI®, Spout/Syphon and video recording share one slow getImageData per frame.
 function grabFrame(){const W=M.width,H=M.height;if(!grabIm||grabGen!==gen||grabIm.width!==W||grabIm.height!==H){const a=performance.now();grabIm=mc.getImageData(0,0,W,H);ema('read',performance.now()-a);grabGen=gen}return grabIm}
+// grabFast(): the same pixels as grabFrame() for NDI® and Spout / Syphon, read into ONE buffer per canvas that is reused
+// every frame. getImageData makes a new 33 MB copy of a 4K canvas for every frame and the old copies wait for the
+// garbage collector, so memory swung between 2 and 6 GB while 4K NDI® ran. Here the canvas goes to a WebGL2 texture on
+// the graphics card (a fast GPU copy, the canvas stays on the graphics card) and readPixels writes it into the reused
+// buffer. Only for senders that are done with the pixels when their call returns: the video recorder keeps a reference
+// while ffmpeg reads it, so it stays on grabFrame(). Falls back to grabFrame() if WebGL2 is not available or fails.
+var RB={gl:null,tex:null,fb:null,w:0,h:0,ok:null,n:0};
+function rbInit(){if(RB.ok!==null)return RB.ok;try{const c=document.createElement('canvas'),gl=c.getContext('webgl2',{antialias:false,alpha:true,premultipliedAlpha:false,preserveDrawingBuffer:false,desynchronized:true});
+ if(!gl)throw Error('no WebGL2');RB.gl=gl;RB.fb=gl.createFramebuffer();RB.ok=true}catch(e){console.warn('grabFast: '+e.message);RB.ok=false}return RB.ok}
+function grabFast(){const W=M.width,H=M.height;if(!rbInit())return grabFrame();let b=M._rb;if(b&&b.gen===gen&&b.width===W&&b.height===H)return b;
+ const a=performance.now(),gl=RB.gl;
+ try{if(RB.w!==W||RB.h!==H){if(RB.tex)gl.deleteTexture(RB.tex);RB.tex=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,RB.tex);gl.texStorage2D(gl.TEXTURE_2D,1,gl.RGBA8,W,H);
+   gl.bindFramebuffer(gl.FRAMEBUFFER,RB.fb);gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,RB.tex,0);RB.w=W;RB.h=H}
+  gl.bindTexture(gl.TEXTURE_2D,RB.tex);gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,false);gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL,false);gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL,gl.NONE);
+  gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,gl.RGBA,gl.UNSIGNED_BYTE,M);
+  if(!b||b.width!==W||b.height!==H){const u=new Uint8Array(W*H*4);b=M._rb={u,data:new Uint8ClampedArray(u.buffer),width:W,height:H,gen:-1}}
+  gl.bindFramebuffer(gl.FRAMEBUFFER,RB.fb);gl.readPixels(0,0,W,H,gl.RGBA,gl.UNSIGNED_BYTE,b.u);const er=gl.getError();if(er)throw Error('WebGL error '+er);
+  b.gen=gen;ema('read',performance.now()-a);
+  // a computer without a real graphics card (software WebGL) reads slower this way than with getImageData: after 30
+  // frames, if a read still takes over 35 ms, go back to getImageData for good (the canvases move to main memory)
+  if(++RB.n===30&&PERF.read>35){console.warn('grabFast: '+PERF.read.toFixed(1)+' ms per read, using getImageData');RB.ok=false;setTimeout(cvSwapCheck,0)}
+  return b}
+ catch(e){console.warn('grabFast failed, using getImageData: '+e.message);RB.ok=false;return grabFrame()}}
 const outName=(base,i)=>i>0&&CVS[i]?base+' - '+CVS[i].name:base;
 // ndiFrame(): sends the current picture of every canvas to its own NDI® sender (creating one per canvas on first use,
 // named '<NDI name> - <canvas>', and destroying senders of deleted canvases). A frame is sent only when the picture
@@ -6512,7 +6535,7 @@ function ndiFrame(){if(!nd)return;try{for(const[cv,s]of nd.per)if(!CVS.includes(
 for(let i=0;i<CVS.length&&nd;i++)withCv(i,()=>{const W=M.width,H=M.height;if(W<16||H<16)return;const cv=CVS[i];let s=nd.per.get(cv);
  if(!s){const inst=nd.L.create({p_ndi_name:outName(S.ndiName||'TileSmith-LED-Out',i),p_groups:null,clock_video:false,clock_audio:false});if(!inst)throw Error('Could not create the NDI® source for '+cv.name);s={inst,sent:-1};nd.per.set(cv,s)}
  if(S.ndiIdle&&s.sent===gen)return;
-const im=grabFrame(),fr=NFR[ndiRate()];
+const im=grabFast(),fr=NFR[ndiRate()];
 // RGBX: the canvas is always opaque, so NDI skips compressing and sending an alpha channel
 const t0=performance.now();nd.send(s.inst,{xres:W,yres:H,FourCC:0x58424752,frame_rate_N:fr[0],frame_rate_D:fr[1],picture_aspect_ratio:W/H,frame_format_type:1,timecode:9223372036854775807n,p_data:DESK?Buffer.from(im.data.buffer,im.data.byteOffset,im.data.length):im.data,line_stride_in_bytes:W*4,p_metadata:null,timestamp:0n});ema('send',performance.now()-t0);s.sent=gen;any=true});if(any&&nd)nd.n++}
 catch(e){ndiStop();ndiMsg('NDI® error: '+(e.message||e),1)}}
@@ -6610,7 +6633,7 @@ function shFrame(){if(!shOut)return;const s=shOut;try{for(const[cv,r]of s.per)if
 for(let i=0;i<CVS.length&&shOut;i++)withCv(i,()=>{const W=M.width,H=M.height;if(W<16||H<16)return;const cv=CVS[i];let r=s.per.get(cv);if(!r){r=shMk(i);s.per.set(cv,r)}
  if(s.kind=='Syphon'){r.hc=!!r.srv.hasClients;if(i==0)s.hc=r.hc;if(!r.hc&&r.tot>0){r.sent=-1;return}}// Syphon: no app receiving, nothing to send (sent at once when one connects)
  if(S.shIdle&&r.sent===gen)return;
- const im=grabFrame(),t0=performance.now();
+ const im=grabFast(),t0=performance.now();
  if(s.kind=='Spout'){const ok=r.L.send(r.L.obj,Buffer.from(im.data.buffer,im.data.byteOffset,im.data.length),W,H,0);
   if(!ok){if(++r.fail>=(r.tot?120:3))throw Error('Spout could not send frames on '+(r.L.gpu||'the graphics card')+'. Pick another card under Spout options › Graphics card, or update the graphics driver.'+(SHL.log?' Details: '+SHL.log:''));return}r.fail=0}
  else r.srv.publishImageData(im.data,{x:0,y:0,width:W,height:H},{width:W,height:H},false);

@@ -27,3 +27,9 @@ lto = true
 opt-level = 3
 panic = "abort"
 strip = true
+
+[target.'cfg(windows)'.dependencies]
+# WebView2 shared memory for NDI® frames (the page writes pixels straight into memory Rust reads, no copy over IPC)
+webview2-com = "0.39"
+windows = { version = "0.62", features = ["Win32_Foundation"] }
+windows-core = "0.62"

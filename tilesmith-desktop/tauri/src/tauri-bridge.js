@@ -15,7 +15,23 @@
   // NDI® senders. The page's NDI® code calls create / send / destroy synchronously (as it does with koffi in Electron),
   // so ids are made here and the Rust calls run in the background. Only one frame per sender is on its way to Rust at a
   // time: if the last one has not arrived yet, the new one is skipped (counted in stats.skipped) instead of queueing up.
-  var nid = 0, NS = new Map(), stats = { ms: 0, skipped: 0, err: '' };
+  var nid = 0, NS = new Map(), stats = { ms: 0, skipped: 0, err: '', how: '' };
+  // Windows (WebView2): shared memory per NDI® source. Rust makes it and posts it to the page, which gets it in a
+  // 'sharedbufferreceived' event; until it arrives that source's frames are skipped. If it fails, frames go over IPC.
+  var WV = window.chrome && window.chrome.webview, shared = !!(WV && WV.addEventListener), shWait = new Map();
+  if (shared) WV.addEventListener('sharedbufferreceived', function (e) {
+    var a = e.additionalData || {}, w = shWait.get(a.ndi), b = e.getBuffer();
+    if (w) { shWait.delete(a.ndi); w(b); }
+  });
+  function getShared(id, s, len) {
+    s.busy = true;
+    var got = new Promise(function (res) { shWait.set(id, res); });
+    invoke('ndi_shared', { id: id, size: len })
+      .then(function (ok) { if (!ok) throw Error('no shared memory here'); return Promise.race([got, new Promise(function (_, rej) { setTimeout(function () { rej(Error('shared memory did not arrive')); }, 5000); })]); })
+      .then(function (b) { s.sh = b; })
+      .catch(function (e) { console.warn('NDI shared memory: ' + e + '; sending over IPC instead'); shared = false; shWait.delete(id); })
+      .finally(function () { s.busy = false; });
+  }
   var ndi = {
     create: function (o) {
       var id = ++nid, s = { busy: false, ready: false, dead: false };
@@ -29,13 +45,25 @@
       var s = NS.get(id);
       if (stats.err) { var e = stats.err; stats.err = ''; throw Error(e); }
       if (!s || !s.ready || s.busy) { stats.skipped++; return; }
+      var t0 = performance.now(), d = f.p_data, len = f.xres * f.yres * 4;
+      var done = function () { var ms = performance.now() - t0; stats.ms = stats.ms ? stats.ms * 0.9 + ms * 0.1 : ms; };
+      var fail = function (e) { stats.err = String(e); };
+      // Windows: write the frame into this source's shared memory and send a small message (see src-tauri/src/shm.rs)
+      if (shared && f.line_stride_in_bytes === f.xres * 4) {
+        if (!s.sh || s.sh.byteLength < len) { getShared(id, s, len); stats.skipped++; return; }
+        s.busy = true;
+        new Uint8Array(s.sh, 0, len).set(d.length === len ? d : d.subarray(0, len));
+        invoke('ndi_send_shared', { id: id, w: f.xres, h: f.yres, rateN: f.frame_rate_N, rateD: f.frame_rate_D })
+          .then(done, fail).finally(function () { s.busy = false; });
+        stats.how = 'shared memory';
+        return;
+      }
+      // elsewhere: the frame goes to Rust as raw bytes
       s.busy = true;
-      var t0 = performance.now(), d = f.p_data;
       invoke('ndi_send', new Uint8Array(d.buffer, d.byteOffset, d.byteLength),
         hdr({ id: id, w: f.xres, h: f.yres, n: f.frame_rate_N, d: f.frame_rate_D, stride: f.line_stride_in_bytes }))
-        .then(function () { var ms = performance.now() - t0; stats.ms = stats.ms ? stats.ms * 0.9 + ms * 0.1 : ms; })
-        .catch(function (e) { stats.err = String(e); })
-        .finally(function () { s.busy = false; });
+        .then(done, fail).finally(function () { s.busy = false; });
+      stats.how = 'IPC';
     },
     destroy: function (id) {
       var s = NS.get(id); NS.delete(id);
