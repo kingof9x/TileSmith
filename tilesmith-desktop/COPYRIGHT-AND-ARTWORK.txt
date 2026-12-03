@@ -49,5 +49,8 @@ If you reuse that code under the GPL, replace the technician's artwork and name 
   (c) Microsoft Corporation, MIT licence (https://github.com/microsoft/Microsoft-Rocketbox); three.js r147 with its
   FBXLoader, (c) three.js authors, MIT licence; fflate by Arjun Barrameda, MIT licence. The Rocketbox people are not
   the TileSmith technician artwork described in section 2.
+- Pixel crew style and Wiring animation (app/index.html): the pixel look, sparkle, lightning and fire follow pixelfx,
+  (c) 2026 patch-gg, MIT licence (https://github.com/patch-gg/pixelfx), whose lightning and fire adapt Sprite Fusion's
+  open-source pixel art VFX, (c) 2026 Hugo Duprez, MIT licence (https://www.spritefusion.com/pixel-art-vfx).
 
 Each third-party component keeps its own licence and copyright.

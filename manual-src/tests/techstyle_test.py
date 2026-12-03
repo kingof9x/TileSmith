@@ -4,7 +4,7 @@
 import asyncio, sys, os
 from playwright.async_api import async_playwright
 APP = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..', 'tilesmith-desktop', 'app', 'index.html'))
-STYLES = ['Classic', 'Hand-drawn', 'Backlit']
+STYLES = ['Classic', 'Hand-drawn', 'Backlit', 'Pixel']
 async def main():
     async with async_playwright() as p:
         b = await p.chromium.launch(); pg = await b.new_page(viewport={'width': 1500, 'height': 900})
