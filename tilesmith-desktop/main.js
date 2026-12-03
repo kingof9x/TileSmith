@@ -3,6 +3,7 @@
 //   - keep running at full speed when covered or minimised (switches below) and stop the system sleeping while an output runs
 //   - list the displays (ts-displays) and place full-screen output windows on them (window open handler)
 //   - capture the window for bug reports (ts-capture), and start the updater job, then quit (ts-update-run, ts-quit)
+//   - open the user manual that ships with the app in its own window (ts-manual)
 // Everything else (files, NDI®, Spout / Syphon, ffmpeg) the page does itself through Node.js (nodeIntegration on). That
 // is why this file refuses to let the window or its child windows show any page other than the app (see below).
 const { app, BrowserWindow, ipcMain, powerSaveBlocker, screen, shell } = require('electron');
@@ -44,6 +45,25 @@ ipcMain.on('ts-update-run', (e, job) => {
   app.quit();
 });
 ipcMain.handle('ts-capture', async (e) => (await e.sender.capturePage()).toDataURL());
+// 📖 Manual: TileSmith-Manual.pdf (built by manual-src/make_manual.py, shipped next to this file) in its own window,
+// shown by Chromium's built-in PDF viewer, so it works offline. The window has no Node.js access (sandboxed), only ever
+// shows the PDF, and sends web links in the manual to the system browser. Pressing the button again brings the open
+// window to the front. Returns false when the PDF is missing (the page then opens the latest manual on GitHub instead).
+let manualWin = null;
+ipcMain.handle('ts-manual', () => {
+  const path = require('path'), url = require('url'), pdf = path.join(__dirname, 'TileSmith-Manual.pdf');
+  if (manualWin && !manualWin.isDestroyed()) { if (manualWin.isMinimized()) manualWin.restore(); manualWin.show(); manualWin.focus(); return true; }
+  if (!require('fs').existsSync(pdf)) return false;
+  const home = url.pathToFileURL(pdf).href, own = (u) => (u || '').split('#')[0] === home;
+  manualWin = new BrowserWindow({ width: 1100, height: 900, title: 'TileSmith Manual', backgroundColor: '#525659', autoHideMenuBar: true,
+    icon: path.join(__dirname, 'app', 'icon.png'), webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true, plugins: true } });
+  manualWin.webContents.setWindowOpenHandler(({ url: u }) => { if (isWeb(u)) shell.openExternal(u); return { action: 'deny' }; });
+  manualWin.webContents.on('will-navigate', (e, u) => { if (own(u)) return; e.preventDefault(); if (isWeb(u)) shell.openExternal(u); });
+  manualWin.on('page-title-updated', (e) => e.preventDefault());   // keep "TileSmith Manual", not the PDF's file name
+  manualWin.on('closed', () => { manualWin = null; });
+  manualWin.loadURL(home);
+  return true;
+});
 // an output window: borderless and full screen on the display named in its frame name ("tsout:<display id>:<canvas>")
 const outDisplay = (name) => { const m = /^tsout:([^:]+):/.exec(name || ''); return m ? screen.getAllDisplays().find((d) => String(d.id) === m[1]) : null; };
 
@@ -88,7 +108,7 @@ app.whenReady().then(() => {
   const minimised = (v) => () => { if (!w.isDestroyed()) w.webContents.send('ts-minimized', v); };
   w.on('minimize', minimised(true)); w.on('hide', minimised(true)); w.on('restore', minimised(false)); w.on('show', minimised(false));
   // closing the main window closes the outputs too
-  w.on('closed', () => app.quit());
+  w.on('closed', () => app.quit());   // (the manual window closes with it)
   w.loadFile('app/index.html');
 });
 app.on('window-all-closed', () => app.quit());
