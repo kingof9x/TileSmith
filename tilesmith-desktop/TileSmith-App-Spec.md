@@ -287,6 +287,8 @@ dialog) deletes the state and reloads.
 | `zones` | [] | Zones: [{id, name, c (colour)}] in pull sheet order, at most 20 (see Zones). |
 | `zHide` | [] | Zone ids whose walls are hidden in the viewport only. |
 | `zProc` | 0 | Zone of the processor (0 = no zone). |
+| `pxShade` | Flat | Pixel techs only: Flat (the 2D figure snapped to pixels) \| Sculpted (the figure built from 3D round cones and ellipsoids on the same skeleton, ray-marched on the GPU with WebGL2, lit from the top left with a rim light, snapped to a 5-step hue-shifted palette ramp with 50% checker dither, inked outline and depth edges) \| Splat-painted (Sculpted plus small hashed splats that pick their own shade). Falls back to Flat without WebGL2. Idea from pixel-splats (Apache-2.0). |
+| `pxDetail` | 56 | Pixel techs only: art pixels a tech is drawn tall (32-240, default 56), never more than their height on screen in screen pixels. Higher is finer for very large screens. |
 | `pf` | 1 | Power factor 0.5-1 (default 1). Usable watts per circuit = V x A x (0.8) x PF; amps everywhere = W / (V x PF). |
 | `pload` | Max (spec) | Design load for distro and leg totals: Max (spec) \| Typical (% of max) \| Measured (W per tile). Circuits are always checked at max. |
 | `ptyp` | 40 | Typical design load in % of each tile's max watts (1-100, default 40). |
@@ -314,6 +316,8 @@ dialog) deletes the state and reloads.
 | `updAuto` | true | Check for updates when TileSmith starts (desktop and phone apps): at most once a day, asks the GitHub API for the latest release and, when it is newer than APP_VERSION, shows a note with Download (the file for this platform), Release notes and Not now. |
 | `wfxD` | Off | Wiring animation for data cables, drawn over the data paths when a processor is picked and Show data paths is on: Off \| Signal packets (pixel packets run each port from P to R) \| Run the cable (each port laid tile by tile from P with a spark per tile, tiles not reached yet dark, then packets; repeats) \| Light pulse (a comet with a long tail) \| Data snake (a pixel snake eats a blinking data bit on each tile) \| Binary stream (pixel 0s and 1s march along). |
 | `wfxP` | Off | Wiring animation for power cables, drawn over the power runs when a distro is picked and Show power runs is on: Off \| Electric arc (a pixel lightning pulse runs each circuit) \| Power up (each circuit switched on tile by tile with a bolt per tile, then a hum; repeats) \| Firecon (a burning fuse runs each circuit, flames die down to embers) \| Plasma (glowing tube with bright blobs) \| Spark shower (sparks burst from each tile connector, fall and bounce) \| Overload (the cable glows red hot from the feed and smokes, then cools; 7 s cycle). |
+| `wfxDet` | 1 | Wiring animation detail (1-6, default 1): each layer pixel of the animation is split into this many finer pixels per side (capped at the layer scale, so never below one screen pixel). 1 is the original chunky look. |
+| `wfxDepth` | false | Wiring animation depth (default off): lit top-left and shaded bottom-right tile edges on installed tiles, a drop shadow one layer pixel down-right, and a soft glow blurred at half layer resolution and scaled up blocky. |
 
 ### 4.2 Per-wall settings
 

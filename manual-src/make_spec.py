@@ -178,6 +178,9 @@ KEYDESC = {
   'fibLen': 'Fibre trunk lengths you own, comma separated, in cunit.',
   'fibTail': 'Copper tail lengths you own (breakout box to the first tile), comma separated, in cunit.',
   # Power cabling
+  # Pixel shading
+  'pxShade': 'Pixel techs only: Flat (the 2D figure snapped to pixels) | Sculpted (the figure built from 3D round cones and ellipsoids on the same skeleton, ray-marched on the GPU with WebGL2, lit from the top left with a rim light, snapped to a 5-step hue-shifted palette ramp with 50% checker dither, inked outline and depth edges) | Splat-painted (Sculpted plus small hashed splats that pick their own shade). Falls back to Flat without WebGL2. Idea from pixel-splats (Apache-2.0).',
+  'pxDetail': 'Pixel techs only: art pixels a tech is drawn tall (32-240, default 56), never more than their height on screen in screen pixels. Higher is finer for very large screens.',
   'pown': 'Per wall: start this wall on its own cable (default on), so walls too far apart never share a Socapex; unused circuits on it are spare.',
   'pcabs': 'Per wall: cables run to this wall (0 = as many as it needs). Circuits past them are marked over capacity.',
   'pmk': 'Per wall, internal: the power link limit TileSmith last set from the maker data (PWR), so a limit the user lowered is kept.',
@@ -212,6 +215,8 @@ KEYDESC = {
   'updAuto': 'Check for updates when TileSmith starts (desktop and phone apps): at most once a day, asks the GitHub API for the latest release and, when it is newer than APP_VERSION, shows a note with Download (the file for this platform), Release notes and Not now.',
   # Wiring animation
   'wfxD': 'Wiring animation for data cables, drawn over the data paths when a processor is picked and Show data paths is on: Off | Signal packets (pixel packets run each port from P to R) | Run the cable (each port laid tile by tile from P with a spark per tile, tiles not reached yet dark, then packets; repeats) | Light pulse (a comet with a long tail) | Data snake (a pixel snake eats a blinking data bit on each tile) | Binary stream (pixel 0s and 1s march along).',
+  'wfxDet': 'Wiring animation detail (1-6, default 1): each layer pixel of the animation is split into this many finer pixels per side (capped at the layer scale, so never below one screen pixel). 1 is the original chunky look.',
+  'wfxDepth': 'Wiring animation depth (default off): lit top-left and shaded bottom-right tile edges on installed tiles, a drop shadow one layer pixel down-right, and a soft glow blurred at half layer resolution and scaled up blocky.',
   'wfxP': 'Wiring animation for power cables, drawn over the power runs when a distro is picked and Show power runs is on: Off | Electric arc (a pixel lightning pulse runs each circuit) | Power up (each circuit switched on tile by tile with a bolt per tile, then a hum; repeats) | Firecon (a burning fuse runs each circuit, flames die down to embers) | Plasma (glowing tube with bright blobs) | Spark shower (sparks burst from each tile connector, fall and bounce) | Overload (the cable glows red hot from the feed and smokes, then cools; 7 s cycle).',
 }
 PATSPEC = {
