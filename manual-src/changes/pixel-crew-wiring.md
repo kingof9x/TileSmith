@@ -15,3 +15,5 @@ for a third power style that looks like fire, called Firecon.
 - Credits in COPYRIGHT-AND-ARTWORK.txt; manual and spec updated.
 - Test: tests/pixelcrew_test.py. Prints ALL OK.
 - Not yet checked by Callum in the app.
+- 2026-12-03 later: Callum asked for more styles; preview added Data C-E and Power D-F, and he asked for all of them in
+  PR #69: Light pulse, Data snake, Binary stream (data); Plasma, Spark shower, Overload (power).

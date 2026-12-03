@@ -23,15 +23,15 @@ async def main():
         # the choices are offered
         r = await ev("()=>({st:[...document.querySelector('[data-k=tstyle]').options].map(o=>o.value),d:[...document.querySelector('[data-k=wfxD]').options].map(o=>o.value),p:[...document.querySelector('[data-k=wfxP]').options].map(o=>o.value)})")
         chk('Pixel' in r['st'], 'Character style offers Pixel')
-        chk(r['d'] == ['Off', 'Signal packets', 'Run the cable'], f"Data cables choices {r['d']}")
-        chk(r['p'] == ['Off', 'Electric arc', 'Power up', 'Firecon'], f"Power cables choices {r['p']}")
+        chk(r['d'] == ['Off', 'Signal packets', 'Run the cable', 'Light pulse', 'Data snake', 'Binary stream'], f"Data cables choices {r['d']}")
+        chk(r['p'] == ['Off', 'Electric arc', 'Power up', 'Firecon', 'Plasma', 'Spark shower', 'Overload'], f"Power cables choices {r['p']}")
         # a wall with data and power paths
         await ev("""()=>{S.cols=8;S.rows=4;storeWall();S.proc='NovaStar VX1000 Pro';applySpec();S.pports=2;S.wmode='Snake';S.showData=true;(S.dists.length||distAct('dadd'));S.pmode='Snake';S.pdt='Socapex (6 circuits per cable)';S.pvolt=120;S.pamps=20;S.showPow=true;storeWall();sync();eachCv(()=>{S.play=false;showAll()});forceRen=true}""")
         await pg.wait_for_timeout(300)
         r = await ev("()=>({d:procOn(),p:pdOn(),on:wfxOn(),an:animNow()})")
         chk(r['d'] and r['p'], 'processor and distro picked'); chk(not r['on'], 'wiring animation off by default')
         base = await ev("()=>{T=10;render();return M.toDataURL()}")
-        for d, pw in [('Signal packets', 'Electric arc'), ('Run the cable', 'Power up'), ('Signal packets', 'Firecon')]:
+        for d, pw in [('Signal packets', 'Electric arc'), ('Run the cable', 'Power up'), ('Signal packets', 'Firecon'), ('Light pulse', 'Plasma'), ('Data snake', 'Spark shower'), ('Binary stream', 'Overload')]:
             await ev("([d,p])=>{S.wfxD=d;S.wfxP=p;sync()}", [d, pw])
             r = await ev("()=>({on:wfxOn(),an:animNow()})"); chk(r['on'] and r['an'], f'{d} + {pw}: the canvas keeps animating')
             f1 = await ev("()=>{T=10;render();return M.toDataURL()}"); f2 = await ev("()=>{T=10.4;render();return M.toDataURL()}")

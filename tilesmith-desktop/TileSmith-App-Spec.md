@@ -312,8 +312,8 @@ dialog) deletes the state and reloads.
 | `font` | JetBrains Mono | UI font: JetBrains Mono (default), OpenDyslexic, or Current (the original Barlow-based stack). Set from Preferences in the Info popup; applies to the app chrome via --font-ui, not to canvas-drawn text. |
 | `hideEng` | false | Hide the Engineering data panel entirely. Toggled from the Hide / Show Engineering Data button in the top bar (desktop only). |
 | `updAuto` | true | Check for updates when TileSmith starts (desktop and phone apps): at most once a day, asks the GitHub API for the latest release and, when it is newer than APP_VERSION, shows a note with Download (the file for this platform), Release notes and Not now. |
-| `wfxD` | Off | Wiring animation for data cables, drawn over the data paths when a processor is picked and Show data paths is on: Off \| Signal packets (pixel packets run each port from P to R) \| Run the cable (each port laid tile by tile from P with a spark per tile, tiles not reached yet dark, then packets; repeats). |
-| `wfxP` | Off | Wiring animation for power cables, drawn over the power runs when a distro is picked and Show power runs is on: Off \| Electric arc (a pixel lightning pulse runs each circuit) \| Power up (each circuit switched on tile by tile with a bolt per tile, then a hum; repeats) \| Firecon (a burning fuse runs each circuit, flames die down to embers). |
+| `wfxD` | Off | Wiring animation for data cables, drawn over the data paths when a processor is picked and Show data paths is on: Off \| Signal packets (pixel packets run each port from P to R) \| Run the cable (each port laid tile by tile from P with a spark per tile, tiles not reached yet dark, then packets; repeats) \| Light pulse (a comet with a long tail) \| Data snake (a pixel snake eats a blinking data bit on each tile) \| Binary stream (pixel 0s and 1s march along). |
+| `wfxP` | Off | Wiring animation for power cables, drawn over the power runs when a distro is picked and Show power runs is on: Off \| Electric arc (a pixel lightning pulse runs each circuit) \| Power up (each circuit switched on tile by tile with a bolt per tile, then a hum; repeats) \| Firecon (a burning fuse runs each circuit, flames die down to embers) \| Plasma (glowing tube with bright blobs) \| Spark shower (sparks burst from each tile connector, fall and bounce) \| Overload (the cable glows red hot from the feed and smokes, then cools; 7 s cycle). |
 
 ### 4.2 Per-wall settings
 
@@ -1364,7 +1364,8 @@ one and a top-left light, and scales it up without smoothing; LED build and Fix 
 
 Wiring animation (S.wfxD, S.wfxP; wfxDraw after the repairs in render()): pixel effects over the data paths and power
 runs, on a layer of about 20 pixels per tile drawn on the master canvas (so every output shows them). Data: Signal
-packets, Run the cable. Power: Electric arc, Power up, Firecon. Run the cable and Power up lay each cable tile by tile
+packets, Run the cable, Light pulse, Data snake, Binary stream. Power: Electric arc, Power up, Firecon, Plasma, Spark
+shower, Overload. Run the cable and Power up lay each cable tile by tile
 (0.32 s a tile, then a 4.5 s hold): tiles not reached yet are covered 78 % black and a tile flashes white as it is
 reached. While one shows, animNow() is true so the canvas keeps redrawing. Effects follow pixelfx (MIT).
 
