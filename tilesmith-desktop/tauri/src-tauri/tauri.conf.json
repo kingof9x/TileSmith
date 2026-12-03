@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "TileSmith",
+  "productName": "TileSmith Tauri Trial",
   "version": "3.5.0",
   "identifier": "com.tilesmith.tauri",
   "build": {
@@ -13,7 +13,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "TileSmith v3.5 - LED Wall Builder (Tauri trial)",
+        "title": "TileSmith Tauri Trial (testing Tauri instead of Electron) - v3.5",
         "width": 1500,
         "height": 900,
         "backgroundColor": "#0d1217",
@@ -54,5 +54,6 @@
       "signingIdentity": "-",
       "exceptionDomain": ""
     }
-  }
+  },
+  "mainBinaryName": "TileSmith-Tauri-Trial"
 }

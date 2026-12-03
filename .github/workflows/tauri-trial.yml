@@ -62,7 +62,7 @@ jobs:
           mkdir -p out
           find src-tauri/target -path '*/release/bundle/*' -type f \( -name '*.exe' -o -name '*.dmg' -o -name '*.AppImage' -o -name '*.deb' \) -exec cp {} out/ \;
           # Windows: the bare program too, to run without installing (needs the WebView2 runtime, built into Windows 10 and 11)
-          if [ -f src-tauri/target/release/tilesmith.exe ]; then cp src-tauri/target/release/tilesmith.exe out/TileSmith-Tauri-portable.exe; fi
+          if [ -f src-tauri/target/release/TileSmith-Tauri-Trial.exe ]; then cp src-tauri/target/release/TileSmith-Tauri-Trial.exe out/TileSmith-Tauri-Trial-portable.exe; fi
           ls -la out
       - uses: actions/upload-artifact@v4
         with:

@@ -28,3 +28,7 @@ BUILD IT
      npm start          (runs it straight from the source)
      npm run dist       (makes the installer in src-tauri/target/release/bundle)
   Or download a ready build from GitHub: Actions > Tauri trial builds > the latest run > Artifacts.
+
+SIDE BY SIDE WITH THE ELECTRON APP
+  The trial is called "TileSmith Tauri Trial" everywhere (program, window title, Task Manager, Start menu) and keeps
+  its own settings, so it can run at the same time as the normal TileSmith to compare them.
