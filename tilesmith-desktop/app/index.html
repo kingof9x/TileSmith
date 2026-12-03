@@ -3390,8 +3390,8 @@ ${SUB(`${SHN} options`,`<div class="g">${F('shName',SHK=='Syphon'?'Syphon server
 ${F('lblCopies','Copies of each end','number','min=1 max=4 step=1')}${F('lblSkip','Start at label no.','number','min=1 max=500 step=1')}
 ${F('lblLayout','Wrap layout','select',['Two identical panels','Flag fold-over (second panel upside down)','Text in the middle, colour on the ends'],'w')}${F('lblFlag','Colour flag style','select',['Big end blocks','Top and bottom bars','Big corner squares'],'w')}${F('lblWall','Wall mark','select',['Wall-shade block + name (several walls only)','Always show wall mark','Wall tint + block (several walls only)'],'w')}${F('lblColor','Colour the labels (data: all green primary / all red return; power: wall shade)','check')}${F('lblJump','Also label the tile-to-tile links','check')}<span id="lblKeepW" class="w">${F('lblKeep','Keep the two ends of a cable in one row','check')}</span></div>
 <div id="lblStat" style="font-size:12px;color:var(--mu);margin:6px 0"></div>
-<div class="row">${MOBILE?B('lbl','Save label sheet'):B('lbl','Print labels')}</div>
-<div style="color:var(--mu);font-size:12px">${MOBILE?'The label sheet is saved as a web page: open it in a browser and print it at 100% scale (no "fit to page").':'Print at 100% scale (turn off "fit to page") so the labels line up with the sheet.'} Each label is a wrap-around strip: it wraps around the cable and sticks to itself. Each label shows the cable name, which end it is, what it plugs into and where the other end goes.</div></div>`);
+<div class="row">${NAT?B('lbl','Save label sheet'):B('lbl','Print labels')}</div>
+<div style="color:var(--mu);font-size:12px">${NAT?'The label sheet is saved as a web page: open it in a browser and print it at 100% scale (no "fit to page").':'Print at 100% scale (turn off "fit to page") so the labels line up with the sheet.'} Each label is a wrap-around strip: it wraps around the cable and sticks to itself. Each label shows the cable name, which end it is, what it plugs into and where the other end goes.</div></div>`);
 $('#bar').innerHTML=B('newc','New Project')+B('psave','Save')+B('popen','Open')+`<span class="dd"><button data-a="undom" aria-haspopup="menu" aria-expanded="false" title="Nothing to undo yet">Undo ▾</button><div class="ddm" id="undom" role="menu" hidden></div></span>`+B('fit','Show entire canvas')+B('ctr','Center canvas')+B('dwtog','Data')+B('pwtog','Power')+B('phtog','Phase')+B('npat','Next pattern')+B('ndi','Start NDI®').replace('<button','<button class="desk-only"')+`<button class="desk-only" data-a="share" data-v="" id="shBtn"${SH_OK?'':' style="display:none"'}>Start ${SHN}</button>`+B('png','Export PNG')+B('pdf','Export PDF')+B('binder','Export binder')+`<span class="dd"><button data-a="lyrm" aria-haspopup="menu" aria-expanded="false" title="The pixel map with the pattern, tile grid, labels and paths on separate layers">Export layers ▾</button><div class="ddm" id="lyrm" role="menu" hidden><button role="menuitem" data-a="lyr" data-v="svg">Layered SVG…</button><button role="menuitem" data-a="lyr" data-v="psd">Layered PSD…</button></div></span>`+`<span class="dd"><button data-a="rxmlm" aria-haspopup="menu" aria-expanded="false">Resolume XML ▾</button><div class="ddm" id="rxmlm" role="menu" hidden>${['One slice per LED wall','One slice per tile'].map(o=>`<button role="menuitem" data-a="rxml" data-v="${o}">${o}</button>`).join('')}</div></span>`+B('bldgo','Start LED Build')+B('dvdgo','Start DVD Screensaver')+B('glgo','Start Tile Faults')+'<label id="zbox">Zoom <input type="range" id="zsl" min="-2" max="4" step="0.01" value="0" aria-label="Zoom"></label>'+'<span id="recs" style="color:#e5484d"></span><span id="zl" style="color:var(--mu)"></span><span id="fpsl" style="color:var(--mu)" title="Frames the master canvas draws per second. It only redraws while something moves."></span>'+`<div class="bar-split"><span>${B('about','ⓘ Info')}${B('manual','📖 Manual').replace('<button','<button title="Opens the TileSmith manual in its own window"')}${B('bugrpt','Report a bug / feedback')}</span>${B('engtog','Hide Engineering Data')}</div>`;
 if(!$('#opf')){const i=document.createElement('input');i.type='file';i.id='opf';i.accept='.tilesmith,.json,application/json';i.hidden=true;document.body.appendChild(i)}
 sync();crewUI();}
@@ -3657,7 +3657,7 @@ sync();fit_if();});
 // recording is stopped first, since its frame size cannot change.
 function fit_if(){if(M.width!=S.cw||M.height!=S.ch){if(REC&&!CVX)endRec(false);M.width=S.cw;M.height=S.ch;if(!CVX)fit();forceRen=true}}
 // dl(b, n): saves the blob b as file n: a download in a browser or the desktop app, the share sheet on a phone.
-function dl(b,n){if(MOBILE){mobSave(b,n);return}const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download=n;a.click()}
+function dl(b,n){if(NAT){mobSave(b,n);return}const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download=n;a.click()}
 // mobile app: write the file and open the share sheet (Save to Files / Photos / Drive, AirDrop, e-mail ...)
 function mobSave(b,n,done){TSM.saveFile(b,n,b&&b.type).then(ok=>toast(ok?(done||'Saved '+n+'.'):'Not saved: '+n,4000),e=>toast('Could not save '+n+': '+(e&&e.message||e)))}
 const vp=$('#vp'),vc=vp.getContext('2d');
@@ -5682,7 +5682,7 @@ function labelsHTML(){const L=labelList(),g=lblGeom(),pages=labelPages(L),mm=v=>
 // browser), or saves the HTML file on a phone.
 function printLabels(){storeWall();if(!lblHas().on){toast('Wire some data or power cables first.');return}
  const html=labelsHTML();
- if(MOBILE){mobSave(new Blob([html],{type:'text/html'}),'tilesmith-cable-labels.html','Label sheet saved. Open it in a browser and print it at 100% scale.');return}
+ if(NAT){mobSave(new Blob([html],{type:'text/html'}),'tilesmith-cable-labels.html','Label sheet saved. Open it in a browser and print it at 100% scale.');return}
  let x=null;try{x=open('','_blank')}catch(e){}
  if(!x){lblPreview(html);return}x.document.write(html+'<script>onload=()=>print()<\/script>');x.document.close()}
 // shown inside the page when the browser blocks pop-up windows (for example the hosted web preview)
@@ -5931,7 +5931,7 @@ function cidStickers(pages){const L=[];eachCv(ci=>{if(!procOn())return;cabIds().
 function cidPDF(){storeWall();if(!cidAny()){toast('Wire the data first: the tiles get their IDs from the data wiring.');return}
  try{const pages=[],lt=pdfLetter(),PW=lt?612:595.28,PH=lt?792:841.89,dt=new Date();cidPages(pages,PW,PH,36);if(S.cidStk)cidStickers(pages);
   const ymd=`${dt.getFullYear()}${String(dt.getMonth()+1).padStart(2,'0')}${String(dt.getDate()).padStart(2,'0')}`,name=`${(S.bShow||'TileSmith').replace(/[^\w-]+/g,'_').replace(/^_+|_+$/g,'').slice(0,40)||'TileSmith'}-cabinet-ids-${ymd}.pdf`;
-  dl(new Blob([pdfBuild(pages)],{type:'application/pdf'}),name);if(!MOBILE)toast(`Saved ${name} (${pages.length} page${pages.length==1?'':'s'}).`,4000)}
+  dl(new Blob([pdfBuild(pages)],{type:'application/pdf'}),name);if(!NAT)toast(`Saved ${name} (${pages.length} page${pages.length==1?'':'s'}).`,4000)}
  catch(e){console.error(e);toast('Could not build the PDF: '+(e&&e.message||e),7000)}}
 // pullPages(pages, PW, PH, mg): the pull sheet pages of the binder: every item to take (tiles, processors, cables,
 // distros, rigging) with need, spare and total, and empty PULLED / LOADED / BACK columns to tick in the warehouse.
@@ -5999,7 +5999,7 @@ async function exportPDF(binder){storeWall();toast('Building the PDF…',2500);a
      pg.unclip()})})}
   if(binder)binderFront(pages[0],pages[1],toc,pages.length,PW,PH,mg,stamp);
   const ymd=`${dt.getFullYear()}${String(dt.getMonth()+1).padStart(2,'0')}${String(dt.getDate()).padStart(2,'0')}`,name=binder?`${(S.bShow||'TileSmith').replace(/[^\w-]+/g,'_').replace(/^_+|_+$/g,'').slice(0,40)||'TileSmith'}-binder-${ymd}.pdf`:`TileSmith-${S.cw}x${S.ch}-${ymd}.pdf`;
-  dl(new Blob([pdfBuild(pages)],{type:'application/pdf'}),name);if(!MOBILE)toast(`Saved ${name} (${pages.length} page${pages.length==1?'':'s'}).`,4000)
+  dl(new Blob([pdfBuild(pages)],{type:'application/pdf'}),name);if(!NAT)toast(`Saved ${name} (${pages.length} page${pages.length==1?'':'s'}).`,4000)
  }catch(e){console.error(e);toast('Could not build the PDF: '+(e&&e.message||e),7000)}}
 // ---------- send a canvas to a display (desktop app): a borderless full-screen window on that display, opened from this page so the
 // canvas is drawn straight into it every frame (no copying between processes). The canvas element is sized in device pixels, so one
@@ -6118,7 +6118,7 @@ function exportConfig(){storeWall();if(!procOn()){toast('Pick an LED processor f
   if(used.size){none=false;files.push({name:'receiving-card-files/README.txt',data:['NovaStar receiving card files used in this project','',...[...used.values()].map(({r,walls:ws})=>`${r.name}${r.vendor?' | vendor/source: '+r.vendor:''}${r.revision?' | revision: '+r.revision:''}\r\n  used on: ${ws.join(', ')}`),'','Send them to the receiving cards in NovaLCT (Screen Configuration > Receiving Card > Load from File, then Send and Save) only on cabinets that match the file.'].join('\r\n')})}}
  if(none){toast('Wire some data first (Data wiring), then download the config file.',5000);return}
  files.push({name:'README.txt',data:['TileSmith processor config (EXPERIMENTAL)','',`Processor: ${S.proc}`,'',nova?'novastar-screen*.scr: NovaLCT screen connection file. In NovaLCT open Screen Configuration > Screen Connection, load the file (Load from File), compare the cabinet map with your cables, then Send to HW and Save. Each wall is one screen; each tile is a cabinet with its sending card, port and order on the cable. Return / backup ports are not included (set redundancy in NovaLCT). NovaStar COEX units managed in VMP (VX Pro, MX series) use VMP project files and may not accept .scr files.':'No loadable configuration file format is published for this processor, so only the wiring sheet is included.','','wiring*.csv / wiring*.json: every wired tile with its port, sending card, order on the cable and pixel position on the canvas.','','Made by TileSmith. Verify everything on the processor before use.'].join('\r\n')});
- const fn=`tilesmith-${nova?'novastar-config':'wiring'}${CVS.length>1?'':cvTag()}.zip`;dl(zipStore(files),fn);if(!MOBILE)toast(`Saved ${fn}${sum.length?' ('+sum.join('; ')+')':''}. Experimental: check everything on the processor.`,7000)}
+ const fn=`tilesmith-${nova?'novastar-config':'wiring'}${CVS.length>1?'':cvTag()}.zip`;dl(zipStore(files),fn);if(!NAT)toast(`Saved ${fn}${sum.length?' ('+sum.join('; ')+')':''}. Experimental: check everything on the processor.`,7000)}
 // ---------- Resolume Arena Advanced Output preset (XmlState > ScreenSetup > Screen > Slice), composition = canvas, one virtual output the size of the canvas
 function resolumeXML(){storeWall();const P=(n,t,v)=>`<Param name="${n}" T="${t}" value="${esc(v)}"/>`,V=(x,y,w,h)=>[[x,y],[x+w,y],[x+w,y+h],[x,y+h]].map(([a,b])=>`<v x="${a}" y="${b}"/>`).join('');let id=Date.now();
 const rects=[];walls.forEach((w,i)=>{const nm=w.name||'Wall '+(i+1);if(/per tile/.test(S.resSl))[...pieces(w).list].sort((a,b)=>a.id-b.id).forEach(R=>rects.push([`${nm} T${pad(R.id-1)}${R.half?' half':''}`,w.ox+R.x,w.oy+R.y,R.w,R.h]));else rects.push([nm,w.ox,w.oy,wW(w),wH(w)])});
@@ -6137,7 +6137,7 @@ if(DESK){try{const fs=require('fs'),path=require('path'),os=require('os'),dir=pa
 if(MOBILE){mobSave(new Blob([xml],{type:'application/xml'}),fn,`Saved ${fn}. Copy it to Documents/Resolume Arena/Presets/Advanced Output on the computer that runs Resolume, then pick it in Arena's Advanced Output preset list.`);return}
 dl(new Blob([xml],{type:'application/xml'}),fn);msg(`Saved ${fn}. Copy it to Documents/Resolume Arena/Presets/Advanced Output, pick it in Arena's Advanced Output preset list, then assign the screen to your real output.`)}
 // ---------- real NDI® output (desktop app): loads TileSmith's built-in NDI® runtime, or an installed one, via koffi
-const PLAT=(typeof process!='undefined'&&process.platform)||'web',MAC=PLAT=='darwin',WIN=PLAT=='win32',LIN=PLAT=='linux';
+const PLAT=(typeof process!='undefined'&&process.platform)||(window.TSM&&TSM.platform==='tauri'&&TSM.os)||'web',MAC=PLAT=='darwin',WIN=PLAT=='win32',LIN=PLAT=='linux';
 // The version of this build, stamped by scripts/set-version.js; Check for updates compares it with the latest GitHub release.
 const APP_VERSION='3.5';
 const DESK=typeof require=='function'&&typeof process!='undefined'&&!!(process.versions&&process.versions.electron);let nd=null;
@@ -6145,6 +6145,9 @@ const DESK=typeof require=='function'&&typeof process!='undefined'&&!!(process.v
 // (mobile/src/mobile-bridge.js provides window.TSM); NDI®, Spout and Syphon controls are hidden there
 const MOBILE=!DESK&&!!(window.Capacitor&&typeof Capacitor.isNativePlatform=='function'&&Capacitor.isNativePlatform()&&window.TSM);
 if(MOBILE)document.documentElement.classList.add('mobile','mobile-'+TSM.platform);
+// the Tauri desktop app (trial, tilesmith-desktop/tauri): the desktop page with window.TSM from tauri/src/tauri-bridge.js
+// for saving files, links, recording and NDI®. NAT: saving and links go through window.TSM (phone apps and Tauri).
+const TAURI=!DESK&&!MOBILE&&!!(window.TSM&&TSM.platform==='tauri'),NAT=MOBILE||TAURI;
 // ndiMsg(t, bad): shows a status line under the NDI® button (green, or red and also as a toast when bad).
 function ndiMsg(t,bad){const e=$('#ndis');if(e){e.textContent=t;e.className=bad?'bad':'ok'}if(bad)toast(t)}
 let NL=null;
@@ -6168,7 +6171,7 @@ function cvSwapCheck(){if(REC&&REC.kind=='mr')return;if(CVX){setTimeout(cvSwapCh
  const fresh=m=>{const n=document.createElement('canvas');n.width=m.width;n.height=m.height;const x=n.getContext('2d',{willReadFrequently:rf});x.drawImage(m,0,0);return[n,x]};
  if(ctxRF(mc)!==rf){[M,mc]=fresh(M);grabIm=null;grabGen=-1;forceRen=true}
  CVS.forEach((c,i)=>{if(i===cc){c.M=M;c.mc=mc;c.grabIm=grabIm;c.grabGen=grabGen;return}if(ctxRF(c.mc)!==rf){[c.M,c.mc]=fresh(c.M);c.grabIm=null;c.grabGen=-1;forceRen=true}})}
-function outSync(){cvSwapCheck();const on=!!nd||!!shOut||!!REC||!!LOOPREC;if(on===outSync.v)return;outSync.v=on;if(DESK)try{require('electron').ipcRenderer.send('output-active',on)}catch(e){}}
+function outSync(){cvSwapCheck();const on=!!nd||!!shOut||!!REC||!!LOOPREC;if(on===outSync.v)return;outSync.v=on;if(DESK)try{require('electron').ipcRenderer.send('output-active',on)}catch(e){}else if(TAURI)TSM.keepAwake(on)}
 // ndiOwn(fs, path): looks for the NDI® runtime library shipped inside TileSmith (resources/ndi, or bin/ndi in a source
 // checkout). Returns its path or null.
 function ndiOwn(fs,path){const N0=MAC?'libndi.dylib':LIN?'libndi.so.6':'Processing.NDI.Lib.x64.dll',c=[];if(process.resourcesPath)c.push(path.join(process.resourcesPath,'ndi',N0));
@@ -6189,7 +6192,10 @@ for(const b of [env.ProgramFiles,env.ProgramW6432,'C:\\Program Files'].filter(Bo
 // ndiLoad(): loads the NDI® library through koffi (a foreign-function library, no native build needed) once, and
 // declares the few functions TileSmith calls: initialize, create a sender, send a video frame, destroy. Returns the
 // cached function table NL.
-function ndiLoad(){if(NL)return NL;const koffi=require('koffi'),path=require('path'),fs=require('fs'),env=process.env,N=MAC?'libndi.dylib':LIN?'libndi.so.6':'Processing.NDI.Lib.x64.dll',f=ndiFind(fs,path,env);let lib;
+function ndiLoad(){if(NL)return NL;
+// Tauri: the NDI® calls go to Rust through the bridge (tauri/src-tauri/src/ndi.rs), which finds and loads the runtime itself
+if(TAURI){NDI_FROM='';TSM.ndi.load().then(f=>{NDI_FROM=f},e=>{ndiStop();ndiMsg(String(e),1)});return NL=TSM.ndi}
+const koffi=require('koffi'),path=require('path'),fs=require('fs'),env=process.env,N=MAC?'libndi.dylib':LIN?'libndi.so.6':'Processing.NDI.Lib.x64.dll',f=ndiFind(fs,path,env);let lib;
 try{lib=koffi.load(f||N)}catch(e){throw Error('NDI® runtime not found or failed to load ('+(f||N)+'). Rebuild TileSmith with the free NDI® SDK installed so the runtime is built in (see the BUILD instructions), or install the NDI® Runtime or NDI® Tools from ndi.video, then relaunch. '+e.message)}
 koffi.struct('NDIlib_send_create_t',{p_ndi_name:'const char *',p_groups:'const char *',clock_video:'bool',clock_audio:'bool'});
 koffi.struct('NDIlib_video_frame_v2_t',{xres:'int',yres:'int',FourCC:'int',frame_rate_N:'int',frame_rate_D:'int',picture_aspect_ratio:'float',frame_format_type:'int',timecode:'int64_t',p_data:'uint8_t *',line_stride_in_bytes:'int',p_metadata:'const char *',timestamp:'int64_t'});
@@ -6202,7 +6208,7 @@ function ndiLabel(){document.querySelectorAll('[data-a=ndi]').forEach(b=>{b.text
 function ndiStop(){if(!nd)return;clearInterval(nd.st);const per=nd.per;nd=null;per.forEach(s=>{try{NL.destroy(s.inst)}catch(e){}});ndiLabel();outSync()}
 // toggleNdi(): the Start/Stop NDI® button. Desktop only. Starting loads the library, creates the sender for canvas 1
 // (more are made per canvas in ndiFrame), then starts the output clock with ndiBegin. Errors are shown in plain words.
-function toggleNdi(){if(!DESK){ndiMsg('Real NDI® output is only available in the desktop app (Windows or Mac).',1);return}
+function toggleNdi(){if(!DESK&&!TAURI){ndiMsg('Real NDI® output is only available in the desktop app (Windows or Mac).',1);return}
 if(nd){ndiStop();ndiMsg('NDI® stopped');toast('NDI® stopped.',3000);return}
 try{const L=ndiLoad(),inst=L.create({p_ndi_name:S.ndiName||'TileSmith-LED-Out',p_groups:null,clock_video:false,clock_audio:false});if(!inst)throw Error('Could not create NDI® sender');
 ndiBegin(L,inst);ndiMsg('● Broadcasting NDI® source: '+S.ndiName+' ('+NDI_FROM+')');toast('● NDI® source '+(S.ndiName||'TileSmith-LED-Out')+' is live.',4000)}catch(e){nd=null;ndiLabel();ndiMsg(String(e.message||e),1)}}
@@ -6226,7 +6232,7 @@ OC.next+=F;const t=performance.now();if(OC.next<t-F)OC.next=t;OC.tm=setTimeout(o
 // ndiBegin(L, inst): records that NDI® is on (nd, one sender per canvas in nd.per), starts the output clock and a
 // 1-second timer that shows the frame rate and how many receivers are connected.
 function ndiBegin(L,inst){nd={L,send:L.send,per:new Map([[CVS[0],{inst,sent:-1}]]),n:0};outSync();ocRun();
-nd.st=setInterval(()=>{if(nd){const f=v=>v.toFixed(1);ndiMsg('● NDI® '+S.ndiName+(nd.per.size>1?' + '+(nd.per.size-1)+' more (one per canvas)':'')+' · '+nd.n+' fps · '+M.width+'×'+M.height+' · per frame: render '+f(PERF.render)+' ms, read '+f(PERF.read)+' ms, send '+f(PERF.send)+' ms'+(S.ndiIdle&&!animNow()?' · still picture, saving CPU':'')+(document.hidden?' · window hidden':'')+(NDI_FROM?' · '+NDI_FROM:''));nd.n=0}},1000);ndiLabel()}
+nd.st=setInterval(()=>{if(nd){const f=v=>v.toFixed(1);if(TAURI)PERF.send=TSM.ndi.stats.ms;ndiMsg('● NDI® '+S.ndiName+(nd.per.size>1?' + '+(nd.per.size-1)+' more (one per canvas)':'')+' · '+nd.n+' fps · '+M.width+'×'+M.height+' · per frame: render '+f(PERF.render)+' ms, read '+f(PERF.read)+' ms, send '+f(PERF.send)+' ms'+(S.ndiIdle&&!animNow()?' · still picture, saving CPU':'')+(document.hidden?' · window hidden':'')+(NDI_FROM?' · '+NDI_FROM:'')+(TAURI&&TSM.ndi.stats.skipped?' · '+TSM.ndi.stats.skipped+' frames skipped':''));if(TAURI)TSM.ndi.stats.skipped=0;nd.n=0}},1000);ndiLabel()}
 // One read of the master canvas per redraw, shared by NDI and the video recorder (a still picture is never re-read).
 let grabIm=null,grabGen=-1;
 // grabFrame(): reads the master canvas pixels (RGBA) once per drawn frame and caches them (grabIm, keyed by gen and
@@ -6242,7 +6248,7 @@ for(let i=0;i<CVS.length&&nd;i++)withCv(i,()=>{const W=M.width,H=M.height;if(W<1
  if(S.ndiIdle&&s.sent===gen)return;
 const im=grabFrame(),fr=NFR[ndiRate()];
 // RGBX: the canvas is always opaque, so NDI skips compressing and sending an alpha channel
-const t0=performance.now();nd.send(s.inst,{xres:W,yres:H,FourCC:0x58424752,frame_rate_N:fr[0],frame_rate_D:fr[1],picture_aspect_ratio:W/H,frame_format_type:1,timecode:9223372036854775807n,p_data:Buffer.from(im.data.buffer,im.data.byteOffset,im.data.length),line_stride_in_bytes:W*4,p_metadata:null,timestamp:0n});ema('send',performance.now()-t0);s.sent=gen;any=true});if(any&&nd)nd.n++}
+const t0=performance.now();nd.send(s.inst,{xres:W,yres:H,FourCC:0x58424752,frame_rate_N:fr[0],frame_rate_D:fr[1],picture_aspect_ratio:W/H,frame_format_type:1,timecode:9223372036854775807n,p_data:DESK?Buffer.from(im.data.buffer,im.data.byteOffset,im.data.length):im.data,line_stride_in_bytes:W*4,p_metadata:null,timestamp:0n});ema('send',performance.now()-t0);s.sent=gen;any=true});if(any&&nd)nd.n++}
 catch(e){ndiStop();ndiMsg('NDI® error: '+(e.message||e),1)}}
 addEventListener('beforeunload',ndiStop);
 // ---------- Spout (Windows) and Syphon (Mac) output (desktop app): shares the master canvas with other programs on
@@ -6426,7 +6432,7 @@ $('#bugrpt').addEventListener('click',e=>{if(e.target.id=='bugrpt')hideBugReport
 // handler (Electron shell), mobile uses the wrapper, a browser uses a mailto: link.
 function openMail(subject,body){const u='mailto:tilesmithapp@gmail.com?subject='+encodeURIComponent(subject)+'&body='+encodeURIComponent(body);
  if(DESK){try{require('electron').shell.openExternal(u);return}catch(err){}}
- if(MOBILE){try{TSM.openUrl(u);return}catch(err){}}
+ if(NAT){try{TSM.openUrl(u);return}catch(err){}}
  location.href=u}
 $('#bugSend').onclick=()=>{const cv=$('#bugCv'),desc=$('#bugDesc').value.trim();
  cv.toBlob(b=>{const n='tilesmith-bugreport-'+Date.now()+'.png';dl(b,n);
@@ -6442,7 +6448,7 @@ document.body.insertAdjacentHTML('beforeend','<div id="toast" role="status" hidd
 // for user notices; a new toast replaces the old one.
 function toast(t,ms=9000){const e=$('#toast');if(!e)return;e.textContent=t;e.hidden=false;clearTimeout(toastT);toastT=setTimeout(()=>e.hidden=true,ms)}
 $('#cpy').onclick=()=>{const t=$('#cpy');try{navigator.clipboard.writeText('tilesmithapp@gmail.com')}catch(e){}t.textContent='Copied!';setTimeout(()=>t.textContent='Copy email',1500)};
-document.addEventListener('click',e=>{const a=e.target.closest&&e.target.closest('a.ext');if(a&&DESK){e.preventDefault();try{require('electron').shell.openExternal(a.href)}catch(x){}}if(a&&MOBILE){e.preventDefault();TSM.openUrl(a.href)}});
+document.addEventListener('click',e=>{const a=e.target.closest&&e.target.closest('a.ext');if(a&&DESK){e.preventDefault();try{require('electron').shell.openExternal(a.href)}catch(x){}}if(a&&NAT){e.preventDefault();TSM.openUrl(a.href)}});
 if(DESK)try{if(!ndiOwn(require('fs'),require('path')))$('#ndiinc').textContent='This build does not include the NDI® runtime, so NDI® output uses the NDI® Runtime or NDI® Tools installed on this computer (© Vizrt NDI AB).'}catch(x){}
 $('#ndilic').onclick=()=>{const url='https://ndi.link/ndisdk_license';if(!DESK){open(url,'_blank','noopener');return}
  try{const fs=require('fs'),path=require('path'),own=ndiOwn(fs,path),{shell}=require('electron');const d=own&&path.dirname(own),f=d&&fs.readdirSync(d).filter(n=>/licen[cs]e/i.test(n)&&/\.(txt|rtf|md|pdf)$/i.test(n))[0];
@@ -6452,8 +6458,8 @@ $('#shlic').onclick=()=>{const web=MAC?'https://github.com/Syphon/Syphon-Framewo
   const dirs=MAC?[path.join(rp,'syphon'),path.join(cw,'bin','mac','syphon')]:[path.join(rp,'spout'),path.join(cw,'bin','spout')];
   for(const d of dirs){let l=[];try{l=fs.readdirSync(d).filter(n=>/licen[cs]e/i.test(n)&&/\.(txt|md)$/i.test(n))}catch(e){}if(l.length){l.forEach(n=>shell.openPath(path.join(d,n)));return}}
   shell.openExternal(web)}catch(x){open(web,'_blank','noopener')}};
-$('#kofi').onclick=e=>{if(DESK){e.preventDefault();try{require('electron').shell.openExternal('https://ko-fi.com/kingof9x')}catch(x){}}if(MOBILE){e.preventDefault();TSM.openUrl('https://ko-fi.com/kingof9x')}};
-$('#mail').onclick=e=>{if(DESK){e.preventDefault();try{require('electron').shell.openExternal('mailto:tilesmithapp@gmail.com')}catch(x){}}if(MOBILE){e.preventDefault();TSM.openUrl('mailto:tilesmithapp@gmail.com')}};
+$('#kofi').onclick=e=>{if(DESK){e.preventDefault();try{require('electron').shell.openExternal('https://ko-fi.com/kingof9x')}catch(x){}}if(NAT){e.preventDefault();TSM.openUrl('https://ko-fi.com/kingof9x')}};
+$('#mail').onclick=e=>{if(DESK){e.preventDefault();try{require('electron').shell.openExternal('mailto:tilesmithapp@gmail.com')}catch(x){}}if(NAT){e.preventDefault();TSM.openUrl('mailto:tilesmithapp@gmail.com')}};
 // Check for updates: asks GitHub for the latest release (api.github.com, no sign-in) and offers the download that fits
 // this computer. Nothing is downloaded or installed by the app itself: Download opens the file's link in the browser.
 const UPD_API='https://api.github.com/repos/kingof9x/TileSmith/releases/latest',UPD_PAGE='https://github.com/kingof9x/TileSmith/releases/latest',UPD_LAST='tilesmith-upd-last';
@@ -6471,7 +6477,7 @@ function updAssetName(){
  return null}
 // openLink(url): opens a web address in the system browser (desktop or mobile wrapper) or a new tab, never inside the
 // app window (see the navigation lock in main.js).
-function openLink(url){if(DESK){try{require('electron').shell.openExternal(url);return}catch(x){}}if(MOBILE){try{TSM.openUrl(url);return}catch(x){}}open(url,'_blank','noopener')}
+function openLink(url){if(DESK){try{require('electron').shell.openExternal(url);return}catch(x){}}if(NAT){try{TSM.openUrl(url);return}catch(x){}}open(url,'_blank','noopener')}
 // updFetch(): asks the GitHub API for the latest release and returns {tag, url, notes, asset for this platform, size,
 // sha256 digest}; {none:true} if there is no release yet. Throws on network or HTTP errors.
 async function updFetch(){const r=await fetch(UPD_API,{headers:{Accept:'application/vnd.github+json'},cache:'no-store'});
@@ -6723,7 +6729,7 @@ try{if(save){r.pr.stdin.end();recUI('Finishing HAP encode… please wait')}else{
 // recToggle(): starts or cancels the LED build video: a recording that shows the blank canvas for the intro seconds,
 // plays the build, then holds the finished wall (phases driven by recTick).
 function recToggle(){if(REC){endRec(false);return}
-if(MOBILE){if(LOOPREC)return;try{const r={ph:'blank',t0:performance.now(),save:false};recStartMR(r);S.play=true;reset();REC=r;recUI('● REC blank canvas')}catch(e){REC=null;recUI('Cannot record: '+(e.message||e))}return}
+if(NAT){if(LOOPREC)return;try{const r={ph:'blank',t0:performance.now(),save:false};recStartMR(r);S.play=true;reset();REC=r;recUI('● REC blank canvas')}catch(e){REC=null;recUI('Cannot record: '+(e.message||e))}return}
 if(!DESK){recUI('HAP .mov export is only available in the desktop app (Windows or Mac).');return}
 let ff;try{ff=ffFind()}catch(e){recUI(e.message);return}
 try{const r={ph:'blank',t0:performance.now(),save:false};S.play=true;reset();REC=r;recStartFF(r,ff);outSync();recUI('● REC blank canvas')}catch(e){REC=null;showAll();recUI('Cannot record: '+(e.message||e))}}
@@ -7019,7 +7025,7 @@ function stopMarking(){halfEdit=false}
 // ---------- Save / Open project: one .tilesmith file (JSON) with everything, including uploaded logos, patterns, DVD image and the crew
 function saveProject(){let o;try{o=stateObj();o.rc=rcForProject()}catch(e){toast('Could not save the project: '+(e.message||e),6000);return}
  const z=n=>String(n).padStart(2,'0'),d=new Date(),name=`TileSmith-project-${d.getFullYear()}${z(d.getMonth()+1)}${z(d.getDate())}-${z(d.getHours())}${z(d.getMinutes())}.tilesmith`;
- dl(new Blob([JSON.stringify(Object.assign({format:'TileSmith project',saved:d.toISOString()},o))],{type:'application/json'}),name);if(!MOBILE)toast('Saved '+name,4000)}
+ dl(new Blob([JSON.stringify(Object.assign({format:'TileSmith project',saved:d.toISOString()},o))],{type:'application/json'}),name);if(!NAT)toast('Saved '+name,4000)}
 // openProjectAsk(f): reads a chosen .tilesmith file, checks it is a TileSmith project (an object with S and a non-
 // empty walls list) and asks before replacing the current design.
 function openProjectAsk(f){const rd=new FileReader();rd.onerror=()=>toast('Could not read '+f.name,6000);rd.onload=()=>{let o;try{o=JSON.parse(rd.result)}catch(e){}

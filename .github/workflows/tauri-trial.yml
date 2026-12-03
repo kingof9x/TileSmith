@@ -1,0 +1,71 @@
+# Tauri trial builds: builds the trial Tauri version of TileSmith (tilesmith-desktop/tauri) for Windows, Mac and Linux
+# on every pull request that touches it, and on demand (Actions > Tauri trial builds > Run workflow).
+# The finished apps are attached to the run as downloads (scroll to "Artifacts" at the bottom of the run's page).
+# This is separate from the Electron builds (Build and release, PR test builds), which it does not change.
+
+name: Tauri trial builds
+
+on:
+  pull_request:
+    paths: ['tilesmith-desktop/tauri/**', 'tilesmith-desktop/app/**', '.github/workflows/tauri-trial.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tauri-trial-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            name: windows
+            args: --bundles nsis
+          - os: macos-latest
+            name: mac-universal
+            args: --target universal-apple-darwin --bundles dmg
+          - os: ubuntu-22.04
+            name: linux-x64
+            args: --bundles appimage,deb
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: tilesmith-desktop/tauri
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.name == 'mac-universal' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: tilesmith-desktop/tauri/src-tauri
+      - name: Linux libraries (WebKitGTK and friends)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev libxdo-dev patchelf
+      - run: npm install --no-audit --no-fund --include=optional
+      - name: Build
+        run: npx tauri build ${{ matrix.args }}
+      - name: Collect the app files
+        shell: bash
+        run: |
+          mkdir -p out
+          find src-tauri/target -path '*/release/bundle/*' -type f \( -name '*.exe' -o -name '*.dmg' -o -name '*.AppImage' -o -name '*.deb' \) -exec cp {} out/ \;
+          # Windows: the bare program too, to run without installing (needs the WebView2 runtime, built into Windows 10 and 11)
+          if [ -f src-tauri/target/release/tilesmith.exe ]; then cp src-tauri/target/release/tilesmith.exe out/TileSmith-Tauri-portable.exe; fi
+          ls -la out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TileSmith-Tauri-trial-${{ matrix.name }}
+          path: tilesmith-desktop/tauri/out/*
+          if-no-files-found: error

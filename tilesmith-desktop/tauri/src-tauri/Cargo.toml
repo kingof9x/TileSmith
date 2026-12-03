@@ -1,0 +1,29 @@
+[package]
+name = "tilesmith"
+version = "3.5.0"
+description = "TileSmith - LED Wall Builder (Tauri trial)"
+authors = ["Callum Davenport-Lambton"]
+license = "GPL-3.0-or-later"
+edition = "2021"
+rust-version = "1.77"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+tauri-plugin-opener = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+libloading = "0.8"
+keepawake = { version = "0.6", default-features = false }
+percent-encoding = "2"
+
+[profile.release]
+# smaller, faster app: one codegen unit, link-time optimisation, no debug symbols, panics abort
+codegen-units = 1
+lto = true
+opt-level = 3
+panic = "abort"
+strip = true
