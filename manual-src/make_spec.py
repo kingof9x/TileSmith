@@ -103,7 +103,7 @@ KEYDESC = {
   'hat': 'Technician hard hat colour.',
   'vest': 'Technician vest colour.',
   'logo': 'Vest logo text.',
-  'tstyle': 'Technician character style: Classic | Hand-drawn (Rocketbox workers rendered with three.js and an ink shader; files in app/crew, loaded only when picked; Classic is drawn without WebGL) | Backlit (dark Canvas 2D figure with a rim of wall light and reflective tape).',
+  'tstyle': 'Technician character style: Classic | Hand-drawn (Rocketbox workers rendered with three.js and an ink shader; files in app/crew, loaded only when picked; Classic is drawn without WebGL) | Backlit (dark Canvas 2D figure with a rim of wall light and reflective tape) | Pixel (the same figure drawn about 56 px tall into a small canvas, alpha snapped, 1 px ink outline, top-left light, scaled up without smoothing).',
   'cd': 'Show crew details editor and name tags.',
   'play': 'Build animation playing (not saved).',
   'font': 'UI font: JetBrains Mono (default), OpenDyslexic, or Current (the original Barlow-based stack). Set from Preferences in the Info popup; applies to the app chrome via --font-ui, not to canvas-drawn text.',
@@ -210,6 +210,9 @@ KEYDESC = {
   'glk': 'Wall key: faulty tiles of the wall: [[tile key, fault index]].',
   # Updates
   'updAuto': 'Check for updates when TileSmith starts (desktop and phone apps): at most once a day, asks the GitHub API for the latest release and, when it is newer than APP_VERSION, shows a note with Download (the file for this platform), Release notes and Not now.',
+  # Wiring animation
+  'wfxD': 'Wiring animation for data cables, drawn over the data paths when a processor is picked and Show data paths is on: Off | Signal packets (pixel packets run each port from P to R) | Run the cable (each port laid tile by tile from P with a spark per tile, tiles not reached yet dark, then packets; repeats).',
+  'wfxP': 'Wiring animation for power cables, drawn over the power runs when a distro is picked and Show power runs is on: Off | Electric arc (a pixel lightning pulse runs each circuit) | Power up (each circuit switched on tile by tile with a bolt per tile, then a hum; repeats) | Firecon (a burning fuse runs each circuit, flames die down to embers).',
 }
 PATSPEC = {
  'tileshade': 'Classic pixel map. Tiles alternate (checkerboard by grid cell) between Tile-shade colour and that colour mixed 50% with white. White 1.5 px+ lines corner to corner across the wall, a centre circle of radius h/4. Wall name (light box, dark text) and "W {w} X H {h}" (dark box, white text) in the middle, font f = max(12, min(h/22, w/30)). Position label "X {x},Y {y}" (canvas position of the first tile\'s top-left corner; first tile = top row, then leftmost) drawn as an overlay at that corner: white text on rgba(0,0,0,.62). Footer centred at the bottom: "{name} / Position: X {ox}, Y {oy} / {cols}.0 Columns X {rows}.0 Rows - {N} Cabinets Total ({n} half) / Resolution: {w} x {h} ( {w*h} ) / Aspect Ratio: {w/h}" in a light box, font max(10, min(h/50, tileH/10)) shrunk to fit 98% of the wall width; drawn again above the tile borders.',
@@ -811,6 +814,15 @@ for each build phase with the walk blended in, rendered by three.js r147 into an
 outline / flat-colour shader, then drawn onto the wall like the Classic tech. The files load only when Hand-drawn is
 picked; without them or without WebGL the Classic tech is drawn and #crewNote says why. Backlit is a dark Canvas 2D
 figure with a rim of wall light and bright reflective tape. Hat, vest, logo and name tags apply to every style.
+Pixel (drawPixel in CX) poses the same skeleton, draws it with the Backlit figure code in full colour about 56 px
+tall into a small canvas, snaps alpha and colour, adds a 1 px ink outline, an ink line where a dark part meets a light
+one and a top-left light, and scales it up without smoothing; LED build and Fix glitch both use it.
+
+Wiring animation (S.wfxD, S.wfxP; wfxDraw after the repairs in render()): pixel effects over the data paths and power
+runs, on a layer of about 20 pixels per tile drawn on the master canvas (so every output shows them). Data: Signal
+packets, Run the cable. Power: Electric arc, Power up, Firecon. Run the cable and Power up lay each cable tile by tile
+(0.32 s a tile, then a 4.5 s hold): tiles not reached yet are covered 78 % black and a tile flashes white as it is
+reached. While one shows, animNow() is true so the canvas keeps redrawing. Effects follow pixelfx (MIT).
 
 Build mode (wall key bmode): Ground stack builds up from the floor from any start corner, row by row or column by
 column. Flown from motors and Flown from truss hang the wall top row first, a row at a time: each row goes on at floor
