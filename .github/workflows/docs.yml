@@ -1,4 +1,4 @@
-# Builds the manuals (TileSmith-Manual.pdf, TileSmith-Mobile-Manual.pdf) and the app spec (TileSmith-App-Spec.md)
+# Builds the manuals (TileSmith-Manual.pdf, its translations such as TileSmith-Manual-es.pdf, TileSmith-Mobile-Manual.pdf) and the app spec (TileSmith-App-Spec.md)
 # for a release, attaches them to that release and commits them to the project so the copies in the repository match.
 #
 # It starts by itself when "Build and release" has published a release. To build them again (or for an older release,
@@ -99,6 +99,16 @@ jobs:
         if: ${{ steps.rel.outputs.skip != 'true' }}
         working-directory: manual-src
         run: python make_manual.py
+      # The desktop manual in each language listed in manual-src/manual_i18n.py (LANGS), with screenshots of the app in
+      # that language. If one fails, the English manual and the other documents still go out.
+      - name: Translated desktop manuals
+        if: ${{ steps.rel.outputs.skip != 'true' }}
+        continue-on-error: true
+        working-directory: manual-src
+        run: |
+          for L in $(python -c "import manual_i18n; print(' '.join(manual_i18n.LANGS))"); do
+            echo "::group::Manual in $L"; MANUAL_LANG="$L" python make_manual.py; echo "::endgroup::"
+          done
       # The Android kit screenshots and animations feed the mobile manual; if they fail the mobile manual is still built
       - name: Android kit screenshots
         if: ${{ steps.rel.outputs.skip != 'true' }}
@@ -126,9 +136,9 @@ jobs:
         run: |
           V="${TAG#v}"
           mkdir -p docs-out
-          cp tilesmith-desktop/TileSmith-Manual.pdf tilesmith-desktop/TileSmith-Mobile-Manual.pdf tilesmith-desktop/TileSmith-App-Spec.md docs-out/
+          cp tilesmith-desktop/TileSmith-Manual.pdf tilesmith-desktop/TileSmith-Manual-*.pdf tilesmith-desktop/TileSmith-Mobile-Manual.pdf tilesmith-desktop/TileSmith-App-Spec.md docs-out/
           if echo "$V" | grep -Eq '^[0-9]+(\.[0-9]+)+$'; then
-            for f in TileSmith-Manual.pdf TileSmith-Mobile-Manual.pdf; do
+            for f in $(cd docs-out && ls *.pdf); do
               pdftotext docs-out/$f - | grep -q "v$V" || { echo "::error::$f does not show version $V"; exit 1; }
             done
             head -1 docs-out/TileSmith-App-Spec.md | grep -q "TileSmith $V " || { echo "::error::the app spec does not show version $V"; exit 1; }
@@ -151,7 +161,7 @@ jobs:
           TAG: ${{ steps.rel.outputs.tag }}
         run: gh release upload "$TAG" docs-out/* --clobber --repo "$GITHUB_REPOSITORY"
 
-      # Only the three documents are committed (set-version also stamped the app files above; those stay out of the commit).
+      # Only the documents are committed (set-version also stamped the app files above; those stay out of the commit).
       - name: Commit the documents to the project
         if: ${{ steps.rel.outputs.skip != 'true' && !inputs.only_build }}
         env:
@@ -159,7 +169,7 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add tilesmith-desktop/TileSmith-Manual.pdf tilesmith-desktop/TileSmith-Mobile-Manual.pdf tilesmith-desktop/TileSmith-App-Spec.md
+          git add tilesmith-desktop/TileSmith-Manual.pdf tilesmith-desktop/TileSmith-Manual-*.pdf tilesmith-desktop/TileSmith-Mobile-Manual.pdf tilesmith-desktop/TileSmith-App-Spec.md
           if git diff --cached --quiet; then echo "Nothing changed."; exit 0; fi
           git commit -m "Documentation for $TAG"
           git stash --include-untracked -q || true

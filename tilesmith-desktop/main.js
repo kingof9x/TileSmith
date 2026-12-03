@@ -46,21 +46,30 @@ ipcMain.on('ts-update-run', (e, job) => {
 });
 ipcMain.handle('ts-capture', async (e) => (await e.sender.capturePage()).toDataURL());
 // 📖 Manual: TileSmith-Manual.pdf (built by manual-src/make_manual.py, shipped next to this file) in its own window,
-// shown by Chromium's built-in PDF viewer, so it works offline. The window has no Node.js access (sandboxed), only ever
-// shows the PDF, and sends web links in the manual to the system browser. Pressing the button again brings the open
-// window to the front. Returns false when the PDF is missing (the page then opens the latest manual on GitHub instead).
-let manualWin = null;
-ipcMain.handle('ts-manual', () => {
-  const path = require('path'), url = require('url'), pdf = path.join(__dirname, 'TileSmith-Manual.pdf');
-  if (manualWin && !manualWin.isDestroyed()) { if (manualWin.isMinimized()) manualWin.restore(); manualWin.show(); manualWin.focus(); return true; }
-  if (!require('fs').existsSync(pdf)) return false;
-  const home = url.pathToFileURL(pdf).href, own = (u) => (u || '').split('#')[0] === home;
+// shown by Chromium's built-in PDF viewer, so it works offline. The page passes its language: a translated manual
+// (TileSmith-Manual-es.pdf, TileSmith-Manual-pt-BR.pdf …) is used when one ships, otherwise the English one. The window
+// has no Node.js access (sandboxed), only ever shows the PDF, and sends web links in the manual to the system browser.
+// Pressing the button again brings the open window to the front (switching it to the new language's manual if the
+// language changed). Returns false when no PDF is there (the page then opens the latest manual on GitHub instead).
+let manualWin = null, manualHome = '';
+ipcMain.handle('ts-manual', (e, lang) => {
+  const path = require('path'), url = require('url'), fs = require('fs');
+  const pick = (f) => path.join(__dirname, f), tr = /^[A-Za-z]{2,3}(-[A-Za-z]{2,4})?$/.test(lang || '') && lang !== 'en' ? pick('TileSmith-Manual-' + lang + '.pdf') : '';
+  const pdf = tr && fs.existsSync(tr) ? tr : pick('TileSmith-Manual.pdf');
+  if (!fs.existsSync(pdf)) return false;
+  const home = url.pathToFileURL(pdf).href;
+  if (manualWin && !manualWin.isDestroyed()) {
+    if (home !== manualHome) { manualHome = home; manualWin.loadURL(home); }
+    if (manualWin.isMinimized()) manualWin.restore(); manualWin.show(); manualWin.focus(); return true;
+  }
+  manualHome = home;
+  const own = (u) => (u || '').split('#')[0] === manualHome;
   manualWin = new BrowserWindow({ width: 1100, height: 900, title: 'TileSmith Manual', backgroundColor: '#525659', autoHideMenuBar: true,
     icon: path.join(__dirname, 'app', 'icon.png'), webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true, plugins: true } });
   manualWin.webContents.setWindowOpenHandler(({ url: u }) => { if (isWeb(u)) shell.openExternal(u); return { action: 'deny' }; });
-  manualWin.webContents.on('will-navigate', (e, u) => { if (own(u)) return; e.preventDefault(); if (isWeb(u)) shell.openExternal(u); });
-  manualWin.on('page-title-updated', (e) => e.preventDefault());   // keep "TileSmith Manual", not the PDF's file name
-  manualWin.on('closed', () => { manualWin = null; });
+  manualWin.webContents.on('will-navigate', (ev, u) => { if (own(u)) return; ev.preventDefault(); if (isWeb(u)) shell.openExternal(u); });
+  manualWin.on('page-title-updated', (ev) => ev.preventDefault());   // keep "TileSmith Manual", not the PDF's file name
+  manualWin.on('closed', () => { manualWin = null; manualHome = ''; });
   manualWin.loadURL(home);
   return true;
 });

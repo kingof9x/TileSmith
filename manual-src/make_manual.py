@@ -6,12 +6,15 @@ import asyncio, json, html, pathlib, datetime, base64, os
 from playwright.async_api import async_playwright
 import sys; sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from annotate import annotate, ANNOT_CLEAR
+from manual_i18n import translate_page, word
 
 HERE = pathlib.Path(__file__).resolve().parent
 ROOT = pathlib.Path(os.environ.get('TILESMITH_ROOT', HERE.parent / 'tilesmith-desktop'))   # the app folder (next to manual-src)
 APP = 'file://' + str(ROOT / 'app' / 'index.html')
-OUT = pathlib.Path(os.environ.get('MANUAL_OUT', ROOT / 'TileSmith-Manual.pdf'))  # MANUAL_OUT: preview somewhere else
-SHOTS = pathlib.Path(os.environ.get('MANUAL_SHOTS', HERE / 'shots')); SHOTS.mkdir(exist_ok=True)
+LANG = os.environ.get('MANUAL_LANG', 'en')   # MANUAL_LANG=es: the Spanish manual (text from manual-i18n/es.json, screenshots of the app in Spanish)
+OUT = pathlib.Path(os.environ.get('MANUAL_OUT', ROOT / ('TileSmith-Manual.pdf' if LANG == 'en' else f'TileSmith-Manual-{LANG}.pdf')))  # MANUAL_OUT: preview somewhere else
+SHOTS = pathlib.Path(os.environ.get('MANUAL_SHOTS', HERE / ('shots' if LANG == 'en' else f'shots-{LANG}'))); SHOTS.mkdir(exist_ok=True)
+LANG_JS = f'try{{localStorage.setItem("tilesmith-lang",{json.dumps(LANG)})}}catch(e){{}}'   # the app opens in the manual's language
 VERSION = json.loads((ROOT / 'package.json').read_text())['version'].rsplit('.0', 1)[0]
 TODAY = datetime.date.today().strftime('%B %-d, %Y')
 E = html.escape
@@ -96,6 +99,12 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 # Pretends to be the Windows (or Mac) desktop app with Spout (or Syphon) built in, so the screenshots show the
 # Start Spout button and the Spout / Syphon options as the desktop app draws them. Nothing is loaded or sent.
+# the submenu (details) whose title, in English, contains the text: marked data-tsfind. The app may show the title translated
+# (MANUAL_LANG), so this reads the English it keeps for each translated text node (TR_EN in app/index.html).
+FIND_SUB = r"""(t)=>{const en=e=>{const w=document.createTreeWalker(e,NodeFilter.SHOW_TEXT);let n,s='';while(n=w.nextNode())s+=(typeof TR_EN!='undefined'&&TR_EN.get(n))||n.data;return s.replace(/\s+/g,' ')};
+ document.querySelectorAll('[data-tsfind]').forEach(x=>x.removeAttribute('data-tsfind'));
+ const d=[...document.querySelectorAll('details')].find(d=>{const s=d.querySelector(':scope>summary');return s&&en(s).includes(t)});if(d)d.setAttribute('data-tsfind','');return !!d}"""
+
 DESK_MOCK = r"""
 (()=>{const plat=window.__PLAT;
 const fsm={existsSync:p=>/SpoutDX\.dll$|syphon\.node$|Syphon\.framework$/.test(p),readFileSync(){throw Error('nofile')},writeFileSync(){},mkdirSync(){},readdirSync:()=>[],unlinkSync(){}};
@@ -113,7 +122,7 @@ window.require=m=>{if(m=='fs')return fsm;if(m=='path')return pathm;if(m=='os')re
 async def shots_and_data():
     async with async_playwright() as p:
         b = await p.chromium.launch()
-        ctx = await b.new_context(viewport={'width': 1500, 'height': 900}, device_scale_factor=2, color_scheme='dark')
+        ctx = await b.new_context(viewport={'width': 1500, 'height': 900}, device_scale_factor=2, color_scheme='dark'); await ctx.add_init_script(LANG_JS)
         pg = await ctx.new_page(); errs = []; pg.on('pageerror', lambda e: errs.append(str(e)))
         await pg.goto(APP); await pg.wait_for_timeout(1200)
         ev = pg.evaluate
@@ -135,7 +144,8 @@ async def shots_and_data():
             if im.height > maxh * 2: im.crop((0, 0, im.width, maxh * 2)).save(f)
         async def sect(title, name, maxh=560, annot=None, page=None):
             q = page or pg
-            loc = q.locator(f'xpath=//details[summary[contains(normalize-space(.), "{title}")]]').first
+            assert await q.evaluate(FIND_SUB, title), f'no submenu {title!r}'
+            loc = q.locator('[data-tsfind]').first
             await loc.evaluate("d=>{for(let e=d;e;e=e.parentElement&&e.parentElement.closest('details'))e.open=true}")
             if not annot:
                 await loc.scroll_into_view_if_needed(); await q.wait_for_timeout(150)
@@ -185,7 +195,7 @@ async def shots_and_data():
         await ev("""()=>{S.cols=6;S.rows=5;S.ox=0;S.oy=0;S.name='Main';storeWall();showAll();addWall(false);S.name='Side';S.cols=4;S.rows=3;S.ox=1250;S.oy=0;S.pmode='Snake';storeWall();showAll();
            walls.forEach(w=>{w.pmode='Snake'});selWall(0);sync();fit()}"""); await pg.wait_for_timeout(500)
         # the This wall panel from Pattern down to the wall's cable cards (Start this wall on its own cable in the middle)
-        rc = await ev("""()=>{const d=[...document.querySelectorAll('#left details')].find(x=>x.querySelector(':scope>summary').textContent.trim().startsWith('This wall'));
+        rc = await ev("""()=>{const d=[...document.querySelectorAll('#left details')].find(x=>x.querySelector(':scope>summary').textContent.trim().startsWith(tr('This wall')));
            document.querySelectorAll('#left details.subd').forEach(x=>{if(!x.contains(d)&&!d.contains(x)&&!x.contains(d))x.open=false});for(let e=d;e;e=e.parentElement&&e.parentElement.closest('details'))e.open=true;
            const a=d.querySelector('[data-k=pmode]').closest('label,div'),z=document.querySelector('#pcabCards'),L=document.querySelector('#left');
            L.scrollTop+=a.getBoundingClientRect().top-L.getBoundingClientRect().top-30;const A=a.getBoundingClientRect(),Z=z.getBoundingClientRect(),R=L.getBoundingClientRect();
@@ -232,14 +242,14 @@ async def shots_and_data():
         assert not errs, errs
         # the desktop app's own top bar and Spout / Syphon options (stand-in for Electron on Windows and Mac; nothing is sent)
         for plat, name in (('win32', 'sec_tx'), ('darwin', 'sec_sy')):
-            c2 = await b.new_context(viewport={'width': 1500, 'height': 900}, device_scale_factor=2, color_scheme='dark')
+            c2 = await b.new_context(viewport={'width': 1500, 'height': 900}, device_scale_factor=2, color_scheme='dark'); await c2.add_init_script(LANG_JS)
             q = await c2.new_page(); e2 = []; q.on('pageerror', lambda e: e2.append(str(e)))
             await q.add_init_script(f'window.__PLAT={json.dumps(plat)};' + DESK_MOCK)
             await q.goto(APP); await q.wait_for_timeout(900)
             if plat == 'win32':
                 await q.locator('#bar').screenshot(path=str(SHOTS / 'toolbar.png'))
                 await q.evaluate("()=>toggleShare()"); await q.wait_for_timeout(1300)
-            loc = q.locator(f'xpath=//details[summary[contains(normalize-space(.), "{"Spout options" if plat == "win32" else "Syphon options"}")]]').first
+            assert await q.evaluate(FIND_SUB, "Spout options" if plat == "win32" else "Syphon options"); loc = q.locator('[data-tsfind]').first
             await loc.evaluate("d=>{for(let e=d;e;e=e.parentElement&&e.parentElement.closest('details'))e.open=true}")
             if plat == 'win32':
                 await sect('Spout options', name, 470, [{'sel': '[data-a=share]', 'n': 1}, {'sel': 'label:has([data-k=shName])', 'n': 2},
@@ -267,15 +277,15 @@ def build_html(d):
     fills = table(['Data wiring preference', 'How tiles are shared between ports'], [[f'<b>{E(f)}</b>', FILL_DESC[f]] for f in d['fills']])
     pfills = table(['Wiring preference', 'How tiles are shared between circuits'], [[f'<b>{E(f)}</b>', PFILL_DESC[f]] for f in d['pfills']])
     procs = table(['Processor', 'Ports', 'Pixels per port (spec)', 'Notes'],
-                  [[f'<b>{E(x["name"])}</b>', x['ports'], (f'{x["px"]:,} at {x["hz"]} Hz, {x["bpc"]}-bit' if x['px'] else 'enter from your system spec'), E(x['note'])] for x in d['procs']], 'small')
+                  [[f'<b>{E(x["name"])}</b>', x['ports'], (f'{x["px"]:,} at {x["hz"]} Hz, {x["bpc"]}-bit' if x['px'] else 'enter from your system spec'), E(x['note'])] for x in d['procs']], 'small names')
     codecs = table(['Format', 'File', 'ffmpeg encoder', 'Best for'], [[f'<b>{E(c["name"])}</b>', '.' + c['ext'], c['enc'], E(c['note'])] for c in d['codecs']])
     res = ', '.join(f'{E(k)} ({v[0]} × {v[1]})' for k, v in d['res'])
     presets = table(['Preset', 'Tile (px)', 'Size (mm)', 'Pitch', 'Weight', 'Max W'],
-                    [[E(k), f'{v[2]} × {v[3]}', f'{v[0]} × {v[1]}', f'{v[4]} mm', f'{v[5]} kg', v[6]] for k, v in d['presets']], 'small')
+                    [[E(k), f'{v[2]} × {v[3]}', f'{v[0]} × {v[1]}', f'{v[4]} mm', f'{v[5]} kg', v[6]] for k, v in d['presets']], 'small names')
     wp = lambda kind: '<div class="wp">' + ''.join(f'<div><div class="ico">{x[kind]}</div><span>{E(x["c"])}<br>{E(x["d"].lower())}</span></div>' for x in d['wp']) + '</div>'
-    halftab = table(['Model', 'Half tile', 'Half'], [[E(x['full']), E(x['half']) + (f" ({x['h'][0]}×{x['h'][1]} mm, {x['h'][2]}×{x['h'][3]} px)" if x['h'] else ''), 'top / bottom' if x['split'] == 'h' else 'left / right'] for x in d['half']], 'small')
+    halftab = table(['Model', 'Half tile', 'Half'], [[E(x['full']), E(x['half']) + (f" ({x['h'][0]}×{x['h'][1]} mm, {x['h'][2]}×{x['h'][3]} px)" if x['h'] else ''), 'top / bottom' if x['split'] == 'h' else 'left / right'] for x in d['half']], 'small names2')
     tx_lic = ''.join(f'<div class="lic"><b>{E(n)}</b><br><span>{E(w)}</span><pre>{E(t)}</pre></div>' for n, w, t in TX_LICENSES)
-    return f"""<!doctype html><html><head><meta charset="utf-8"><title>TileSmith {VERSION} User Manual</title><style>
+    return f"""<!doctype html><html><head><meta charset="utf-8"><title>TileSmith {VERSION} {word("User Manual", LANG)}</title><style>
 @page{{size:Letter;margin:18mm 17mm 20mm}}
 :root{{--ac:#0e7c86;--am:#c27c00;--ink:#16202a;--mu:#5b6b7a;--ln:#d7dee5}}
 body{{font-family:Inter,'DejaVu Sans',sans-serif;color:var(--ink);font-size:10.2pt;line-height:1.5;margin:0}}
@@ -357,7 +367,7 @@ table.small{{font-size:8.4pt}} tr{{break-inside:avoid}} code{{font-family:'DejaV
  ['Start Tile Faults', 'Shows the faults set in Animation Options › Tile faults on the wall; the button then reads <b>Stop Tile Faults</b>, and a <b>Fix glitch</b> button over the viewport sends the crew to swap the faulty tiles.'],
  ['Zoom', 'Slider for the viewport zoom. The middle is <b>Show entire canvas</b>; left zooms out, right zooms in, around the centre of the viewport.'],
  ['Hide / Show Engineering Data', 'Desktop only. Right end of the bottom row of the top bar (Info, Manual and Report a bug / feedback are at the left end of the same row). Hides or shows the whole Engineering data panel; reads Hide Engineering Data and is highlighted while the panel is shown, and Show Engineering Data once it is hidden. On a phone the panel is already collapsible under its own ▸ Engineering data heading, so this button is hidden there.'],
- ['📖 Manual', 'Bottom row of the top bar, between <b>ⓘ Info</b> and <b>Report a bug / feedback</b>. Opens this manual in its own window, which you can move beside TileSmith, resize and keep open while you work. It works offline: the desktop app carries the manual of the release it was built with. Pressing the button again brings the open manual to the front. The web version opens the latest manual from GitHub, and the mobile app the mobile manual.'],
+ ['📖 Manual', 'Bottom row of the top bar, between <b>ⓘ Info</b> and <b>Report a bug / feedback</b>. Opens this manual in its own window, which you can move beside TileSmith, resize and keep open while you work. It works offline: the desktop app carries the manual of the release it was built with, in English, Spanish and Portuguese, and opens it in the language chosen under ⓘ Info › Preferences (English for the other languages). Pressing the button again brings the open manual to the front. The web version opens the latest manual from GitHub, and the mobile app the mobile manual.'],
  ['Report a bug / feedback', 'Bottom row of the top bar, next to <b>📖 Manual</b>. Captures a screenshot, lets you draw on it to point out the problem, and takes a description. <b>Download screenshot &amp; open email</b> saves the marked-up screenshot as a PNG and opens an email to <code>tilesmithapp@gmail.com</code> with your description; attach the downloaded PNG before sending, since an email link cannot attach a file on its own.'],
  ])}
 <h3>Moving around the viewport</h3><ul><li>Next to the zoom level, the top bar shows how many frames per second the canvas is drawing, or <i>still</i> when nothing is moving.</li>
@@ -614,7 +624,8 @@ async def main():
     async with async_playwright() as p:
         b = await p.chromium.launch(); pg = await b.new_page()
         await pg.set_content(page_html, wait_until='load'); await pg.wait_for_timeout(500)
-        foot = f'<div style="font-family:Inter,sans-serif;font-size:7.5pt;color:#7a8896;width:100%;padding:0 17mm;display:flex;justify-content:space-between"><span>TileSmith v{VERSION} · User Manual</span><span><span class="pageNumber"></span> / <span class="totalPages"></span></span></div>'
+        if LANG != 'en': await translate_page(pg, LANG)
+        foot = f'<div style="font-family:Inter,sans-serif;font-size:7.5pt;color:#7a8896;width:100%;padding:0 17mm;display:flex;justify-content:space-between"><span>TileSmith v{VERSION} · {word('User Manual', LANG)}</span><span><span class="pageNumber"></span> / <span class="totalPages"></span></span></div>'
         await pg.pdf(path=str(OUT), format='Letter', print_background=True, display_header_footer=True, header_template='<div></div>', footer_template=foot,
                      margin={'top': '18mm', 'bottom': '20mm', 'left': '17mm', 'right': '17mm'})
         await b.close()
