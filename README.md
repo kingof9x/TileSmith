@@ -394,8 +394,3 @@ afterwards.
 **Notes:** One developer, built with AI coding tools. Only the Windows build has been used on real shows. A native rewrite (Rust) is an idea for later, once features settle; nothing has been written yet.  
 **Last updated:** 2026-11-25
 
-### Task list
-
-- [ ] Test NovaStar .scr file export
-- [ ] Get Brompton project files and data from a working system with live tiles
-- [ ] Resume reverse engineering Brompton project files once that data is in hand (blocked)
