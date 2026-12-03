@@ -5422,9 +5422,13 @@ function wfxOn(){return S.wfxD!='Off'&&S.showData&&procOn()||S.wfxP!='Off'&&S.sh
 const wfx=(()=>{
  let DQ=1;const sn=v=>Math.round(v*DQ)/DQ,
   px=(c,x,y,col)=>{c.fillStyle=col;c.fillRect(sn(x),sn(y),1/DQ,1/DQ)},
+  // blk: one whole layer pixel (for drawn glyphs and icons, which keep their shape at any Detail)
+  blk=(c,x,y,col)=>{c.fillStyle=col;c.fillRect(sn(x),sn(y),1,1)},
   line=(c,x0,y0,x1,y1,col)=>{const n=Math.max(Math.abs(x1-x0),Math.abs(y1-y0))*DQ|0;for(let i=0;i<=n;i++){const t=n?i/n:0;px(c,x0+(x1-x0)*t,y0+(y1-y0)*t,col)}},
   plen=P=>P.reduce((a,p,i)=>i?a+Math.hypot(p[0]-P[i-1][0],p[1]-P[i-1][1]):0,0),
   along=(P,d)=>{let L=0;for(let i=1;i<P.length;i++){const a=P[i-1],b=P[i],l=Math.hypot(b[0]-a[0],b[1]-a[1]);if(d<=L+l){const f=l?(d-L)/l:0;return[a[0]+(b[0]-a[0])*f,a[1]+(b[1]-a[1])*f,i]}L+=l}const e=P[P.length-1];return[e[0],e[1],Math.max(1,P.length-1)]},
+  // aA: the alpha for a stamp drawn DQ times as often (finer steps), so overlapping see-through stamps keep the same strength
+  aA=(a,n=DQ)=>n>1?1-Math.pow(1-Math.min(a,.999),1/n):a,
   rnd=s=>()=>{s=(s*1664525+1013904223)>>>0;return s/4294967296},hsh=(a,b)=>{const x=Math.sin(a*127.1+b*311.7)*43758.5453;return x-Math.floor(x)};
  // a pixel packet: 3 x 3 block with a white core and a fading trail
  const packet=(c,P,d,col)=>{for(let k=4;k>=1;k--){const[x,y]=along(P,Math.max(0,d-k*2.2));c.globalAlpha=.18*(5-k);c.fillStyle=col;c.fillRect(sn(x)-1,sn(y)-1,2,2)}c.globalAlpha=1;const[x,y]=along(P,d);c.fillStyle=col;if(DQ<2){c.fillRect(sn(x)-1,sn(y)-1,3,3);px(c,x,y,'#ffffff');return}
@@ -5434,24 +5438,24 @@ const wfx=(()=>{
   for(let i=st;i<=r+1e-6;i+=st){const k=i>r-st/2?col:'#ffffff';px(c,x+i,y,k);px(c,x-i,y,k);px(c,x,y+i,k);px(c,x,y-i,k)}if(a<.5){px(c,x+1,y+1,col);px(c,x-1,y-1,col);px(c,x+1,y-1,col);px(c,x-1,y+1,col)}
   const R=rnd((x*31+y*17)|0);for(let i=0;i<5*DQ;i++){const g=R()*6.28,d=1.5+a*4*(.5+R());px(c,x+Math.cos(g)*d,y+Math.sin(g)*d+a*a*4,i%2?col:'#fff')}c.globalAlpha=1};
  // lightning: a dithered halo, a coloured body and a 1 px white core along jagged points
- const bolt=(c,Q,col)=>{c.fillStyle=col;c.globalAlpha=.28;for(let i=0;i<Q.length;i+=2)c.fillRect(sn(Q[i][0])-1,sn(Q[i][1])-1,3,3);c.globalAlpha=1;
-  for(let i=1;i<Q.length;i++)line(c,Q[i-1][0]+1,Q[i-1][1],Q[i][0]+1,Q[i][1],col);for(let i=1;i<Q.length;i++)line(c,Q[i-1][0],Q[i-1][1],Q[i][0],Q[i][1],'#fff')};
+ const bolt=(c,Q,col)=>{c.fillStyle=col;c.globalAlpha=aA(.28,Math.sqrt(DQ));for(let i=0;i<Q.length;i+=2)c.fillRect(sn(Q[i][0])-1,sn(Q[i][1])-1,3,3);c.globalAlpha=1;
+  for(let o=1/DQ;o<=1+1e-6;o+=1/DQ)for(let i=1;i<Q.length;i++)line(c,Q[i-1][0]+o,Q[i-1][1],Q[i][0]+o,Q[i][1],col);for(let i=1;i<Q.length;i++)line(c,Q[i-1][0],Q[i-1][1],Q[i][0],Q[i][1],'#fff')};
  const jag=(R,P,d0,d1,amp)=>{const o=[];for(let d=d0;d<=d1;d+=5/Math.sqrt(DQ)){const[x,y,i]=along(P,d),a=P[i-1]||P[0],b=P[i],l=Math.hypot(b[0]-a[0],b[1]-a[1])||1,e=(d==d0||d+5/Math.sqrt(DQ)>d1)?0:(R()*2-1)*amp;o.push([x+(-(b[1]-a[1])/l)*e,y+((b[0]-a[0])/l)*e])}return o};
- const BOLT=['..##','.##.','####','.##.','##..'],icon=(c,x,y,col)=>BOLT.forEach((r,j)=>[...r].forEach((ch,i)=>{if(ch=='#')px(c,x-2+i,y-2+j,col)}));
+ const BOLT=['..##','.##.','####','.##.','##..'],icon=(c,x,y,col)=>BOLT.forEach((r,j)=>[...r].forEach((ch,i)=>{if(ch=='#')blk(c,x-2+i,y-2+j,col)}));
  // the run of a cable laid tile by tile: which tile it has reached, how far to the next, and whether it is done
  const run=(n,t,ph)=>{const cyc=n*WFX_RUN+WFX_HOLD,u=((t+ph)%cyc+cyc)%cyc,i=Math.min(n-1,Math.floor(u/WFX_RUN));return{u,i,f:Math.min(1,(u%WFX_RUN)/WFX_RUN),done:u>=n*WFX_RUN}};
  // one data port (P: points in layer pixels): packets, or the cable being laid
  function data(c,P,col,t,mode,k){const len=plen(P);if(len<1)return;
   if(mode=='Run the cable'){const r=run(P.length,t,k*.9);if(!r.done){const a=P[r.i],b=P[Math.min(P.length-1,r.i+1)],hx=a[0]+(b[0]-a[0])*r.f,hy=a[1]+(b[1]-a[1])*r.f,L0=plen(P.slice(0,r.i+1));
     for(let d=0;d<L0+Math.hypot(hx-a[0],hy-a[1]);d+=1/DQ){const[x,y]=along(P,d);px(c,x,y,col)}c.fillStyle='#fff';c.fillRect(sn(hx)-1,sn(hy)-1,3,3);px(c,hx,hy,col);sparkle(c,a[0],a[1],r.f*1.4,col);return}}
-  if(mode=='Light pulse'){const v=55,tl=46,h=(t*v+k*len*.5)%(len+tl);for(let j=tl;j>=0;j-=1/DQ){const d=h-j;if(d<0||d>len)continue;const[x,y]=along(P,d);c.globalAlpha=Math.min(1,(1-j/tl)*1.3);c.fillStyle=col;c.fillRect(sn(x)-1,sn(y)-1,3,3);if(j<14)px(c,x,y,'#ffffff')}c.globalAlpha=1;
-   if(h<=len){const[x,y]=along(P,h);c.globalAlpha=.4;c.fillStyle=col;c.fillRect(sn(x)-3,sn(y)-3,7,7);c.globalAlpha=1;c.fillStyle='#fff';c.fillRect(sn(x)-1,sn(y)-1,3,3)}return}
+  if(mode=='Light pulse'){const v=55,tl=46,h=(t*v+k*len*.5)%(len+tl);for(let j=tl;j>=0;j-=1/DQ){const d=h-j;if(d<0||d>len)continue;const[x,y]=along(P,d);c.globalAlpha=aA(Math.min(1,(1-j/tl)*1.3));c.fillStyle=col;c.fillRect(sn(x)-1,sn(y)-1,3,3);c.globalAlpha=1;if(j<14)px(c,x,y,'#ffffff')}c.globalAlpha=1;
+   if(h<=len){const[x,y]=along(P,h);c.globalAlpha=.4;c.fillStyle=col;c.fillRect(sn(x)-3,sn(y)-3,7,7);c.globalAlpha=1;c.fillStyle='#fff';if(DQ>1)c.fillRect(sn(x)-.75,sn(y)-.75,1.5,1.5);else c.fillRect(sn(x)-1,sn(y)-1,3,3)}return}
   if(mode=='Data snake'){const sl=16,per=len+sl+10,h=(t*22+k*per*.5)%per;let L=0;
    for(let i=0;i<P.length;i++){if(i)L+=Math.hypot(P[i][0]-P[i-1][0],P[i][1]-P[i-1][1]);if(L>h){c.fillStyle=Math.floor(t*4+i)%2?'#ffffff':col;c.fillRect(sn(P[i][0])-1,sn(P[i][1])-1,2,2)}}
    for(let j=sl;j>=0;j-=2){const d=h-j;if(d<0||d>len)continue;const[x,y]=along(P,d);c.fillStyle=j==0||(j/2)%2==0?'#ffffff':col;c.fillRect(sn(x)-1,sn(y)-1,j?2:3,j?2:3)}
    if(h<=len){const[x,y]=along(P,h);px(c,x+1,y-1,'#000')}return}
   if(mode=='Binary stream'){const G={'0':['###','#.#','#.#','#.#','###'],'1':['.#.','##.','.#.','.#.','###']},sp=10,v=12;
-   for(let d=(t*v)%sp;d<len;d+=sp){const[x,y]=along(P,d),b=hsh(Math.round((d-t*v)/sp)+1000,k)>.5?'1':'0';G[b].forEach((r,j)=>[...r].forEach((ch,i)=>{if(ch=='#')px(c,x-1+i,y-2+j,j==0?'#ffffff':col)}))}return}
+   for(let d=(t*v)%sp;d<len;d+=sp){const[x,y]=along(P,d),b=hsh(Math.round((d-t*v)/sp)+1000,k)>.5?'1':'0';G[b].forEach((r,j)=>[...r].forEach((ch,i)=>{if(ch=='#')blk(c,x-1+i,y-2+j,j==0?'#ffffff':col)}))}return}
   for(let d=(t*26+k*11)%38;d<len;d+=38)packet(c,P,d,col)}
  // one power circuit
  function power(c,P,col,t,mode,k){const len=plen(P);if(len<1)return;const fq=Math.floor(t*12);
@@ -5468,7 +5472,7 @@ const wfx=(()=>{
     for(let j=0;j<=H;j+=1/DQ){const f=H?j/H:0,hw=Math.round((1-f)*(H>6?2:1)*DQ)/DQ,sw=Math.round((hsh(d,fq+Math.round(j*DQ))*2-1)*f*1.6*DQ)/DQ;for(let q=-hw;q<=hw+1e-6;q+=1/DQ)px(c,x+q+sw,y-j,WFX_FIRE[Math.max(0,Math.min(8,Math.floor(f*4.5+age*3.5+Math.abs(q)*.8+1)))])}}
    for(let i=0;i<14*DQ;i++){const life=1.2,ph=((t+i*.37)%life)/life,d0=h-tail*hsh(i,Math.floor((t+i*.37)/life));if(d0<0||d0>len)continue;const[x,y]=along(P,d0);px(c,x+Math.sin(ph*6+i)*2,y-3-ph*12,WFX_FIRE[Math.min(8,3+Math.floor(ph*5))])}
    if(h<=len){const[x,y]=along(P,h);c.fillStyle=WFX_FIRE[1];c.fillRect(sn(x)-1,sn(y)-1,2,2);sparkle(c,x,y-1,(t*7)%1*.7,WFX_FIRE[3])}}
-  else if(mode=='Plasma'){for(let d=0;d<len;d+=1/DQ){const[x,y]=along(P,d),w=Math.sin(d*.35-t*9)*.5+.5,w2=Math.sin(d*.11-t*4+k)*.5+.5,a=.25+.75*Math.pow(w*w2,1.5);c.globalAlpha=.2+.5*a;c.fillStyle=col;c.fillRect(sn(x)-1,sn(y)-1,3,3);c.globalAlpha=1;if(a>.85){c.fillStyle='#ffffff';c.fillRect(sn(x)-1,sn(y)-1,3,3)}else px(c,x,y,a>.5?'#ffffff':col)}}
+  else if(mode=='Plasma'){for(let d=0;d<len;d+=1/DQ){const[x,y]=along(P,d),w=Math.sin(d*.35-t*9)*.5+.5,w2=Math.sin(d*.11-t*4+k)*.5+.5,a=.25+.75*Math.pow(w*w2,1.5);c.globalAlpha=aA(.2+.5*a);c.fillStyle=col;c.fillRect(sn(x)-1,sn(y)-1,3,3);c.globalAlpha=1;if(a>.85){c.fillStyle='#ffffff';if(DQ>1){const r=.5+.5*(a-.85)/.15;c.fillRect(sn(x)-r,sn(y)-r,2*r,2*r)}else c.fillRect(sn(x)-1,sn(y)-1,3,3)}else px(c,x,y,a>.5?'#ffffff':col)}}
   else if(mode=='Spark shower'){for(let i=0;i<P.length;i++){const[x,y]=P[i],per=1.4,off=hsh(i*7,k)*per,ph=(t+off)%per;if(ph>1)continue;const R=rnd(Math.floor((t+off)/per)*131+i*17+k);if(ph<.2)sparkle(c,x,y,ph*5,WFX_FIRE[3]);
     for(let j=0;j<10*DQ;j++){const vx=(R()*2-1)*18,vy=-8-R()*16;let X=x+vx*ph,Y=y+vy*ph+40*ph*ph;const fl=y+8;if(Y>fl)Y=fl-(Y-fl)*.3;c.globalAlpha=Math.max(.35,1-ph);c.fillStyle=j%3?WFX_FIRE[2]:'#ffffff';c.fillRect(sn(X),sn(Y),(j%4?1:2)/Math.sqrt(DQ),1/Math.sqrt(DQ));px(c,X-vx*.04,Y-(vy+80*ph)*.04,WFX_FIRE[4])}c.globalAlpha=1}}
   else if(mode=='Overload'){const u=(t+k*1.3)%7,heat=u<4?u/4:u<5?1:1-(u-5)/2,HR=[8,7,6,5,4,3,1].map(i=>WFX_FIRE[i]);
