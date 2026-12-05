@@ -22,6 +22,20 @@ pub struct TileDrag {
     pub(crate) act: Option<crate::half::Act>,
 }
 
+thread_local! {
+    /// pcSel: the hand-drawn power circuit a chip picked to draw onto (None = the last one)
+    pub static PC_SEL: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+}
+
+/// pcIdx(): the circuit of wall m that tiles drawn now go onto (index into pman)
+pub fn pc_idx(m: &Map<String, Value>) -> Option<usize> {
+    let n = m.get("pman").and_then(|v| v.as_array()).map(|a| a.len()).unwrap_or(0);
+    match PC_SEL.with(|c| c.get()) {
+        Some(i) if i < n => Some(i),
+        _ => n.checked_sub(1),
+    }
+}
+
 /// guide lines to draw while a wall snaps: x of a vertical line, y of a horizontal one (canvas pixels)
 #[derive(Default, Clone, Copy, PartialEq, Debug)]
 pub struct Guides {
@@ -71,6 +85,20 @@ fn steps(d: &TileDrag, m: &Map<String, Value>, x: f64, y: f64) -> Vec<(f64, f64)
 }
 
 impl Project {
+    /// pcToManual(): a wall with an automatic power pattern gets its circuits as hand-drawn ones to draw on
+    pub fn pc_to_manual(&mut self) {
+        if self.wall().get("pmode").and_then(|v| v.as_str()) == Some("Manual") {
+            return;
+        }
+        let c = self.canvas();
+        let pl = crate::power::power_plan(&self.s, &c.walls, self.ac);
+        let lay = pieces(&W::of(self.wall())).lay;
+        let man: Vec<Value> = pl.walls.get(c.cur).map(|v| v.iter().map(|x| Value::Array(x.tiles.iter().map(|e| el_json(*e, lay)).collect())).collect()).unwrap_or_default();
+        let w = self.wall_mut();
+        w.insert("pman".into(), Value::Array(man));
+        w.insert("pmode".into(), json!("Manual"));
+    }
+
     /// hitWall(): the wall under canvas point x, y (topmost first)
     pub fn hit_wall(&self, x: f64, y: f64) -> Option<usize> {
         let c = self.canvas();
@@ -248,9 +276,11 @@ impl Project {
         let put = |p: &mut Project, m: Vec<Value>| {
             p.wall_mut().insert(key.into(), Value::Array(m));
         };
+        // power: the circuit a chip picked, else the last
+        let at = if power { pc_idx(&w).unwrap_or(0) } else { m.len().saturating_sub(1) };
         if man_chains(&w, &pc, key).iter().any(|ch| ch.contains(&e)) {
             // manWired(): passing over the previous tile while dragging takes the last one off
-            let l = m.last_mut().and_then(|l| l.as_array_mut());
+            let l = m.get_mut(at).and_then(|l| l.as_array_mut());
             let (last, prev) = match &l {
                 Some(l) => (l.last().and_then(el_key), l.len().checked_sub(2).and_then(|k| el_key(&l[k]))),
                 None => (None, None),
@@ -273,7 +303,8 @@ impl Project {
         if m.is_empty() {
             m.push(json!([]));
         }
-        let last: Vec<El> = m.last().and_then(|l| l.as_array()).map(|l| l.iter().filter_map(el_key).collect()).unwrap_or_default();
+        let at = at.min(m.len() - 1);
+        let last: Vec<El> = m.get(at).and_then(|l| l.as_array()).map(|l| l.iter().filter_map(el_key).collect()).unwrap_or_default();
         let p = &pc.list[i];
         if pc.lay || pc.nh > 0 {
             if power {
@@ -294,7 +325,7 @@ impl Project {
         } else if last.len() as i64 >= t {
             return Some(if power { format!("This circuit is full ({t} tiles). Click New circuit to start the next one.") } else { format!("This port is full ({t} tiles). Click New port to start the next one.") });
         }
-        if let Some(l) = m.last_mut().and_then(|l| l.as_array_mut()) {
+        if let Some(l) = m.get_mut(at).and_then(|l| l.as_array_mut()) {
             l.push(el_json(e, pc.lay));
         }
         put(self, m);

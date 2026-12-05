@@ -266,8 +266,9 @@ component ItemView inherits VerticalLayout {
     }
     if it.kind == 2: HorizontalLayout {
         spacing: 10px;
-        FieldView { f: it.fa; horizontal-stretch: 1; }
-        if it.nf > 1: FieldView { f: it.fb; horizontal-stretch: 1; }
+        // two fields share the line equally, whatever their labels or contents
+        FieldView { f: it.fa; horizontal-stretch: 1; preferred-width: 1px; }
+        if it.nf > 1: FieldView { f: it.fb; horizontal-stretch: 1; preferred-width: 1px; }
     }
     if it.kind == 3: FlexboxLayout {
         spacing: 6px;
@@ -344,6 +345,8 @@ export global V {
     in property <string> ol-other: "M 0 0";
     in property <string> ol-gone: "M 0 0";
     in property <string> ol-guide: "M 0 0";
+    // the tiles of the cable picked or dragged in the power tray
+    in property <string> ol-hi: "M 0 0";
     // mouse cursor over the viewport: 0 grab (pan), 1 move (a wall), 2 crosshair (editing tiles)
     in-out property <int> cursor;
     // canvas x, y, Alt held -> "wall", "tile" or "pan"
@@ -548,6 +551,203 @@ component ZStrip inherits Rectangle {
     }
 }
 
+
+// ---------- the power tray under the viewport (trayUI): distros with their outputs and the cable on each. Drag a cable
+// onto an output, or click it and then an output. Rust (tray.rs) builds it; T.drop follows the output under a drag.
+export struct TCirc { label: string, col: color, has-col: bool }
+// circuits come three to a line (a wrapping layout inside the wrapping tray would loop on its own height)
+export struct TChip { key: string, name: string, sub: string, circs: [TCirc], circs2: [TCirc] }
+export struct TSlot { id: string, name: string, prev: string, has: bool, chip: TChip }
+export struct TCard { title: string, sub: string, slots: [TSlot], note: string, other: string }
+
+export global T {
+    in property <bool> on;
+    in property <bool> open: true;
+    in property <string> flag;
+    in property <int> flag-kind;
+    in property <string> hint;
+    in property <[TCard]> cards;
+    in property <[TChip]> un;
+    // the cable picked by a click, the one being dragged, the output under the drag ("-" = Not patched)
+    in-out property <string> pick;
+    in-out property <string> drag;
+    in-out property <string> drag-name;
+    in-out property <string> drop;
+    // the pointer during a drag, in window coordinates
+    in-out property <length> dx;
+    in-out property <length> dy;
+    // a click on a cable (picks it, or unpicks it), a drag starting, a cable patched to an output ("" = unpatch)
+    callback pick-chip(string);
+    callback drag-start(string);
+    callback patch(string, string);
+    callback drag-end();
+    callback act(string, string);
+}
+
+component TrayChip inherits Rectangle {
+    in property <TChip> c;
+    in property <bool> on: T.pick == c.key || T.drag == c.key;
+    border-radius: 4px;
+    border-width: on ? 1.5px : 1px;
+    border-color: on || ta.has-hover ? C.ac : C.ln;
+    background: on ? C.btn-on : C.btn;
+    min-height: vl.preferred-height;
+    vl := VerticalLayout {
+        padding: 5px; padding-left: 7px; padding-right: 7px; spacing: 4px;
+        HorizontalLayout {
+            spacing: 6px;
+            Text { text: c.name; color: C.tx; font-size: 12px; font-weight: 700; horizontal-stretch: 0; }
+            Text { text: c.sub; color: C.mu; font-size: 12px; overflow: elide; horizontal-stretch: 1; }
+        }
+        for row in [c.circs, c.circs2]: HorizontalLayout {
+            spacing: 3px; alignment: start;
+            for x in row: Rectangle {
+                height: cl.preferred-height + 2px;
+                width: cl.preferred-width + 8px;
+                border-radius: 4px; border-width: 1px;
+                border-color: x.has-col ? x.col : C.ln;
+                cl := Text { text: x.label; color: C.tx; font-size: 10.5px; }
+            }
+        }
+    }
+    ta := TouchArea {
+        property <length> x0;
+        property <length> y0;
+        mouse-cursor: T.drag == c.key ? MouseCursor.grabbing : MouseCursor.grab;
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
+                x0 = self.mouse-x; y0 = self.mouse-y;
+            } else if e.kind == PointerEventKind.up && e.button == PointerEventButton.left {
+                if T.drag == c.key {
+                    if T.drop != "" { T.patch(c.key, T.drop == "-" ? "" : T.drop); } else { T.drag-end(); }
+                    T.drag = ""; T.drop = "";
+                }
+            }
+        }
+        moved => {
+            if self.pressed {
+                if T.drag == "" && abs(self.mouse-x - x0) + abs(self.mouse-y - y0) >= 5px {
+                    T.drag = c.key; T.drag-name = c.name; T.drop = "";
+                    T.drag-start(c.key);
+                }
+                T.dx = self.absolute-position.x + self.mouse-x;
+                T.dy = self.absolute-position.y + self.mouse-y;
+            }
+        }
+        clicked => { if T.drag == "" { V.keys-req += 1; T.pick-chip(c.key); } }
+    }
+}
+
+// a place a cable can go: an output (id "distro|output") or Not patched ("-")
+component TrayDrop inherits Rectangle {
+    in property <string> sid;
+    property <bool> hov: T.drag != "" && T.dx >= self.absolute-position.x && T.dx < self.absolute-position.x + self.width && T.dy >= self.absolute-position.y && T.dy < self.absolute-position.y + self.height;
+    changed hov => { if hov { T.drop = sid; } else if T.drop == sid { T.drop = ""; } }
+    out property <bool> lit: hov;
+}
+
+component TraySlot inherits TrayDrop {
+    in property <TSlot> s;
+    sid: s.id;
+    border-radius: 6px;
+    border-width: self.lit ? 2px : 1px;
+    border-color: self.lit ? C.ac : s.has ? C.ln : C.ln.with-alpha(0.7);
+    background: self.lit ? C.btn-on : transparent;
+    min-width: 170px;
+    max-width: 380px;
+    preferred-width: 230px;
+    horizontal-stretch: 1;
+    min-height: vl.preferred-height;
+    // a click on an output places the picked cable there (under the cable on it, which picks that one instead)
+    TouchArea {
+        enabled: T.pick != "" && T.pick != s.chip.key;
+        mouse-cursor: self.enabled ? MouseCursor.pointer : MouseCursor.default;
+        clicked => { T.patch(T.pick, s.id); }
+    }
+    vl := VerticalLayout {
+        padding: 6px; spacing: 4px;
+        HorizontalLayout {
+            spacing: 4px;
+            Text { text: s.name; color: C.mu; font-size: 11px; }
+            Text { text: s.prev; color: C.ac; font-size: 11px; horizontal-stretch: 1; overflow: elide; }
+            if s.has: Rectangle {
+                width: 20px; height: 18px; border-radius: 3px;
+                background: xa.has-hover ? C.btn-on : transparent;
+                Text { text: "×"; color: C.tx; font-size: 13px; }
+                xa := TouchArea { clicked => { T.act("unpatch", s.chip.key); } }
+            }
+        }
+        if s.has: TrayChip { c: s.chip; }
+        if !s.has: Text { text: "empty"; color: C.mu; font-size: 12px; }
+    }
+}
+
+component Tray inherits Rectangle {
+    background: C.pn;
+    VerticalLayout {
+        padding: 6px; padding-left: 10px; padding-right: 10px; spacing: 6px;
+        HorizontalLayout {
+            spacing: 8px;
+            Text { text: "Power tray"; color: C.tx; font-weight: 700; font-size: 13px; vertical-alignment: center; }
+            VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    height: 20px; width: fl.preferred-width + 18px; border-radius: 10px; border-width: 1px;
+                    border-color: T.flag-kind == 0 ? #22c55e : T.flag-kind == 1 ? #ef4444 : C.mu;
+                    fl := Text { text: T.flag; font-size: 11px; color: T.flag-kind == 0 ? #22c55e : T.flag-kind == 1 ? #ef4444 : C.mu; }
+                }
+            }
+            Text { text: T.hint; color: C.mu; font-size: 12px; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+            Btn { text: "Balance"; clicked => { T.act("balall", ""); } }
+            Btn { text: T.open ? "Hide" : "Show"; clicked => { T.act("tray", ""); } }
+        }
+        if T.open: VerticalLayout {
+            spacing: 8px;
+            for d in T.cards: Rectangle {
+                border-radius: 8px; border-width: 1px; border-color: C.ln;
+                min-height: dl.preferred-height;
+                dl := VerticalLayout {
+                    padding: 8px; spacing: 6px;
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Text { text: d.title; color: C.tx; font-weight: 700; font-size: 12px; horizontal-stretch: 0; }
+                        Text { text: d.sub; color: C.mu; font-size: 12px; wrap: word-wrap; horizontal-stretch: 1; }
+                    }
+                    if d.slots.length > 0: FlexboxLayout {
+                        spacing: 6px;
+                        for sl in d.slots: TraySlot { s: sl; }
+                    }
+                    if d.note != "": Text { text: d.note; color: C.mu; font-size: 12px; wrap: word-wrap; }
+                    if d.other != "": Text { text: d.other; color: C.mu; font-size: 11px; wrap: word-wrap; }
+                }
+            }
+            TrayDrop {
+                sid: "-";
+                border-radius: 8px; border-width: self.lit ? 2px : 1px; border-color: self.lit ? C.ac : C.ln;
+                background: self.lit ? C.btn-on : transparent;
+                min-height: ul.preferred-height;
+                ul := VerticalLayout {
+                    padding: 8px; spacing: 6px;
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Text { text: "Not patched"; color: C.tx; font-weight: 700; font-size: 12px; horizontal-stretch: 0; }
+                        Text { text: "drop a cable here to unpatch it"; color: C.mu; font-size: 12px; horizontal-stretch: 1; }
+                    }
+                    if T.un.length > 0: FlexboxLayout {
+                        spacing: 6px;
+                        for c in T.un: Rectangle {
+                            min-width: 170px; max-width: 380px; preferred-width: 230px; horizontal-stretch: 1;
+                            min-height: uc.min-height;
+                            uc := TrayChip { c: c; }
+                        }
+                    }
+                    if T.un.length == 0: Text { text: "none"; color: C.mu; font-size: 12px; }
+                }
+            }
+        }
+    }
+}
+
 component Wall inherits Rectangle {
     background: C.view;
     clip: true;
@@ -598,6 +798,7 @@ component Wall inherits Rectangle {
     Path { x: V.x; y: V.y; width: cw; height: ch; viewbox-width: S.cw; viewbox-height: S.ch; commands: V.ol-sel; stroke: #ffb300; stroke-width: 3px; }
     Path { x: V.x; y: V.y; width: cw; height: ch; viewbox-width: S.cw; viewbox-height: S.ch; commands: V.ol-gone; stroke: #ff5a5ad9; stroke-width: 1.5px; }
     Path { x: V.x; y: V.y; width: cw; height: ch; viewbox-width: S.cw; viewbox-height: S.ch; commands: V.ol-guide; stroke: #ff2bd6; stroke-width: 1.5px; }
+    Path { x: V.x; y: V.y; width: cw; height: ch; viewbox-width: S.cw; viewbox-height: S.ch; commands: V.ol-hi; fill: #22d3ee4d; stroke: #22d3ee; stroke-width: 2px; }
     TouchArea {
         property <string> mode;
         property <length> lx;
@@ -707,6 +908,13 @@ export component AppWindow inherits Window {
             if V.zchips.length > 0: ZStrip { }
             if V.zchips.length > 0: Rectangle { height: 1px; background: C.ln; }
             Wall { }
+            if T.on: Rectangle { height: 1px; background: C.ln; }
+            // up to about a third of the window like today's app, scrolling when there is more
+            if T.on: tsv := ScrollView {
+                height: min(tr.preferred-height, root.height * 0.36);
+                // the width leaves room for the scroll bar, so the height does not depend on whether it shows
+                tr := Tray { width: tsv.width - 14px; }
+            }
         }
         Rectangle {
             width: S.hide-eng ? 0px : 310px; visible: !S.hide-eng; background: C.pn;
@@ -723,8 +931,16 @@ export component AppWindow inherits Window {
                 Left { }
                 Toolbar { padding: 0; }
                 Wall { height: self.width * 0.75; }
+                if T.on: Tray { }
                 if !S.hide-eng: Data { }
             }
         }
+    }
+    // the cable being dragged from the power tray follows the pointer
+    if T.drag != "": Rectangle {
+        x: T.dx + 10px; y: T.dy + 6px;
+        width: gl.preferred-width + 16px; height: gl.preferred-height + 8px;
+        border-radius: 4px; background: C.btn-on; border-width: 1px; border-color: C.ac;
+        gl := Text { text: T.drag-name; color: C.tx; font-size: 12px; font-weight: 700; }
     }
 }

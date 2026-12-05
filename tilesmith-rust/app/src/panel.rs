@@ -675,6 +675,7 @@ fn tree(p: &Project, ui: &Ui, icons: &Icons) -> Vec<N> {
         tw_.push(N::Row(vec![sel(p, "pmode", "Pattern", &["None", "Snake", "Linear", "Manual"]), num(p, "plink", "Power link limit (tiles per circuit, 0 = none)")]));
         tw_.push(N::Row(vec![chk(p, "pown", "Start this wall on its own cable (walls too far apart to share a power run)")]));
         tw_.push(N::Row(vec![wide(num(p, "pcabs", "Cables run to this wall (0 = as many as it needs)"))]));
+        tw_.extend(pcab_cards(p, ui, dsx.as_ref()));
         if pm == "Snake" || pm == "Linear" {
             tw_.push(note("Power flow: pick the start corner and direction. Green is the first tile, red the last."));
             tw_.push(N::Icons(
@@ -790,6 +791,74 @@ fn tree(p: &Project, ui: &Ui, icons: &Icons) -> Vec<N> {
     let (hd, hp) = tilesmith_core::labels::lbl_has(p);
     if hd || hp {
         out.push(N::Sec("Label printing options", label_rows(p, hd, hp)));
+    }
+    out
+}
+
+/// pcabUI(): the power cables of the selected wall, one card per cable with a chip per circuit (tiles on it / the
+/// limit) and its spare circuits; a chip starts drawing tiles onto that circuit. "+ Add cable" runs another cable to
+/// the wall, × takes the last empty one off.
+fn pcab_cards(p: &Project, ui: &Ui, dsx: Option<&tilesmith_core::ds::DsState>) -> Vec<N> {
+    let s = &p.s;
+    let c = p.canvas();
+    let w = &c.walls[c.cur];
+    let pl = power::power_plan(s, &c.walls, p.ac);
+    let Some(&si) = pl.wall_seg.get(c.cur) else { return vec![] };
+    let sg = &pl.segs[si];
+    let (d, n) = (&sg.dt, sg.n.max(1));
+    let k0 = pl.pck0.get(c.cur).copied().unwrap_or(sg.k0);
+    let first = sg.c0 + (k0 - sg.k0).div_euclid(n) + 1;
+    let mine = pl.walls.get(c.cur).cloned().unwrap_or_default();
+    let used: Vec<i64> = mine.iter().map(|x| pl.c_cab(x.k)).collect();
+    let pcabs = w.get("pcabs").and_then(|v| v.as_i64()).unwrap_or(0);
+    let last = (first + pcabs.max(1) - 1).max(used.iter().copied().max().unwrap_or(0));
+    let t = tpc_w(s, w);
+    let man = w.get("pmode").and_then(|v| v.as_str()) == Some("Manual");
+    let drawing = ui.edit == Edit::PWire;
+    let sel = tilesmith_core::view::pc_idx(w);
+    // the hand-drawn circuit (index into pman) of each circuit of the wall, in order
+    let mi: Vec<usize> = w.get("pman").and_then(|v| v.as_array()).map(|a| a.iter().enumerate().filter(|(_, c)| c.as_array().is_some_and(|c| !c.is_empty())).map(|(i, _)| i).collect()).unwrap_or_default();
+    let nm = if d.one { "Edison" } else { d.name };
+    let dists = s.get("dists").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+    let mut out = vec![];
+    for cab in first..=last {
+        let key = format!("{}:{cab}", p.ac);
+        let pk = dsx.and_then(|x| x.pcab.get(&key)).and_then(|v| v.as_object());
+        let dd = pk.and_then(|pk| pk.get("d")).and_then(|v| v.as_str()).filter(|v| !v.is_empty()).and_then(|id| dists.iter().filter_map(|d| d.as_object()).find(|d| d.get("id").and_then(|v| v.as_str()) == Some(id)));
+        let oo = dd.and_then(|dd| {
+            let o = pk.and_then(|pk| pk.get("o")).and_then(|v| v.as_str()).unwrap_or("");
+            tilesmith_core::ds::ds_outs(dd).into_iter().find(|x| x.key == o)
+        });
+        let tail = match (dd, &oo) {
+            (Some(dd), Some(o)) => format!(" → {} · {}", dd.get("name").and_then(|v| v.as_str()).unwrap_or(""), o.name),
+            _ if !used.contains(&cab) => " · no circuits yet".into(),
+            _ if dsx.is_some() => " · not patched".into(),
+            _ => String::new(),
+        };
+        out.push(N::Note(format!("{}{tail}", pl.cab_name(cab)), 3));
+        let mut chips = vec![];
+        for q in 1..=n {
+            let k = sg.k0 + (cab - sg.c0 - 1) * n + q;
+            match mine.iter().position(|x| x.k == k) {
+                Some(i) => {
+                    let e = &mine[i];
+                    let ci = if man { mi.get(i).copied().unwrap_or(i) } else { i };
+                    chips.push(act_on("pcc", &format!("{} · {}/{}{}", pl.c_label(k), e.tiles.len(), t, if e.over { " (over)" } else { "" }), &ci.to_string(), man && drawing && Some(ci) == sel));
+                }
+                None => {
+                    let lbl = if d.one { pl.cab_no(cab).to_string() } else { format!("{}-{}", pl.cab_no(cab), d.legs.get((q - 1) as usize).unwrap_or(&"")) };
+                    chips.push(act("pcc", &format!("{lbl} spare"), "new"));
+                }
+            }
+        }
+        if cab > first && cab == last && !used.contains(&cab) {
+            chips.push(act("pcx", "× Remove this cable", "rm"));
+        }
+        out.push(N::Acts(chips));
+    }
+    out.push(N::Acts(vec![act("pcx", &format!("+ Add {nm} cable"), "add"), act_on("pcx", if drawing { "Stop drawing" } else { "Draw circuit" }, "draw", drawing)]));
+    if mine.iter().any(|x| x.nocab) {
+        out.push(N::Note("This wall needs more circuits than the cables run to it carry. Add a cable or use fewer tiles.".into(), 2));
     }
     out
 }
@@ -987,12 +1056,10 @@ impl Icons {
 }
 
 /// which sections and sub-menus start open
-fn default_open(id: &str, dflt: bool) -> bool {
-    match id {
-        "sec:Canvases" => true,
-        "sec:Engineering" => false,
-        _ => dflt,
-    }
+/// like today's app, every section and sub-menu starts closed (its SUB() ignores the open flag), so the panel starts
+/// uncluttered; opening a sub-menu closes the others beside it (toggle)
+fn default_open(_id: &str, _dflt: bool) -> bool {
+    false
 }
 
 pub fn is_open(ui: &Ui, id: &str, dflt: bool) -> bool {

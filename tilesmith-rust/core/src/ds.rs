@@ -29,7 +29,7 @@ fn jround(v: f64) -> f64 {
     (v + 0.5).floor()
 }
 
-fn psys(name: &str) -> (usize, f64, f64) {
+pub fn psys(name: &str) -> (usize, f64, f64) {
     let s = crate::catalog::tables().get("PSYS").get(name);
     let g = |k: &str| s.and_then(|s| s.get(k)).and_then(|v| v.as_f64()).unwrap_or(0.0);
     (g("ph").max(1.0) as usize, g("ln"), g("ll"))
@@ -61,7 +61,7 @@ fn ds_ll(d: &Map<String, Value>) -> bool {
 }
 
 /// dsPhase(): the phase(s) of leg `leg` of a cable on output kind `kind`, turned by r
-fn ds_phase(d: &Map<String, Value>, kind: &str, leg: usize, r: i64) -> Vec<usize> {
+pub fn ds_phase(d: &Map<String, Value>, kind: &str, leg: usize, r: i64) -> Vec<usize> {
     let (n, _, _) = psys(sn(d, "sys"));
     if n == 1 {
         return vec![0];
@@ -93,7 +93,7 @@ fn js_hypot(a: f64, b: f64) -> f64 {
 }
 
 /// legSum(): line amps of each phase and the neutral, from currents on one phase (line to neutral) or two (line to line)
-fn leg_sum(items: &[(f64, Vec<usize>)], n: usize) -> (Vec<f64>, f64) {
+pub fn leg_sum(items: &[(f64, Vec<usize>)], n: usize) -> (Vec<f64>, f64) {
     use std::f64::consts::PI;
     let ang: Vec<f64> = match n {
         3 => vec![0.0, -2.0 * PI / 3.0, 2.0 * PI / 3.0],
@@ -568,6 +568,85 @@ pub fn ds_rows(s: &Map<String, Value>, x: &DsState) -> Vec<Row> {
         }
     }
     v
+}
+
+/// trayPatch(key, slot): patches cable `key` to a distro output ("distro|output"), or unpatches it (None). Refuses an
+/// output of another cable type and swaps with a cable already on that output. A cable moved to another supply takes its
+/// walls with it (their Fed from). Ok(message) to show; Err(why not).
+pub fn tray_patch(p: &mut Project, key: &str, slot: Option<&str>) -> Result<Option<String>, String> {
+    let cables = ds_cables(p);
+    // the patch as dsState() shows it, so a fresh cable has its automatic output
+    {
+        let ac = p.ac;
+        ds_patch(&mut p.s, &cables, true, ac);
+    }
+    let old = patch_of(&p.s, key);
+    let Some(slot) = slot.filter(|s| !s.is_empty()) else {
+        set_patch(&mut p.s, key, &Patch { d: String::new(), o: String::new(), r: 0 });
+        return Ok(None);
+    };
+    let (d, o) = slot.split_once('|').unwrap_or((slot, ""));
+    let ds = dists(&p.s);
+    let Some(dd) = by_id(&ds, d) else { return Err("That supply is gone.".into()) };
+    let Some(c) = cables.iter().find(|c| c.key == key) else { return Err("That cable is gone.".into()) };
+    let Some(oo) = ds_outs(dd).into_iter().find(|x| x.key == o) else { return Err("That output is gone.".into()) };
+    let kn = |k: &str| -> String { OUTK.iter().find(|x| x.0 == k).map(|x| x.1).unwrap_or(k).to_string() };
+    if oo.kind != c.kind {
+        return Err(format!("{} takes {} cables; this is {}.", oo.name, kn(oo.kind), kn(c.kind)));
+    }
+    let mut msg = None;
+    let mv = !c.sid.is_empty() && d != c.sid;
+    if mv {
+        let cv = nf(dd, "cv");
+        let walls = &p.cvs[c.cv].walls;
+        if c.wis.iter().any(|&i| walls.get(i).is_some_and(|w| !crate::power::v_ok_tile(sn(w, "preset"), cv))) {
+            return Err(format!("{} gives {} V circuits, which the tiles on this cable do not take.", sn(dd, "name"), js(cv)));
+        }
+        for &i in &c.wis {
+            if let Some(w) = p.cvs[c.cv].walls.get_mut(i) {
+                w.insert("pfeed".into(), json!(d));
+            }
+        }
+        msg = Some(format!("{} now fed from {}.", if c.walls.is_empty() { &c.name } else { &c.walls }, sn(dd, "name")));
+    }
+    let other = p.s.get("pcab").and_then(|v| v.as_object()).and_then(|m| m.iter().find(|(k, v)| k.as_str() != key && v.get("d").and_then(|x| x.as_str()) == Some(d) && v.get("o").and_then(|x| x.as_str()) == Some(o)).map(|(k, _)| k.clone()));
+    if let Some(other) = other {
+        if mv {
+            pcab_mut(&mut p.s).remove(&other);
+        } else {
+            let np = match &old {
+                Some(q) if !q.d.is_empty() => q.clone(),
+                _ => Patch { d: String::new(), o: String::new(), r: 0 },
+            };
+            set_patch(&mut p.s, &other, &np);
+        }
+    }
+    let ph = psys(sn(dd, "sys")).0 as i64;
+    let r = match &old {
+        Some(q) if q.d == d => q.r,
+        _ if oo.kind == "edison" => (oo.j - 1) % ph.max(1),
+        _ => 0,
+    };
+    set_patch(&mut p.s, key, &Patch { d: d.into(), o: o.into(), r });
+    Ok(msg)
+}
+
+/// the leg amps a cable would add on each output while it is picked or dragged (trayPreview)
+pub fn tray_preview(s: &Map<String, Value>, c: &DsCable, d: &Map<String, Value>, o: &Out) -> String {
+    if o.kind != c.kind {
+        return format!(" · takes {}", OUTK.iter().find(|x| x.0 == o.kind).map(|x| x.1).unwrap_or(""));
+    }
+    let pf = pf_of(s);
+    let n = psys(sn(d, "sys")).0;
+    let r = match patch_of(s, &c.key) {
+        Some(p) if p.d == sn(d, "id") => p.r,
+        _ if o.kind == "edison" => (o.j - 1) % n as i64,
+        _ => 0,
+    };
+    let it: Vec<(f64, Vec<usize>)> = c.runs.iter().map(|x| (x.dw / ((if x.v != 0.0 { x.v } else { nf(s, "pvolt") }) * pf), ds_phase(d, c.kind, x.leg, r))).collect();
+    let (legs, _) = leg_sum(&it, n);
+    let t: Vec<String> = legs.iter().enumerate().filter(|(_, a)| **a > 0.05).map(|(i, a)| format!("{} {}", PHN[i], fixed(*a, 1))).collect();
+    format!(" +{} A", t.join(" "))
 }
 
 #[cfg(test)]

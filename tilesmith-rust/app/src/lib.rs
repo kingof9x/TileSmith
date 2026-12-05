@@ -15,6 +15,7 @@ mod accent;
 mod files;
 mod icons;
 mod panel;
+mod tray;
 
 struct App {
     p: Project,
@@ -28,6 +29,8 @@ struct App {
     un: Undo,
     /// Engineering data sections the user closed
     closed: std::collections::HashSet<String>,
+    /// the power tray: the cable picked by a click (or being dragged), whose tiles light up on the canvas
+    tray_pick: String,
 }
 
 /// what a press in the viewport started
@@ -120,16 +123,28 @@ fn overlay(a: &App) -> [String; 4] {
     [sel, other, gone, guide].map(|s| if s.is_empty() { "M 0 0".to_string() } else { s })
 }
 
+/// the animation clock in seconds (T in today's app)
+fn clock() -> f64 {
+    use std::sync::OnceLock;
+    static T0: OnceLock<std::time::Instant> = OnceLock::new();
+    T0.get_or_init(std::time::Instant::now).elapsed().as_secs_f64()
+}
+
 /// draws the canvas and the viewport marks
 fn show_canvas(ui: &AppWindow, a: &App) {
+    draw_canvas(ui, a);
+    show_marks(ui, a);
+}
+
+/// only the canvas picture (each frame of a moving pattern)
+fn draw_canvas(ui: &AppWindow, a: &App) {
     let s = ui.global::<S>();
     let c = a.p.canvas();
     s.set_cw(c.cw as i32);
     s.set_ch(c.ch as i32);
-    let pm = tilesmith_render::render(c, &a.p.s, a.p.ac);
+    let pm = tilesmith_render::render_at(c, &a.p.s, a.p.ac, clock());
     let buf = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(pm.data(), pm.width(), pm.height());
     s.set_canvas(slint::Image::from_rgba8_premultiplied(buf));
-    show_marks(ui, a);
 }
 
 fn show_marks(ui: &AppWindow, a: &App) {
@@ -139,6 +154,8 @@ fn show_marks(ui: &AppWindow, a: &App) {
     v.set_ol_other(other.into());
     v.set_ol_gone(gone.into());
     v.set_ol_guide(guide.into());
+    let hi = tray::hi_path(&a.p, &a.tray_pick);
+    v.set_ol_hi(if hi.is_empty() { "M 0 0".into() } else { hi.into() });
     // Locations: chips for the strip, and a tag on each wall of this canvas that is in one
     use tilesmith_core::sets::{hidden, zone_of, zones};
     let zs = zones(&a.p);
@@ -360,6 +377,7 @@ fn show(ui: &AppWindow, a: &App) {
     s.set_tog_pow(a.p.get_b("showPow"));
     s.set_tog_phase(a.p.get_b("phaseView"));
     s.set_hide_eng(a.p.get_b("hideEng"));
+    tray::show(ui, &a.p, &a.tray_pick);
 }
 
 /// updates the panel rows in place, so a box being typed in keeps its focus
@@ -642,7 +660,52 @@ fn do_act(a: &mut App, act: &str, v: &str) -> Option<String> {
         "wnew" => man(a, "wman", "new"),
         "wundo" => man(a, "wman", "undo"),
         "wclr" => man(a, "wman", "clr"),
-        "pnew" => man(a, "pman", "new"),
+        // power cable cards: a circuit chip draws onto that circuit, a spare one starts a new circuit
+        "pcc" => {
+            p.pc_to_manual();
+            if v == "new" {
+                tilesmith_core::view::PC_SEL.with(|c| c.set(None));
+                man(a, "pman", "new");
+            } else {
+                tilesmith_core::view::PC_SEL.with(|c| c.set(Some(i)));
+            }
+            a.ui.edit = Edit::PWire;
+            a.p.set_value("showPow", json!(true));
+            a.ui.msg = format!("Click or drag across tiles of {} in the viewport.", a.p.get_s("name"));
+        }
+        "pcx" => {
+            let ac = p.ac;
+            let c = p.canvas();
+            let pl = tilesmith_core::power::power_plan(&p.s, &c.walls, ac);
+            let first = pl.wall_seg.get(c.cur).map(|&si| {
+                let sg = &pl.segs[si];
+                let k0 = pl.pck0.get(c.cur).copied().unwrap_or(sg.k0);
+                sg.c0 + (k0 - sg.k0).div_euclid(sg.n.max(1)) + 1
+            });
+            let need = pl.walls.get(c.cur).map(|m| m.iter().map(|q| pl.c_cab(q.k) - first.unwrap_or(1) + 1).max().unwrap_or(1)).unwrap_or(1).max(1);
+            let have = need.max(p.get_f("pcabs") as i64);
+            match v {
+                "add" => p.set_value("pcabs", json!((have + 1).min(24))),
+                "rm" => p.set_value("pcabs", json!((have - 1).max(need))),
+                _ => {
+                    if a.ui.edit == Edit::PWire {
+                        a.ui.edit = Edit::None;
+                        a.ui.msg.clear();
+                    } else {
+                        a.p.pc_to_manual();
+                        tilesmith_core::view::PC_SEL.with(|c| c.set(None));
+                        man(a, "pman", "new");
+                        a.ui.edit = Edit::PWire;
+                        a.p.set_value("showPow", json!(true));
+                        a.ui.msg = format!("Click or drag across tiles of {} in the viewport.", a.p.get_s("name"));
+                    }
+                }
+            }
+        }
+        "pnew" => {
+            tilesmith_core::view::PC_SEL.with(|c| c.set(None));
+            man(a, "pman", "new")
+        }
         "pundo" => man(a, "pman", "undo"),
         "pclr" => man(a, "pman", "clr"),
         "cidShow" => p.set_value("pat", json!("cabinet IDs")),
@@ -714,6 +777,25 @@ fn do_act(a: &mut App, act: &str, v: &str) -> Option<String> {
             let ch = tilesmith_core::ds::ds_balance(&mut p.s, v, &cables);
             return Some(if ch { format!("{name} balanced") } else { format!("{name} is already as even as it can be") });
         }
+        "balall" => {
+            tilesmith_core::ds::ds_sync(p);
+            let cables = tilesmith_core::ds::ds_cables(p);
+            let ids: Vec<String> = p.s.get("dists").and_then(|v| v.as_array()).map(|a| a.iter().filter_map(|d| d.get("id").and_then(|x| x.as_str()).map(String::from)).collect()).unwrap_or_default();
+            let mut ch = false;
+            for id in ids {
+                if tilesmith_core::ds::ds_balance(&mut p.s, &id, &cables) {
+                    ch = true;
+                }
+            }
+            return Some(if ch { "Distros balanced".into() } else { "Already as even as they can be".into() });
+        }
+        "unpatch" => {
+            let _ = tilesmith_core::ds::tray_patch(p, v, None);
+        }
+        "tray" => {
+            let o = p.get_b("trayOpen");
+            p.s.insert("trayOpen".into(), json!(!o));
+        }
         "pf" | "bxf" => {
             let r = files::pick_image(if act == "pf" { 8192 } else { 2048 })?;
             match r {
@@ -736,6 +818,12 @@ fn do_act(a: &mut App, act: &str, v: &str) -> Option<String> {
 }
 
 pub fn run() -> Result<(), slint::PlatformError> {
+    // Slint's own software renderer: the canvas is drawn on the CPU anyway, and an OpenGL context costs well over 100 MB
+    // of driver memory for nothing (SLINT_BACKEND still picks another one, e.g. winit-femtovg)
+    #[cfg(not(target_os = "android"))]
+    if std::env::var_os("SLINT_BACKEND").is_none() {
+        let _ = slint::BackendSelector::new().backend_name("winit".into()).renderer_name("software".into()).select();
+    }
     let ui = AppWindow::new()?;
     let items = Rc::new(slint::VecModel::<Item>::default());
     let a = Rc::new(RefCell::new(App {
@@ -748,6 +836,7 @@ pub fn run() -> Result<(), slint::PlatformError> {
         guides: Guides::default(),
         un: Undo::new(&Project::default()),
         closed: Default::default(),
+        tray_pick: String::new(),
     }));
     // for screenshots only: MOCK_SCHEME=dark or light overrides the system setting
     match std::env::var("MOCK_SCHEME").as_deref() {
@@ -1001,6 +1090,108 @@ pub fn run() -> Result<(), slint::PlatformError> {
         let ui = wk.unwrap();
         ui.global::<S>().set_data(Rc::new(slint::VecModel::from(data(&a))).into());
     });
+    // moving test patterns (animNow / tick in today's app): about 60 frames a second while a pattern moves; a pattern
+    // that steps (RGB cycle) is only drawn again when its step changes; with nothing moving the timer does nothing
+    let anim = slint::Timer::default();
+    {
+        let (ab, wk) = (a.clone(), ui.as_weak());
+        let last = std::cell::Cell::new(i64::MIN);
+        anim.start(slint::TimerMode::Repeated, std::time::Duration::from_millis(16), move || {
+            let Ok(a) = ab.try_borrow() else { return };
+            if a.drag.is_some() {
+                return;
+            }
+            let c = a.p.canvas();
+            let k = match tilesmith_render::anim_kind(c) {
+                0 => return,
+                1 => tilesmith_render::step_key(c, clock()),
+                _ => (clock() * 60.0) as i64,
+            };
+            if k == last.get() {
+                return;
+            }
+            last.set(k);
+            if let Some(ui) = wk.upgrade() {
+                draw_canvas(&ui, &a);
+            }
+        });
+    }
+    // the power tray
+    let tg = ui.global::<T>();
+    let (ab, wk) = (a.clone(), ui.as_weak());
+    tg.on_pick_chip(move |k| {
+        let mut a = ab.borrow_mut();
+        a.tray_pick = if a.tray_pick == k.as_str() { String::new() } else { k.to_string() };
+        let ui = wk.unwrap();
+        tray::show(&ui, &a.p, &a.tray_pick);
+        show_marks(&ui, &a);
+    });
+    let (ab, wk) = (a.clone(), ui.as_weak());
+    tg.on_drag_start(move |k| {
+        let mut a = ab.borrow_mut();
+        a.tray_pick = k.to_string();
+        let ui = wk.unwrap();
+        // only the previews and highlights change, so the chip being dragged stays put
+        let t = tray::tray(&a.p, &a.tray_pick);
+        let g = ui.global::<T>();
+        g.set_hint(t.hint.into());
+        let cards = g.get_cards();
+        for (i, c) in t.cards.into_iter().enumerate() {
+            if let Some(old) = cards.row_data(i) {
+                for (j, sl) in c.slots.iter().enumerate() {
+                    if let Some(mut o) = old.slots.row_data(j) {
+                        o.prev = sl.prev.clone();
+                        old.slots.set_row_data(j, o);
+                    }
+                }
+            }
+        }
+        show_marks(&ui, &a);
+    });
+    let (ab, wk) = (a.clone(), ui.as_weak());
+    tg.on_drag_end(move || {
+        let mut a = ab.borrow_mut();
+        a.tray_pick.clear();
+        let ui = wk.unwrap();
+        tray::show(&ui, &a.p, "");
+        show_marks(&ui, &a);
+    });
+    let (ab, r, wk) = (a.clone(), refresh.clone(), ui.as_weak());
+    tg.on_patch(move |k, slot| {
+        let res = {
+            let mut a = ab.borrow_mut();
+            a.tray_pick.clear();
+            let name = tilesmith_core::ds::ds_cables(&a.p).into_iter().find(|c| c.key == k.as_str()).map(|c| c.name).unwrap_or("cable".into());
+            tilesmith_core::ds::tray_patch(&mut a.p, &k, Some(slot.as_str()).filter(|s| !s.is_empty())).map(|m| (m, name))
+        };
+        match res {
+            Ok((m, name)) => {
+                r(format!("{} {name}", if slot.is_empty() { "Unpatched" } else { "Patched" }));
+                if let Some(m) = m {
+                    wk.unwrap().global::<S>().set_status(m.into());
+                }
+            }
+            Err(e) => {
+                let ui = wk.unwrap();
+                let a = ab.borrow();
+                show(&ui, &a);
+                ui.global::<S>().set_status(e.into());
+            }
+        }
+    });
+    let (ab, r, wk) = (a.clone(), refresh.clone(), ui.as_weak());
+    tg.on_act(move |k, v| {
+        let l = match k.as_str() {
+            "balall" => "Balance distros".to_string(),
+            "unpatch" => "Unpatch cable".to_string(),
+            _ => "Power tray".to_string(),
+        };
+        let msg = do_act(&mut ab.borrow_mut(), &k, &v);
+        r(l);
+        if let Some(m) = msg {
+            wk.unwrap().global::<S>().set_status(m.into());
+        }
+    });
     accent::follow(&ui);
     ui.run()
 }
@@ -1027,12 +1218,16 @@ mod tests {
             guides: Guides::default(),
             un: Undo::new(&Project::default()),
             closed: Default::default(),
+            tray_pick: String::new(),
         }
     }
 
     #[test]
     fn panel_edits() {
         let mut a = app();
+        // every section starts closed, like today's app
+        assert!(panel::items(&a.p, &a.ui, &a.icons).iter().all(|i| i.kind == 0 && !i.open));
+        a.ui.open.insert("sec:Canvases".into(), true);
         let n0 = panel::items(&a.p, &a.ui, &a.icons).len();
         assert!(n0 > 10);
         // processor, then a snake data pattern from the 16 icons

@@ -29,6 +29,47 @@ pub fn render(c: &Canvas, s: &Map<String, Value>, cc: usize) -> Pixmap {
     render_layers(c, s, cc, 0xff, None)
 }
 
+/// render() at clock t (seconds), for the patterns that move (T in today's app)
+pub fn render_at(c: &Canvas, s: &Map<String, Value>, cc: usize, t: f64) -> Pixmap {
+    render_layers_at(c, s, cc, 0xff, None, t)
+}
+
+/// what makes the canvas move: 0 nothing, 1 a pattern that steps (redraw when `step_key` changes), 2 every frame
+/// (animNow(): moving patterns and scrolling)
+pub fn anim_kind(c: &Canvas) -> u8 {
+    let mut k = 0;
+    for w in &c.walls {
+        let p = w.get("pat").and_then(|v| v.as_str()).unwrap_or("");
+        if p == "sweep" || img::scrolls(w) {
+            return 2;
+        }
+        if p == "cycle" || p == "tileshade-cycle" {
+            k = 1;
+        }
+    }
+    k
+}
+
+/// the frame number of the stepping patterns at clock t: the picture only changes when this does (STEP_S, TC_STEP and
+/// the TC_SLIDE slide in today's tick())
+pub fn step_key(c: &Canvas, t: f64) -> i64 {
+    let mut k = 0i64;
+    for w in &c.walls {
+        match w.get("pat").and_then(|v| v.as_str()).unwrap_or("") {
+            "cycle" => k = k.wrapping_mul(31).wrapping_add((t / 1.5).floor() as i64),
+            "tileshade-cycle" => {
+                let u = t / 2.5;
+                let fr = u - u.floor();
+                // during the slide every frame is new
+                let f = if fr > 1.0 - 1.5 / 2.5 { (t * 60.0).floor() as i64 } else { u.floor() as i64 * 100_000 };
+                k = k.wrapping_mul(31).wrapping_add(f);
+            }
+            _ => {}
+        }
+    }
+    k
+}
+
 /// layers of the layered export (bits for render_layers)
 pub const L_BG: u8 = 1;
 pub const L_PAT: u8 = 2;
@@ -40,6 +81,10 @@ pub const L_POW: u8 = 32;
 /// render() drawing only the layers in `bits` (on a transparent picture unless the background is one), and only wall
 /// `only` when given
 pub fn render_layers(c: &Canvas, s: &Map<String, Value>, cc: usize, bits: u8, only: Option<usize>) -> Pixmap {
+    render_layers_at(c, s, cc, bits, only, 0.0)
+}
+
+fn render_layers_at(c: &Canvas, s: &Map<String, Value>, cc: usize, bits: u8, only: Option<usize>, t: f64) -> Pixmap {
     use tilesmith_core::{power, wiring};
     let mut pm = Pixmap::new(c.cw.max(1) as u32, c.ch.max(1) as u32).expect("canvas size");
     if bits & L_BG != 0 {
@@ -59,7 +104,7 @@ pub fn render_layers(c: &Canvas, s: &Map<String, Value>, cc: usize, bits: u8, on
         let pc = pieces(&W::of(w));
         let Some(mask) = wall_mask(&pc) else { continue };
         if bits & L_PAT != 0 {
-            wall(&mut pm, &ctx, w, &mask);
+            wall(&mut pm, &ctx, w, &mask, t);
         }
         overlay::borders_labels(&mut pm, s, w, &pc, i, multi, &mask, img::scrolls(w));
         overlay::paths(&mut pm, s, w, &pc, plan.get(i).map(|v| v.as_slice()).unwrap_or(&[]), ppl.as_ref(), i, cc);
@@ -116,13 +161,13 @@ fn wall_mask(p: &tilesmith_core::eng::Pieces) -> Option<tiny_skia::Mask> {
 }
 
 /// one wall's test pattern, clipped to the wall's tiles
-fn wall(pm: &mut Pixmap, ctx: &Ctx, m: &Map<String, Value>, mask: &tiny_skia::Mask) {
+fn wall(pm: &mut Pixmap, ctx: &Ctx, m: &Map<String, Value>, mask: &tiny_skia::Mask, t: f64) {
     let (ox, oy) = (num(m, "ox"), num(m, "oy"));
     let (ww, wh) = (mask.width() as f64, mask.height() as f64);
     // draw the pattern into its own picture, then copy it onto the canvas through a mask of the wall's tiles
     let Some(mut q) = Pixmap::new(mask.width(), mask.height()) else { return };
     let pat = m.get("pat").and_then(|v| v.as_str()).unwrap_or("tileshade");
-    img::pat(&mut q, ctx, m, pat, ww, wh, 0.0);
+    img::pat(&mut q, ctx, m, pat, ww, wh, t);
     q.apply_mask(mask);
     pm.draw_pixmap(ox as i32, oy as i32, q.as_ref(), &tiny_skia::PixmapPaint::default(), Transform::identity(), None);
 }
