@@ -2,6 +2,7 @@
 slint::include_modules!();
 
 use panel::Edit;
+use tilesmith_core::view::{Guides, TileDrag};
 use serde_json::json;
 use slint::Model;
 use std::cell::RefCell;
@@ -19,6 +20,196 @@ struct App {
     ui: panel::Ui,
     icons: panel::Icons,
     items: Rc<slint::VecModel<Item>>,
+    /// the viewport's zoom (screen px per canvas px), a drag in progress and the snap guides it shows
+    z: f64,
+    drag: Option<Drag>,
+    guides: Guides,
+}
+
+/// what a press in the viewport started
+enum Drag {
+    /// moving the selected wall from sx, sy; the press was at canvas cx, cy
+    Wall { sx: i64, sy: i64, cx: f64, cy: f64 },
+    Gone(TileDrag),
+    /// hand wiring (true = power)
+    Wire(TileDrag, bool),
+}
+
+fn n2(v: f64) -> String {
+    format!("{}", (v * 100.0).round() / 100.0)
+}
+
+/// a dashed line as path commands (on and off lengths in canvas pixels)
+fn dash(o: &mut String, (x0, y0): (f64, f64), (x1, y1): (f64, f64), on: f64, off: f64) {
+    let len = (x1 - x0).hypot(y1 - y0);
+    if len <= 0.0 {
+        return;
+    }
+    let (ux, uy) = ((x1 - x0) / len, (y1 - y0) / len);
+    let mut t = 0.0;
+    while t < len {
+        let e = (t + on).min(len);
+        o.push_str(&format!("M {} {} L {} {} ", n2(x0 + ux * t), n2(y0 + uy * t), n2(x0 + ux * e), n2(y0 + uy * e)));
+        t = e + off;
+    }
+}
+
+fn rect_path(o: &mut String, x: f64, y: f64, w: f64, h: f64, d: Option<(f64, f64)>) {
+    let c = [(x, y), (x + w, y), (x + w, y + h), (x, y + h), (x, y)];
+    for k in 0..4 {
+        match d {
+            Some((on, off)) => dash(o, c[k], c[k + 1], on, off),
+            None => o.push_str(&format!("M {} {} L {} {} ", n2(c[k].0), n2(c[k].1), n2(c[k + 1].0), n2(c[k + 1].1))),
+        }
+    }
+}
+
+/// the viewport's marks over the canvas (vpDraw): wall outlines (the selected one solid when there are several),
+/// removed tiles while removing tiles, and the snap guides of a wall being dragged
+fn overlay(a: &App) -> [String; 4] {
+    let z = a.z.max(0.001);
+    let c = a.p.canvas();
+    let (mut sel, mut other, mut gone, mut guide) = (String::new(), String::new(), String::new(), String::new());
+    for (i, w) in c.walls.iter().enumerate() {
+        let (ww, wh) = tilesmith_core::actions::wall_size(w);
+        let g = |k: &str| w.get(k).and_then(|v| v.as_f64()).unwrap_or(0.0);
+        if i == c.cur && c.walls.len() > 1 {
+            rect_path(&mut sel, g("ox"), g("oy"), ww as f64, wh as f64, None);
+        } else {
+            rect_path(&mut other, g("ox"), g("oy"), ww as f64, wh as f64, Some((6.0 / z, 4.0 / z)));
+        }
+        if a.ui.edit == Edit::Gone && i == c.cur {
+            let (tw, th, cols) = (g("tw"), g("th"), g("cols") as i64);
+            let d = Some((5.0 / z, 4.0 / z));
+            for q in w.get("gone").and_then(|v| v.as_array()).into_iter().flatten() {
+                let (Some(cc), Some(r)) = (q.get(0).and_then(|v| v.as_f64()), q.get(1).and_then(|v| v.as_f64())) else { continue };
+                if cc as i64 >= cols {
+                    continue;
+                }
+                let (x, y) = (g("ox") + cc * tw, g("oy") + r * th);
+                let m = tw.min(th) * 0.18;
+                rect_path(&mut gone, x + 2.0 / z, y + 2.0 / z, tw - 4.0 / z, th - 4.0 / z, d);
+                let (mx, my) = (x + tw / 2.0, y + th / 2.0);
+                dash(&mut gone, (mx - m, my - m), (mx + m, my + m), 5.0 / z, 4.0 / z);
+                dash(&mut gone, (mx + m, my - m), (mx - m, my + m), 5.0 / z, 4.0 / z);
+            }
+        }
+    }
+    if matches!(a.drag, Some(Drag::Wall { .. })) {
+        let (cw, ch, e) = (c.cw as f64, c.ch as f64, 30.0 / z);
+        if let Some(v) = a.guides.v {
+            dash(&mut guide, (v, -e), (v, ch + e), 6.0 / z, 4.0 / z);
+        }
+        if let Some(h) = a.guides.h {
+            dash(&mut guide, (-e, h), (cw + e, h), 6.0 / z, 4.0 / z);
+        }
+    }
+    [sel, other, gone, guide].map(|s| if s.is_empty() { "M 0 0".to_string() } else { s })
+}
+
+/// draws the canvas and the viewport marks
+fn show_canvas(ui: &AppWindow, a: &App) {
+    let s = ui.global::<S>();
+    let c = a.p.canvas();
+    s.set_cw(c.cw as i32);
+    s.set_ch(c.ch as i32);
+    let pm = tilesmith_render::render(c, &a.p.s, a.p.ac);
+    let buf = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(pm.data(), pm.width(), pm.height());
+    s.set_canvas(slint::Image::from_rgba8_premultiplied(buf));
+    show_marks(ui, a);
+}
+
+fn show_marks(ui: &AppWindow, a: &App) {
+    let v = ui.global::<V>();
+    let [sel, other, gone, guide] = overlay(a);
+    v.set_ol_sel(sel.into());
+    v.set_ol_other(other.into());
+    v.set_ol_gone(gone.into());
+    v.set_ol_guide(guide.into());
+}
+
+/// which hand-wiring mode a press on the selected wall draws in (manWiring())
+fn man_wiring(a: &App) -> Option<bool> {
+    match a.ui.edit {
+        Edit::Wire if a.p.get_s("wmode") == "Manual" => Some(false),
+        Edit::PWire if a.p.get_s("pmode") == "Manual" => Some(true),
+        _ => None,
+    }
+}
+
+/// a press in the viewport at canvas x, y: starts a wall drag, a tile edit or a pan
+fn vp_down(a: &mut App, x: f64, y: f64) -> &'static str {
+    let hit = a.p.hit_wall(x, y);
+    let cur = a.p.canvas().cur;
+    if hit == Some(cur) {
+        if a.ui.edit == Edit::Gone {
+            let mut d = TileDrag::default();
+            a.p.gone_drag(&mut d, x, y, true);
+            a.drag = Some(Drag::Gone(d));
+            return "tile";
+        }
+        if let Some(pw) = man_wiring(a) {
+            let mut d = TileDrag::default();
+            let (_, m) = a.p.wire_drag(&mut d, x, y, true, pw);
+            a.ui.msg = m.unwrap_or_default();
+            a.drag = Some(Drag::Wire(d, pw));
+            return "tile";
+        }
+    }
+    match hit {
+        Some(i) if a.ui.edit == Edit::None => {
+            a.p.select_wall(i);
+            let w = a.p.wall();
+            let g = |k: &str| w.get(k).and_then(|v| v.as_f64()).unwrap_or(0.0) as i64;
+            a.drag = Some(Drag::Wall { sx: g("ox"), sy: g("oy"), cx: x, cy: y });
+            "wall"
+        }
+        _ => {
+            a.drag = None;
+            "pan"
+        }
+    }
+}
+
+/// the mouse moved while pressed (pans are handled by the window)
+fn vp_drag(a: &mut App, x: f64, y: f64, alt: bool) {
+    let cur = a.p.canvas().cur;
+    match &mut a.drag {
+        Some(Drag::Wall { sx, sy, cx, cy }) => {
+            let (nx, ny) = ((*sx as f64 + x - *cx).round(), (*sy as f64 + y - *cy).round());
+            let (nx, ny, g) = if alt { (nx as i64, ny as i64, Guides::default()) } else { a.p.snap_pos(cur, nx, ny, a.z) };
+            a.guides = g;
+            a.p.move_wall(cur, nx, ny);
+        }
+        Some(Drag::Gone(d)) => {
+            a.p.gone_drag(d, x, y, false);
+        }
+        Some(Drag::Wire(d, pw)) => {
+            let pw = *pw;
+            let (ch, m) = a.p.wire_drag(d, x, y, false, pw);
+            if ch {
+                a.ui.msg = m.unwrap_or_default();
+            }
+        }
+        None => {}
+    }
+}
+
+/// the press ended: a moved wall is pushed clear of the others; a click on a wall selects it
+fn vp_up(a: &mut App, x: f64, y: f64, alt: bool, moved: bool) {
+    match a.drag.take() {
+        Some(Drag::Wall { .. }) if moved && !alt => {
+            let cur = a.p.canvas().cur;
+            a.p.keep_gap(cur);
+        }
+        None if !moved => {
+            if let Some(i) = a.p.hit_wall(x, y) {
+                a.p.select_wall(i);
+            }
+        }
+        _ => {}
+    }
+    a.guides = Guides::default();
 }
 
 /// 2073600 -> "2,073,600"
@@ -99,13 +290,9 @@ fn data(p: &Project) -> Vec<DataSection> {
 fn show(ui: &AppWindow, a: &App) {
     let s = ui.global::<S>();
     let c = a.p.canvas();
-    s.set_cw(c.cw as i32);
-    s.set_ch(c.ch as i32);
     s.set_canvas_name(c.name.clone().into());
     s.set_wall_name(a.p.wall().get("name").and_then(|v| v.as_str()).unwrap_or("").into());
-    let pm = tilesmith_render::render(c, &a.p.s, a.p.ac);
-    let buf = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(pm.data(), pm.width(), pm.height());
-    s.set_canvas(slint::Image::from_rgba8_premultiplied(buf));
+    show_canvas(ui, a);
     s.set_data(Rc::new(slint::VecModel::from(data(&a.p))).into());
     put_items(&a.items, panel::items(&a.p, &a.ui, &a.icons));
 }
@@ -262,7 +449,7 @@ fn do_act(a: &mut App, act: &str, v: &str) -> Option<String> {
 pub fn run() -> Result<(), slint::PlatformError> {
     let ui = AppWindow::new()?;
     let items = Rc::new(slint::VecModel::<Item>::default());
-    let a = Rc::new(RefCell::new(App { p: Project::default(), ui: panel::Ui::default(), icons: panel::Icons::new(), items: items.clone() }));
+    let a = Rc::new(RefCell::new(App { p: Project::default(), ui: panel::Ui::default(), icons: panel::Icons::new(), items: items.clone(), z: 1.0, drag: None, guides: Guides::default() }));
     // for screenshots only: MOCK_SCHEME=dark or light overrides the system setting
     match std::env::var("MOCK_SCHEME").as_deref() {
         Ok("dark") => ui.set_force_scheme(1),
@@ -306,6 +493,46 @@ pub fn run() -> Result<(), slint::PlatformError> {
         let cur: Vec<Item> = a.items.iter().collect();
         panel::toggle(&mut a.ui, &cur, &id);
         show(&wk.unwrap(), &a);
+    });
+    // the viewport
+    let vg = ui.global::<V>();
+    let (ab, wk) = (a.clone(), ui.as_weak());
+    vg.on_down(move |x, y, _alt| {
+        let mut a = ab.borrow_mut();
+        let cur = (a.p.ac, a.p.canvas().cur);
+        let m = vp_down(&mut a, x as f64, y as f64);
+        let ui = wk.unwrap();
+        // a new selection or a tile edit shows at once; a wall drag waits for the first move
+        if m == "tile" || (a.p.ac, a.p.canvas().cur) != cur {
+            show(&ui, &a);
+        }
+        m.into()
+    });
+    let (ab, wk) = (a.clone(), ui.as_weak());
+    vg.on_drag(move |x, y, alt| {
+        let mut a = ab.borrow_mut();
+        vp_drag(&mut a, x as f64, y as f64, alt);
+        show_canvas(&wk.unwrap(), &a);
+    });
+    let (ab, r) = (a.clone(), refresh.clone());
+    vg.on_up(move |x, y, alt, moved| {
+        vp_up(&mut ab.borrow_mut(), x as f64, y as f64, alt, moved);
+        r();
+    });
+    let ab = a.clone();
+    vg.on_hover(move |x, y| {
+        let a = ab.borrow();
+        match a.p.hit_wall(x as f64, y as f64) {
+            Some(i) if a.ui.edit != Edit::None => if i == a.p.canvas().cur { 2 } else { 0 },
+            Some(_) => 1,
+            None => 0,
+        }
+    });
+    let (ab, wk) = (a.clone(), ui.as_weak());
+    vg.on_zoomed(move |z| {
+        let mut a = ab.borrow_mut();
+        a.z = z as f64;
+        show_marks(&wk.unwrap(), &a);
     });
     let (ab, r) = (a.clone(), refresh.clone());
     s.on_next_pattern(move || {
@@ -362,7 +589,7 @@ mod tests {
     use super::*;
 
     fn app() -> App {
-        App { p: Project::default(), ui: panel::Ui::default(), icons: panel::Icons::new(), items: Rc::new(slint::VecModel::default()) }
+        App { p: Project::default(), ui: panel::Ui::default(), icons: panel::Icons::new(), items: Rc::new(slint::VecModel::default()), z: 1.0, drag: None, guides: Guides::default() }
     }
 
     #[test]

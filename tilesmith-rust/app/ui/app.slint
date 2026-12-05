@@ -31,7 +31,6 @@ export struct KV { k: string, v: string }
 export struct DataSection { title: string, rows: [KV] }
 
 export global S {
-    in-out property <float> zoom: 1;
     in property <image> canvas;
     in property <int> cw: 1920;
     in property <int> ch: 1080;
@@ -320,6 +319,75 @@ component Left inherits VerticalLayout {
     for it in P.items: ItemView { it: it; }
 }
 
+// ---------- the viewport: the canvas at zoom V.z (screen px per canvas px), panned to V.x / V.y. The mouse drags
+// walls (snapping), pans empty space, and removes tiles or wires them by hand; Rust (lib.rs, core view.rs) decides.
+export global V {
+    in-out property <float> z: 0;
+    in-out property <length> x;
+    in-out property <length> y;
+    // viewport size (set by the viewport)
+    in-out property <length> vw;
+    in-out property <length> vh;
+    // overlay paths in canvas pixels: selected wall outline, other walls, removed-tile marks, snap guides
+    in property <string> ol-sel: "M 0 0";
+    in property <string> ol-other: "M 0 0";
+    in property <string> ol-gone: "M 0 0";
+    in property <string> ol-guide: "M 0 0";
+    // mouse cursor over the viewport: 0 grab (pan), 1 move (a wall), 2 crosshair (editing tiles)
+    in-out property <int> cursor;
+    // canvas x, y, Alt held -> "wall", "tile" or "pan"
+    callback down(float, float, bool) -> string;
+    callback drag(float, float, bool);
+    // canvas x, y, Alt held, moved more than 4 px
+    callback up(float, float, bool, bool);
+    callback hover(float, float) -> int;
+    callback zoomed(float);
+    property <length> pad: min(60px, vw * 0.1, vh * 0.1);
+    // fitZ(): the zoom at which the canvas fits with a margin
+    out property <float> fz: max(0.001, min((vw - pad) / (S.cw * 1px), (vh - pad) / (S.ch * 1px)));
+    // zMin(): 25 %, or further when needed to see the whole canvas
+    out property <float> zmin: max(0.001, min(0.25, 0.8 * min(vw / (S.cw * 1px), vh / (S.ch * 1px))));
+    public function fit() {
+        z = fz;
+        x = (vw - S.cw * z * 1px) / 2;
+        y = (vh - S.ch * z * 1px) / 2;
+        zoomed(z);
+    }
+    // zoom by f keeping the point mx, my still; fully zoomed out, the canvas is centred
+    public function zoom-at(f: float, mx: length, my: length) {
+        if z <= 0 { fit(); }
+        let z1 = max(min(zmin, z), min(5, z * f));
+        x = mx - (mx - x) * z1 / z;
+        y = my - (my - y) * z1 / z;
+        z = z1;
+        if z1 <= zmin * 1.0001 {
+            x = (vw - S.cw * z * 1px) / 2;
+            y = (vh - S.ch * z * 1px) / 2;
+        }
+        zoomed(z);
+    }
+    // the toolbar slider: 2^v times the fitting zoom, about the middle of the viewport
+    public function slide(v: float) { zoom-at(fz * pow(2, v) / max(z, 0.001), vw / 2, vh / 2); }
+}
+
+// the toolbar zoom slider (-2 .. 4: a quarter to 16 times the fitting zoom), shown from V.z
+component ZoomSlider inherits Rectangle {
+    property <float> val: clamp(V.z > 0 ? log(V.z / V.fz, 2) : 0, -2, 4);
+    height: 24px;
+    property <length> pos: (val + 2) / 6 * (self.width - 16px);
+    Rectangle { x: 8px; width: parent.width - 16px; height: 4px; border-radius: 2px; background: C.ln; }
+    Rectangle { x: 8px; width: pos; height: 4px; border-radius: 2px; background: C.ac; }
+    Rectangle {
+        x: pos; width: 16px; height: 16px; border-radius: 8px;
+        background: C.ac; border-width: 3px; border-color: C.pn;
+    }
+    TouchArea {
+        function set(x: length) { V.slide(clamp(-2 + (x - 8px) / (root.width - 16px) * 6, -2, 4)); }
+        pointer-event(e) => { if e.kind == PointerEventKind.down { set(self.mouse-x); } }
+        moved => { if self.pressed { set(self.mouse-x); } }
+    }
+}
+
 component Toolbar inherits FlexboxLayout {
     spacing: 6px;
     padding: 6px;
@@ -328,29 +396,82 @@ component Toolbar inherits FlexboxLayout {
     Btn { text: "Open"; clicked => { S.open-project(); } }
     Btn { text: "Next pattern"; clicked => { S.next-pattern(); } }
     Btn { text: "Export PNG"; clicked => { S.export-png(); } }
+    Btn { text: "Fit"; clicked => { V.fit(); } }
     HorizontalLayout {
         spacing: 8px;
         Text { text: "Zoom"; color: C.mu; font-size: 11px; vertical-alignment: center; }
-        AccentSlider { width: 120px; minimum: 0.1; maximum: 1; value <=> S.zoom; }
-        Text { text: round(S.zoom * 100) + "%"; color: C.mu; font-size: 13px; vertical-alignment: center; }
+        ZoomSlider { width: 130px; }
+        Text { text: round(V.z * 100) + "%"; color: C.mu; font-size: 13px; vertical-alignment: center; }
     }
     Text { text: S.status; color: C.mu; font-size: 12px; vertical-alignment: center; }
 }
 
-// the canvas picture, fitted to the area and scaled by Zoom, with a border in the accent colour
 component Wall inherits Rectangle {
     background: C.view;
     clip: true;
-    property <float> s: min(self.width / (S.cw * 1px), self.height / (S.ch * 1px)) * 0.94 * S.zoom;
-    cv := Rectangle {
-        width: S.cw * s * 1px;
-        height: S.ch * s * 1px;
+    init => { V.vw = self.width; V.vh = self.height; }
+    // the first fit, once the viewport has its size
+    Timer {
+        interval: 16ms;
+        running: V.z <= 0;
+        triggered => { V.vw = root.width; V.vh = root.height; if root.width > 0 && root.height > 0 { V.fit(); } }
+    }
+    changed width => { V.vw = self.width; if V.z <= 0 && self.width > 0 { V.fit(); } }
+    changed height => { V.vh = self.height; if V.z <= 0 && self.height > 0 { V.fit(); } }
+    // a new canvas size fits the view again (fit_if)
+    property <int> size: S.cw * 100000 + S.ch;
+    changed size => { V.fit(); }
+    property <length> cw: S.cw * V.z * 1px;
+    property <length> ch: S.ch * V.z * 1px;
+    Rectangle {
+        x: V.x; y: V.y; width: cw; height: ch;
         background: #000000;
         drop-shadow-blur: 14px;
         drop-shadow-color: #00000030;
         drop-shadow-offset-y: 6px;
         Image { x: 0; y: 0; width: parent.width; height: parent.height; source: S.canvas; image-rendering: smooth; }
         Rectangle { border-width: 1.5px; border-color: C.ac; }
+    }
+    Path { x: V.x; y: V.y; width: cw; height: ch; viewbox-width: S.cw; viewbox-height: S.ch; commands: V.ol-other; stroke: #ffb30099; stroke-width: 2px; }
+    Path { x: V.x; y: V.y; width: cw; height: ch; viewbox-width: S.cw; viewbox-height: S.ch; commands: V.ol-sel; stroke: #ffb300; stroke-width: 3px; }
+    Path { x: V.x; y: V.y; width: cw; height: ch; viewbox-width: S.cw; viewbox-height: S.ch; commands: V.ol-gone; stroke: #ff5a5ad9; stroke-width: 1.5px; }
+    Path { x: V.x; y: V.y; width: cw; height: ch; viewbox-width: S.cw; viewbox-height: S.ch; commands: V.ol-guide; stroke: #ff2bd6; stroke-width: 1.5px; }
+    TouchArea {
+        property <string> mode;
+        property <length> lx;
+        property <length> ly;
+        property <length> x0;
+        property <length> y0;
+        property <bool> went;
+        mouse-cursor: mode == "pan" ? MouseCursor.grabbing : V.cursor == 1 ? MouseCursor.move : V.cursor == 2 ? MouseCursor.crosshair : MouseCursor.grab;
+        function cx() -> float { return (self.mouse-x - V.x) / 1px / V.z; }
+        function cy() -> float { return (self.mouse-y - V.y) / 1px / V.z; }
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
+                mode = V.down(cx(), cy(), e.modifiers.alt);
+                lx = self.mouse-x; ly = self.mouse-y; x0 = lx; y0 = ly; went = false;
+            } else if e.kind == PointerEventKind.up && mode != "" {
+                V.up(cx(), cy(), e.modifiers.alt, went);
+                mode = "";
+            } else if e.kind == PointerEventKind.move {
+                if mode == "" {
+                    V.cursor = V.hover(cx(), cy());
+                } else {
+                    if abs(self.mouse-x - x0) + abs(self.mouse-y - y0) >= 4px { went = true; }
+                    if mode == "pan" {
+                        V.x += self.mouse-x - lx;
+                        V.y += self.mouse-y - ly;
+                    } else if mode == "tile" || went {
+                        V.drag(cx(), cy(), e.modifiers.alt);
+                    }
+                    lx = self.mouse-x; ly = self.mouse-y;
+                }
+            }
+        }
+        scroll-event(e) => {
+            if e.delta-y != 0 { V.zoom-at(e.delta-y > 0 ? 1.1 : 0.9, self.mouse-x, self.mouse-y); }
+            accept
+        }
     }
 }
 

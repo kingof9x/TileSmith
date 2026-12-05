@@ -6,8 +6,10 @@ pub mod catalog;
 pub mod distro;
 pub mod edit;
 pub mod eng;
+pub mod fmt;
 pub mod power;
 pub mod project;
+pub mod view;
 pub mod wiring;
 
 pub use catalog::{tables, Tables};
