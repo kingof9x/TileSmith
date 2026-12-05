@@ -48,9 +48,8 @@ fn paint(c: Color) -> Paint<'static> {
 
 pub fn fill_rect(pm: &mut Pixmap, x: f64, y: f64, w: f64, h: f64, c: Color, t: Transform) {
     if let Some(r) = Rect::from_xywh(x as f32, y as f32, w as f32, h as f32) {
-        let mut p = paint(c);
-        p.anti_alias = false;
-        pm.fill_rect(r, &p, t, None);
+        // like canvas fillRect: edges on fractions of a pixel are smoothed
+        pm.fill_rect(r, &paint(c), t, None);
     }
 }
 

@@ -29,8 +29,9 @@ pub fn width(t: &str, px: f64) -> f64 {
 pub fn draw(pm: &mut Pixmap, t: &str, x: f64, y: f64, px: f64, col: Color, al: Align) {
     let f = font().as_scaled(scale(px));
     let x0 = if al == Align::Center { x - width(t, px) / 2.0 } else { x };
-    // 'middle' is half way between the font's ascent and descent
-    let base = y + (f.ascent() as f64 + f.descent() as f64) / 2.0;
+    // 'middle' in Chromium is half the font's x-height above the baseline: for Liberation Sans 0.27578 of the font
+    // size (measured with measureText().alphabeticBaseline), in steps of 1/64 px like Chromium
+    let base = y + (px * 0.27578 * 64.0).round() / 64.0;
     let (pw, ph) = (pm.width() as i64, pm.height() as i64);
     let c = col.to_color_u8();
     let data = pm.pixels_mut();
