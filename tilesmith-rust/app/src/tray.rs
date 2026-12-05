@@ -46,7 +46,7 @@ fn chip(s: &Map<String, Value>, x: &DsState, plans: &[Plan], c: &DsCable) -> TCh
     let p = patch_of(s, &c.key);
     let ds: Vec<Map<String, Value>> = s.get("dists").and_then(|v| v.as_array()).map(|a| a.iter().filter_map(|d| d.as_object().cloned()).collect()).unwrap_or_default();
     let d = p.as_ref().filter(|p| !p.d.is_empty()).and_then(|p| ds.iter().find(|d| sn(d, "id") == p.d));
-    let amps: f64 = c.runs.iter().map(amp).sum();
+    let amps: f64 = c.runs.iter().map(amp).sum::<f64>() + 0.0;
     let mut seen = vec![];
     let mut circs = vec![];
     for r in &c.runs {
@@ -55,7 +55,7 @@ fn chip(s: &Map<String, Value>, x: &DsState, plans: &[Plan], c: &DsCable) -> TCh
         }
         seen.push(r.k);
         let ph = d.map(|d| ds_phase(d, c.kind, r.leg, p.as_ref().map(|p| p.r).unwrap_or(0)));
-        let i: f64 = c.runs.iter().filter(|q| q.k == r.k).map(amp).sum();
+        let i: f64 = c.runs.iter().filter(|q| q.k == r.k).map(amp).sum::<f64>() + 0.0;
         let lbl = plans.get(c.cv).map(|pl| pl.c_label(r.k)).unwrap_or_default();
         let pht = ph.as_ref().map(|ph| format!(" {}", ph.iter().map(|&i| PHN[i]).collect::<String>())).unwrap_or_default();
         circs.push(TCirc { label: format!("{lbl}{pht} {:.1}", i).into(), col: ph.as_ref().map(|ph| crate::panel::hex(PHC[ph[0]])).unwrap_or_default(), has_col: ph.is_some() });
