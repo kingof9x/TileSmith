@@ -22,10 +22,10 @@ async def m():
         chk(await pg.evaluate("()=>!!document.getElementById('addonBox')"), 'Info window has an Add-ons section')
         chk(not await pg.is_visible('#addonBox'), 'Add-ons is hidden in the web page (desktop only)')
         # what the desktop app would draw: run addonUI with stand-ins for the desktop checks
-        html = await pg.evaluate("""()=>{const src=addonUI.toString().replace(/!DESK/g,'false');
-          const f=new Function('addonScan','addonDir','process','SH_OK','NDI_FROM','WIN','MAC','NDI_RT','FF_SRC','$','return ('+src+')()');
+        html = await pg.evaluate("""()=>{const src=addonDraw.toString();
+          const f=new Function('PLAT','SH_OK','NDI_FROM','WIN','MAC','NDI_RT','FF_SRC','$','TAURI','addonFFSrcs','return ('+src+')');
           const L=document.getElementById('addonList'),out=[];
-          const run=(scan,pl,sh)=>{f(()=>scan,()=>'C:/Users/x/AppData/Roaming/TileSmith/addons',{platform:pl,arch:'x64'},sh,'installed NDI® Runtime',pl=='win32',pl=='darwin',NDI_RT,FF_SRC,$);out.push(L.innerHTML)};
+          const run=(scan,pl,sh)=>{f(pl,sh,'installed NDI® Runtime',pl=='win32',pl=='darwin',NDI_RT,FF_SRC,$,false,()=>(FF_SRC[pl]||[]).filter(s=>!s.arm))(L,scan,'C:/Users/x/AppData/Roaming/TileSmith/addons');out.push(L.innerHTML)};
           run({ndi:null,ff:null},'win32',true);run({ndi:'x',ff:{path:'y',hap:true}},'win32',true);run({ndi:'x',ff:{path:'y',hap:false}},'darwin',false);run({ndi:null,ff:null},'linux',false);return out}""")
         miss, ready, nohap, lin = html
         chk('Install NDI® Runtime' in miss and 'Download ffmpeg' in miss and miss.count('Not installed') == 2, 'nothing found: NDI Runtime and ffmpeg offered')
