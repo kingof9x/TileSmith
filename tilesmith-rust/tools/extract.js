@@ -4,7 +4,7 @@
 const {chromium} = require('playwright');
 const path = require('path'), fs = require('fs');
 const NAMES = ['P','PROC','TSER','PWRSRC','S','LIM','WK','PAT_LIST','PATS','SHADES','PAT_RENAME','TR','LANGS','HALF','BMODES',
-  'BUILDS','PVOLTS','POWC','PSYS','PWR','PTAB','PINFO','PLOAD','RATES','RED','ZCOL','CIDCOL','CIDFMT','LBLCOL','LBLLAY','LYRS',
+  'BUILDS','PVOLTS','POWC','PSYS','PWR','PTAB','PINFO','PEST','PLOAD','RATES','RED','ZCOL','CIDCOL','CIDFMT','LBLCOL','LBLLAY','LYRS',
   'HSTY','TSTY','STY','SMPTE','C709','TCYC','GEN_PAT','MOVE_PAT','PFILL','PFILLN','PFIT','WFILL','WFILLN','UN','FAM','APP_VERSION'];
 (async () => {
   const page = path.resolve(__dirname, '../../tilesmith-desktop/app/index.html');

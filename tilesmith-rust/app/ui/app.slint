@@ -27,14 +27,18 @@ export global C {
     out property <color> on-ac: ac.to-oklch().lightness > 0.65 ? #000000 : #ffffff;
 }
 
-export struct KV { k: string, v: string }
-export struct DataSection { title: string, rows: [KV] }
+// an Engineering data row; kind 0 plain, 1 warning, 2 heading
+export struct KV { k: string, v: string, kind: int }
+export struct DataSection { key: string, title: string, open: bool, rows: [KV] }
 
 export global S {
     in property <image> canvas;
     in property <int> cw: 1920;
     in property <int> ch: 1080;
     in property <[DataSection]> data;
+    // does the selected wall fit the canvas (kind 0 fine, 1 a problem)
+    in property <[KV]> fit;
+    callback data-toggle(string);
     in property <string> wall-name: "LED Wall";
     in property <string> canvas-name: "Canvas 1";
     in property <string> status;
@@ -100,41 +104,16 @@ component Btn inherits Rectangle {
     ta := TouchArea { enabled: root.enabled; clicked => { V.keys-req += 1; root.clicked(); } }
 }
 
-component Section inherits VerticalLayout {
-    in property <string> title;
-    in-out property <bool> open: true;
-    spacing: 8px;
-    Rectangle {
-        height: 30px;
-        HorizontalLayout {
-            spacing: 8px;
-            Text { text: open ? "▾" : "▸"; color: C.ac; vertical-alignment: center; }
-            Text { text: title; color: C.ac; font-weight: 700; font-size: 13px; vertical-alignment: center; horizontal-stretch: 1; }
-        }
-        TouchArea { clicked => { open = !open; } }
-    }
-    // a closed section folds to zero height, with a short slide
-    Rectangle {
-        height: open ? body.preferred-height : 0;
-        clip: true;
-        animate height { duration: 150ms; easing: ease-out; }
-        body := VerticalLayout {
-            y: 0;
-            height: self.preferred-height;
-            spacing: root.spacing;
-            @children
-        }
-    }
-    Rectangle { height: 1px; background: C.ln; }
-}
-
 component KVRow inherits Rectangle {
-    in property <string> k;
-    in property <string> v;
-    height: 27px;
-    HorizontalLayout {
-        Text { text: k; color: C.tx; font-size: 13px; vertical-alignment: center; horizontal-stretch: 1; }
-        Text { text: v; color: C.tx; font-size: 13px; vertical-alignment: center; }
+    in property <KV> r;
+    min-height: max(27px, hl.min-height);
+    preferred-height: max(27px, hl.preferred-height);
+    background: r.kind == 1 ? C.am.with-alpha(0.12) : transparent;
+    hl := HorizontalLayout {
+        padding-top: 5px; padding-bottom: 5px; spacing: 10px;
+        if r.kind == 2: Text { text: r.k; color: C.tx; font-weight: 700; font-size: 13px; wrap: word-wrap; }
+        if r.kind != 2: Text { text: r.k; color: r.kind == 1 ? C.am : C.tx; font-weight: r.kind == 1 ? 700 : 400; font-size: 13px; wrap: word-wrap; vertical-alignment: top; max-width: 150px; horizontal-stretch: 0; }
+        if r.kind != 2: Text { text: r.v; color: r.kind == 1 ? C.am : C.tx; font-size: 13px; wrap: word-wrap; horizontal-alignment: right; vertical-alignment: top; horizontal-stretch: 1; }
     }
     Rectangle { y: parent.height - 1px; height: 1px; background: C.row; }
 }
@@ -299,11 +278,11 @@ component ItemView inherits VerticalLayout {
     if it.kind == 7: FlexboxLayout {
         spacing: 2px;
         for a in it.acts: Rectangle {
-            width: 32px; height: 32px;
+            width: 30px; height: 30px;
             border-radius: 4px;
             border-width: a.on ? 2px : 1px;
             border-color: a.on || ita.has-hover ? C.ac : C.ln;
-            Image { width: 27px; height: 27px; source: a.img; }
+            Image { width: 26px; height: 26px; source: a.img; }
             ita := TouchArea { clicked => { P.act(a.a, a.v); } }
         }
     }
@@ -517,10 +496,20 @@ component Wall inherits Rectangle {
 component Data inherits VerticalLayout {
     spacing: 4px;
     Text { text: "Engineering data"; font-size: 19px; font-weight: 700; color: C.tx; }
+    for f in S.fit: Text { text: f.k; color: f.kind == 0 ? #3fb950 : #ff6b6b; font-size: 12px; wrap: word-wrap; }
     Rectangle { height: 1px; background: C.ln; }
-    for sec in S.data: Section {
-        title: sec.title; spacing: 0;
-        for r in sec.rows: KVRow { k: r.k; v: r.v; }
+    for sec in S.data: VerticalLayout {
+        Rectangle {
+            height: 30px;
+            HorizontalLayout {
+                spacing: 8px;
+                Text { text: sec.open ? "▾" : "▸"; color: C.ac; vertical-alignment: center; }
+                Text { text: sec.title; color: C.ac; font-weight: 700; font-size: 13px; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+            }
+            TouchArea { clicked => { S.data-toggle(sec.key); } }
+        }
+        if sec.open: VerticalLayout { for r in sec.rows: KVRow { r: r; } }
+        Rectangle { height: 1px; background: C.ln; }
     }
 }
 
@@ -568,7 +557,7 @@ export component AppWindow inherits Window {
         }
         Rectangle {
             width: 310px; background: C.pn;
-            ScrollView { VerticalLayout { padding: 16px; alignment: start; Data { } } }
+            dsv := ScrollView { VerticalLayout { width: dsv.visible-width; padding: 16px; alignment: start; Data { } } }
         }
     }
     if root.width < 900px: Rectangle {

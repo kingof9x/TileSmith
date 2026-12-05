@@ -2,13 +2,13 @@
 slint::include_modules!();
 
 use panel::Edit;
+use tilesmith_core::info::RowKind;
 use tilesmith_core::undo::Undo;
 use tilesmith_core::view::{Guides, TileDrag};
 use serde_json::json;
 use slint::Model;
 use std::cell::RefCell;
 use std::rc::Rc;
-use tilesmith_core::eng::{totals, W};
 use tilesmith_core::{tables, Project};
 
 mod accent;
@@ -26,6 +26,8 @@ struct App {
     drag: Option<Drag>,
     guides: Guides,
     un: Undo,
+    /// Engineering data sections the user closed
+    closed: std::collections::HashSet<String>,
 }
 
 /// what a press in the viewport started
@@ -248,78 +250,32 @@ fn act_label(a: &App, k: &str, v: &str) -> String {
     a.items.iter().flat_map(|i| i.acts.iter().collect::<Vec<_>>()).find(|x| x.a == k && x.v == v).map(|x| x.label.trim().chars().take(44).collect()).unwrap_or_else(|| "Change".into())
 }
 
-/// 2073600 -> "2,073,600"
-fn sep(n: i64) -> String {
-    let s = n.abs().to_string();
-    let mut o = String::new();
-    for (i, ch) in s.chars().enumerate() {
-        if i > 0 && (s.len() - i).is_multiple_of(3) {
-            o.push(',');
-        }
-        o.push(ch);
-    }
-    if n < 0 { format!("-{o}") } else { o }
-}
 
-fn gcd(a: i64, b: i64) -> i64 {
-    if b == 0 { a.abs().max(1) } else { gcd(b, a % b) }
-}
-
-fn kv(k: &str, v: String) -> KV {
-    KV { k: k.into(), v: v.into() }
-}
-
-/// the Engineering data panel (part of info() in today's app; the rest follows in milestone 1)
-fn data(p: &Project) -> Vec<DataSection> {
-    let c = p.canvas();
-    let ws: Vec<_> = c.walls.iter().map(|w| totals(&W::of(w))).collect();
-    let (n, px, a, kg, pk) = ws.iter().fold((0, 0, 0.0, 0.0, 0.0), |s, t| (s.0 + t.n, s.1 + t.px, s.2 + t.area, s.3 + t.kg, s.4 + t.pk));
-    let g = gcd(c.cw, c.ch);
-    let mut out = vec![DataSection {
-        title: "Entire canvas".into(),
-        rows: Rc::new(slint::VecModel::from(vec![
-            kv("Canvas", format!("{} × {}", c.cw, c.ch)),
-            kv("Aspect", format!("{}:{} ({:.2})", c.cw / g, c.ch / g, c.cw as f64 / c.ch as f64)),
-            kv("Canvas pixels", format!("{} ({:.2} MP)", sep(c.cw * c.ch), (c.cw * c.ch) as f64 / 1e6)),
-            kv("LED walls", c.walls.len().to_string()),
-            kv("Tiles", n.to_string()),
-            kv("LED pixels", format!("{} ({:.2} MP)", sep(px), px as f64 / 1e6)),
-            kv("Area", format!("{a:.2} m² / {:.1} sq ft", a * 10.7639)),
-            kv("Weight", format!("{kg:.1} kg / {:.0} lbs", kg * 2.20462)),
-            kv("Peak power", format!("{pk:.2} kW")),
-            kv("Typical (40%)", format!("{:.2} kW", pk * 0.4)),
-        ]))
-        .into(),
-    }];
-    let w = p.wall();
-    let wl = W::of(w);
-    let t = totals(&wl);
-    let name = w.get("name").and_then(|v| v.as_str()).unwrap_or("LED Wall");
-    out.push(DataSection {
-        title: "LED Tiles".into(),
-        rows: Rc::new(slint::VecModel::from(vec![
-            kv("Tile model", wl.preset.to_string()),
-            kv("Pixels", format!("{} × {}", wl.tw, wl.th)),
-            kv("Size", format!("{} × {} mm, {} mm deep", wl.wmm, wl.hmm, w.get("dmm").and_then(|v| v.as_f64()).unwrap_or(0.0))),
-            kv("Pixel pitch", format!("{} mm", w.get("pitch").and_then(|v| v.as_f64()).unwrap_or(0.0))),
-            kv("Weight", format!("{} kg", wl.kg)),
-            kv("Max power", format!("{} W", wl.wmax)),
-        ]))
-        .into(),
-    });
-    out.push(DataSection {
-        title: name.into(),
-        rows: Rc::new(slint::VecModel::from(vec![
-            kv("Wall pixels", format!("{} × {} ({:.2} MP)", t.pw, t.ph, t.px as f64 / 1e6)),
-            kv("Position", format!("{}, {}", w.get("ox").and_then(|v| v.as_i64()).unwrap_or(0), w.get("oy").and_then(|v| v.as_i64()).unwrap_or(0))),
-            kv("Tiles", format!("{} ({} × {})", t.n, wl.cols, wl.rows)),
-            kv("Wall size", format!("{:.2} × {:.2} m", t.mw, t.mh)),
-            kv("Wall size", format!("{:.2} × {:.2} ft", t.mw * 3.28084, t.mh * 3.28084)),
-            kv("Area", format!("{:.2} m² / {:.1} sq ft", t.area, t.area * 10.7639)),
-        ]))
-        .into(),
-    });
-    out
+/// the Engineering data column (info()); sections the user closed stay closed
+fn data(a: &App) -> Vec<DataSection> {
+    tilesmith_core::info::sections(&a.p)
+        .into_iter()
+        .map(|x| DataSection {
+            open: !a.closed.contains(&x.key),
+            key: x.key.into(),
+            title: x.title.into(),
+            rows: Rc::new(slint::VecModel::from(
+                x.rows
+                    .into_iter()
+                    .map(|r| KV {
+                        k: r.k.into(),
+                        v: r.v.into(),
+                        kind: match r.kind {
+                            RowKind::Plain => 0,
+                            RowKind::Warn => 1,
+                            RowKind::Head => 2,
+                        },
+                    })
+                    .collect::<Vec<_>>(),
+            ))
+            .into(),
+        })
+        .collect()
 }
 
 /// puts the project into the window: panel rows, canvas picture and figures
@@ -329,7 +285,9 @@ fn show(ui: &AppWindow, a: &App) {
     s.set_canvas_name(c.name.clone().into());
     s.set_wall_name(a.p.wall().get("name").and_then(|v| v.as_str()).unwrap_or("").into());
     show_canvas(ui, a);
-    s.set_data(Rc::new(slint::VecModel::from(data(&a.p))).into());
+    s.set_data(Rc::new(slint::VecModel::from(data(a))).into());
+    let fit: Vec<KV> = tilesmith_core::info::fit_check(&a.p).into_iter().map(|(t, ok)| KV { k: t.into(), v: "".into(), kind: if ok { 0 } else { 1 } }).collect();
+    s.set_fit(Rc::new(slint::VecModel::from(fit)).into());
     put_items(&a.items, panel::items(&a.p, &a.ui, &a.icons));
     let l: Vec<slint::SharedString> = a.un.labels().into_iter().map(Into::into).collect();
     s.set_undo_labels(Rc::new(slint::VecModel::from(l)).into());
@@ -488,7 +446,7 @@ fn do_act(a: &mut App, act: &str, v: &str) -> Option<String> {
 pub fn run() -> Result<(), slint::PlatformError> {
     let ui = AppWindow::new()?;
     let items = Rc::new(slint::VecModel::<Item>::default());
-    let a = Rc::new(RefCell::new(App { p: Project::default(), ui: panel::Ui::default(), icons: panel::Icons::new(), items: items.clone(), z: 1.0, drag: None, guides: Guides::default(), un: Undo::new(&Project::default()) }));
+    let a = Rc::new(RefCell::new(App { p: Project::default(), ui: panel::Ui::default(), icons: panel::Icons::new(), items: items.clone(), z: 1.0, drag: None, guides: Guides::default(), un: Undo::new(&Project::default()), closed: Default::default() }));
     // for screenshots only: MOCK_SCHEME=dark or light overrides the system setting
     match std::env::var("MOCK_SCHEME").as_deref() {
         Ok("dark") => ui.set_force_scheme(1),
@@ -644,6 +602,16 @@ pub fn run() -> Result<(), slint::PlatformError> {
             ui.global::<S>().set_status(format!("Redone: {l}").into());
         }
     });
+    let (wk, ab) = (ui.as_weak(), a.clone());
+    s.on_data_toggle(move |k| {
+        let mut a = ab.borrow_mut();
+        let k = k.to_string();
+        if !a.closed.remove(&k) {
+            a.closed.insert(k);
+        }
+        let ui = wk.unwrap();
+        ui.global::<S>().set_data(Rc::new(slint::VecModel::from(data(&a))).into());
+    });
     accent::follow(&ui);
     ui.run()
 }
@@ -660,7 +628,7 @@ mod tests {
     use super::*;
 
     fn app() -> App {
-        App { p: Project::default(), ui: panel::Ui::default(), icons: panel::Icons::new(), items: Rc::new(slint::VecModel::default()), z: 1.0, drag: None, guides: Guides::default(), un: Undo::new(&Project::default()) }
+        App { p: Project::default(), ui: panel::Ui::default(), icons: panel::Icons::new(), items: Rc::new(slint::VecModel::default()), z: 1.0, drag: None, guides: Guides::default(), un: Undo::new(&Project::default()), closed: Default::default() }
     }
 
     #[test]

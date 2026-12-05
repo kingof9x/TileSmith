@@ -11328,6 +11328,50 @@
    "curve": "Fixed concave curve, R1476; the brochure prints one size and pixel count for R1421 and R1476 together"
   }
  },
+ "PEST": {
+  "INFiLED Deep Black DB1.56 M4": [
+   "resolution",
+   "weight",
+   "max power",
+   "depth"
+  ],
+  "INFiLED Deep Black DB1.9 Lite": [
+   "resolution",
+   "weight",
+   "max power",
+   "depth"
+  ],
+  "INFiLED Deep Black DB1.9 Pro": [
+   "resolution",
+   "weight",
+   "max power",
+   "depth"
+  ],
+  "INFiLED Deep Black DB2.3 Lite": [
+   "resolution",
+   "weight",
+   "max power",
+   "depth"
+  ],
+  "INFiLED Deep Black DB2.8 Lite": [
+   "resolution",
+   "weight",
+   "max power",
+   "depth"
+  ],
+  "INFiLED Deep Black DB3.4 Lite": [
+   "resolution",
+   "weight",
+   "max power",
+   "depth"
+  ],
+  "INFiLED Deep Black DB3.4 Pro": [
+   "resolution",
+   "weight",
+   "max power",
+   "depth"
+  ]
+ },
  "PLOAD": [
   "Max (spec)",
   "Typical (% of max)",

@@ -1,0 +1,22 @@
+//! Prints the Engineering data sections for each case read from stdin (JSON lines: {"s": settings, "walls": [...],
+//! "cw": w, "ch": h}), to compare with today's app (tools/info.js).
+use serde_json::{Map, Value};
+use std::io::BufRead;
+use tilesmith_core::{info, Canvas, Project};
+
+fn main() {
+    for l in std::io::stdin().lock().lines() {
+        let v: Value = serde_json::from_str(&l.unwrap()).unwrap();
+        let mut p = Project::default();
+        for (k, x) in v["s"].as_object().unwrap() {
+            p.s.insert(k.clone(), x.clone());
+        }
+        let walls: Vec<Map<String, Value>> = v["walls"].as_array().unwrap().iter().map(|w| w.as_object().unwrap().clone()).collect();
+        p.cvs = vec![Canvas { name: "Canvas 1".into(), cw: v["cw"].as_i64().unwrap(), ch: v["ch"].as_i64().unwrap(), walls, cur: 0 }];
+        let mut t = info::sections_text(&p);
+        for (x, _) in info::fit_check(&p) {
+            t += &format!("cov {x}\n");
+        }
+        println!("{}", serde_json::to_string(&t).unwrap());
+    }
+}
