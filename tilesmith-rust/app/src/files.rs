@@ -105,6 +105,35 @@ pub fn export_png(_: &Project) -> Option<Result<String, String>> {
     None
 }
 
+/// pdfLetter(): US Letter paper in the Americas' Letter countries, A4 elsewhere (from the system language)
+pub fn letter() -> bool {
+    let l = sys_locale::get_locale().unwrap_or_else(|| "en-US".into());
+    let reg = l.rsplit(['-', '_']).next().unwrap_or("").to_ascii_uppercase();
+    l.contains(['-', '_']) && ["US", "CA", "MX", "PH", "CL", "CO", "VE", "GT", "CR", "PA", "DO", "PR"].contains(&reg.as_str())
+}
+
+/// Export PDF: the full raster of every canvas and the spec sheet
+#[cfg(not(target_os = "android"))]
+pub fn export_pdf(p: &Project) -> Option<Result<String, String>> {
+    let now = chrono::Local::now();
+    let c = p.canvas();
+    let name = format!("TileSmith-{}x{}-{}.pdf", c.cw, c.ch, now.format("%Y%m%d"));
+    let f = rfd::FileDialog::new().add_filter("PDF", &["pdf"]).set_file_name(&name).save_file()?;
+    let stamp = now.format("%-m/%-d/%Y, %-I:%M:%S %p").to_string();
+    Some(match tilesmith_render::pdf::export_pdf(p, letter(), &stamp) {
+        Ok((b, n)) => {
+            let fname = f.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            std::fs::write(&f, b).map(|_| format!("Saved {fname} ({n} page{}).", if n == 1 { "" } else { "s" })).map_err(|e| format!("Could not save the PDF: {e}"))
+        }
+        Err(e) => Err(format!("Could not build the PDF: {e}")),
+    })
+}
+
+#[cfg(target_os = "android")]
+pub fn export_pdf(_: &Project) -> Option<Result<String, String>> {
+    None
+}
+
 fn home() -> Option<PathBuf> {
     std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(PathBuf::from)
 }

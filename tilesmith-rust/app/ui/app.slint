@@ -48,6 +48,7 @@ export global S {
     callback open-project();
     callback save-project();
     callback export-png();
+    callback export-pdf();
     callback export-resolume(string);
     callback next-pattern();
     // undo steps, newest first, and what Redo would redo ("" = nothing)
@@ -425,6 +426,7 @@ component Toolbar inherits FlexboxLayout {
     }
     Btn { text: "Next pattern"; clicked => { S.next-pattern(); } }
     Btn { text: "Export PNG"; clicked => { S.export-png(); } }
+    Btn { text: "Export PDF"; clicked => { S.export-pdf(); } }
     Btn {
         text: "Resolume XML ▾";
         clicked => { res-menu.show(); }

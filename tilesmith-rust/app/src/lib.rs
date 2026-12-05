@@ -705,6 +705,13 @@ pub fn run() -> Result<(), slint::PlatformError> {
         }
     });
     let (wk, ab) = (ui.as_weak(), a.clone());
+    s.on_export_pdf(move || {
+        let ui = wk.unwrap();
+        if let Some(r) = files::export_pdf(&ab.borrow().p) {
+            ui.global::<S>().set_status(r.unwrap_or_else(|e| e).into());
+        }
+    });
+    let (wk, ab) = (ui.as_weak(), a.clone());
     s.on_export_png(move || {
         let ui = wk.unwrap();
         if let Some(r) = files::export_png(&ab.borrow().p) {

@@ -9,6 +9,7 @@ use tiny_skia::{Color, FillRule, Paint, PathBuilder, Pixmap, Rect, Stroke, Trans
 mod cid;
 pub mod img;
 mod overlay;
+pub mod pdf;
 pub mod sig;
 pub mod text;
 pub use img::pat;

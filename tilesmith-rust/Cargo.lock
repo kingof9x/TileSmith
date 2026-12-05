@@ -4585,10 +4585,12 @@ dependencies = [
 name = "tilesmith"
 version = "4.0.0-dev"
 dependencies = [
+ "chrono",
  "rfd",
  "serde_json",
  "slint",
  "slint-build",
+ "sys-locale",
  "tilesmith-core",
  "tilesmith-render",
  "winreg",
