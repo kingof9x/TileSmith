@@ -37,6 +37,16 @@ fn main() {
             }
         }
         t += &format!("S {}\n", tilesmith_core::pull::b_sub(&p));
+        match tilesmith_core::proccfg::config_files(&p) {
+            Ok(c) => {
+                t += &format!("C {} \n", c.name);
+                for (n, d) in &c.files {
+                    let scr = n.ends_with(".scr") || n.ends_with(".rcfg") || n.ends_with(".rcfgx");
+                    t += &format!("F {n}\n{}\n", if scr { d.iter().map(|b| format!("{b:02x}")).collect::<String>() } else { String::from_utf8_lossy(d).to_string() });
+                }
+            }
+            Err(m) => t += &format!("C  {m}\n"),
+        }
         println!("{}", serde_json::to_string(&t).unwrap());
     }
 }

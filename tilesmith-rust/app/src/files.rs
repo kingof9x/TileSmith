@@ -185,6 +185,29 @@ pub fn export_cid(_: &Project) -> Option<Result<String, String>> {
     None
 }
 
+/// Export processor config (experimental): the wiring sheet, NovaStar .scr files and receiving card files in a .zip
+#[cfg(not(target_os = "android"))]
+pub fn export_config(p: &Project) -> Option<Result<String, String>> {
+    use chrono::{Datelike, Timelike};
+    let c = match tilesmith_core::proccfg::config_files(p) {
+        Ok(c) => c,
+        Err(e) => return Some(Err(e.to_string())),
+    };
+    let path = rfd::FileDialog::new().add_filter("Zip file", &["zip"]).set_file_name(&c.name).save_file()?;
+    let n = chrono::Local::now();
+    let dt = ((((n.year() - 1980) << 9) as u32 | n.month() << 5 | n.day()) as u16, (n.hour() << 11 | n.minute() << 5 | n.second() >> 1) as u16);
+    let fname = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    Some(
+        std::fs::write(&path, tilesmith_core::proccfg::zip_store(&c.files, dt))
+            .map(|_| format!("Saved {fname}{}. Experimental: check everything on the processor.", if c.sum.is_empty() { String::new() } else { format!(" ({})", c.sum.join("; ")) }))
+            .map_err(|e| format!("Could not save the config file: {e}")),
+    )
+}
+#[cfg(target_os = "android")]
+pub fn export_config(_: &Project) -> Option<Result<String, String>> {
+    None
+}
+
 /// Export layers: one layered SVG or PSD per canvas
 #[cfg(not(target_os = "android"))]
 pub fn export_layers(p: &Project) -> Option<Result<String, String>> {

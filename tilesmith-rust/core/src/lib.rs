@@ -15,6 +15,7 @@ pub mod info;
 pub mod labels;
 pub mod power;
 pub mod project;
+pub mod proccfg;
 pub mod pull;
 pub mod rig;
 pub mod sets;

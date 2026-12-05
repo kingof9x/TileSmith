@@ -56,6 +56,10 @@ const N = +(process.argv[2] || 300);
       for (const pr of labelList()) for (const l of pr) x += ['L', l.big, l.tag, l.lines.join('/'), l.kind, l.col, !!l.fill, l.ft, l.fs, !!l.tint, !!l.wallOn, l.wall.i, l.wall.name, l.wall.col].join('|') + '\n';
       const pz = z => { for (const [d, r] of pullItems(z)) { x += 'D ' + d + '\n'; r.forEach(i => x += 'I ' + i.join('|') + '\n') } };
       pz(undefined); set.zones.forEach(z => pz(z.id)); x += 'S ' + bSub() + '\n';
+      { let zf = null, fn = '', msg = ''; const zs = zipStore, dl0 = dl, t0 = toast; zipStore = f => (zf = f, 'Z'); dl = (b, n) => fn = n; toast = m => msg = m;
+        try { exportConfig() } finally { zipStore = zs; dl = dl0; toast = t0 }
+        x += 'C ' + fn + ' ' + (zf ? '' : msg) + '\n';
+        (zf || []).forEach(f => { const d = typeof f.data == 'string' ? new TextEncoder().encode(f.data) : f.data; x += 'F ' + f.name + '\n' + (/\.(scr|rcfgx?)$/.test(f.name) ? [...d].map(b => b.toString(16).padStart(2, '0')).join('') : f.data) + '\n' }) }
       web.push(x);
       cases.push(JSON.stringify({s: set, walls: JSON.parse(JSON.stringify(ws)), cw, ch}));
     }
@@ -73,6 +77,6 @@ const N = +(process.argv[2] || 300);
       }
     }
   });
-  console.log('label lines', out.web.join('').split('\nL|').length - 1, 'power', out.web.join('').split('|p|').length - 1, 'phase', out.web.join('').split('PHASE').length - 1);
+  console.log('cfg zips', out.web.join('').split('\nC tilesmith').length - 1, 'scr', out.web.join('').split('F novastar').length - 1);console.log('label lines', out.web.join('').split('\nL|').length - 1, 'power', out.web.join('').split('|p|').length - 1, 'phase', out.web.join('').split('PHASE').length - 1);
   console.log(`${out.web.length - bad} of ${out.web.length} cases match`);
 })();

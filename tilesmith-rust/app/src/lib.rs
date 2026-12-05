@@ -524,6 +524,9 @@ fn do_act(a: &mut App, act: &str, v: &str) -> Option<String> {
             }
             return files::export_cid(p).map(|r| r.unwrap_or_else(|e| e));
         }
+        "pcfg" => {
+            return files::export_config(p).map(|r| r.unwrap_or_else(|e| e));
+        }
         "lbl" => {
             return files::export_labels(p).map(|r| r.unwrap_or_else(|e| e));
         }

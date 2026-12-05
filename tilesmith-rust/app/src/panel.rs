@@ -447,6 +447,11 @@ fn tree(p: &Project, ui: &Ui, icons: &Icons) -> Vec<N> {
             }
             lp.push(note(t));
         }
+        // processor config (experimental)
+        let (bt, nt) = tilesmith_core::proccfg::cfg_text(p);
+        lp.push(N::Note("⚠ EXPERIMENTAL. Check every setting on the processor before the show.".into(), 2));
+        lp.push(note(nt));
+        lp.push(N::Acts(vec![act("pcfg", bt, "")]));
         // Data wiring
         let wm = p.get_s("wmode");
         let mut dw = vec![N::Row(vec![wide(sel(p, "wmode", "Pattern", &["None", "Snake", "Linear", "Manual"]))])];
