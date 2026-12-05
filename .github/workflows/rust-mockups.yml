@@ -41,6 +41,9 @@ jobs:
       - name: Build the APK
         run: |
           export ANDROID_SDK_ROOT="$ANDROID_HOME" ANDROID_NDK_ROOT="$ANDROID_NDK_LATEST_HOME"
+          # a throwaway test signing key, like Android's own debug key (these APKs are only for trying the mock-ups)
+          keytool -genkeypair -keystore "$RUNNER_TEMP/test.keystore" -alias androiddebugkey -storepass android -keypass android -keyalg RSA -keysize 2048 -validity 3650 -dname "CN=Android Debug,O=Android,C=US"
+          export CARGO_APK_RELEASE_KEYSTORE="$RUNNER_TEMP/test.keystore" CARGO_APK_RELEASE_KEYSTORE_PASSWORD=android
           cargo apk build --release --lib -p ${{ matrix.app }}
           mkdir -p out && find target -name '*.apk' -path '*release*' -exec cp {} out/ \;
           ls -la out
