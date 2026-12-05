@@ -61,7 +61,7 @@ const NAME: &str = if cfg!(target_os = "windows") {
 };
 
 // Where to look, in order: TileSmith's own copy (resources/ndi), then the installed runtime.
-fn candidates(res: Option<PathBuf>) -> Vec<(PathBuf, &'static str)> {
+pub fn candidates(res: Option<PathBuf>) -> Vec<(PathBuf, &'static str)> {
     let mut c: Vec<(PathBuf, &'static str)> = vec![];
     if let Some(r) = res {
         c.push((r.join("ndi").join(NAME), "built-in NDI® runtime"));

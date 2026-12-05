@@ -173,8 +173,17 @@
     reveal: function (path) { return invoke('ff_reveal', { path: String(path) }).catch(function () {}); },
     spawn: ffProc
   };
+  // Info › Add-ons: scan, download ffmpeg, run NDI's Runtime installer; say(text) gets the progress lines
+  var adSay = null;
+  if (T.event) T.event.listen('ts-addon', function (e) { if (adSay) adSay(String(e.payload)); });
+  var addons = {
+    scan: function () { return invoke('addon_scan'); },
+    getFF: function (srcs, say) { adSay = say; return invoke('addon_get_ff', { srcs: srcs }).finally(function () { adSay = null; }); },
+    getNdi: function (url, say) { adSay = say; return invoke('addon_get_ndi', { url: String(url) }).finally(function () { adSay = null; }); }
+  };
   window.TSM = {
     share: share,
+    addons: addons,
     ff: ff,
     platform: 'tauri',
     os: (navigator.userAgent.match(/Windows/) ? 'win32' : /Mac OS X/.test(navigator.userAgent) ? 'darwin' : 'linux'),

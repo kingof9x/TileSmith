@@ -6652,7 +6652,7 @@ addEventListener('beforeunload',shStop);
 const MANUAL_LANGS=['es','pt-BR'];
 const manualWeb=()=>'https://github.com/kingof9x/TileSmith/releases/latest/download/TileSmith-'+(MOBILE?'Mobile-Manual':'Manual'+(MANUAL_LANGS.includes(LG)?'-'+LG:''))+'.pdf';
 async function openManual(){if(DESK){try{if(await require('electron').ipcRenderer.invoke('ts-manual',LG))return}catch(e){}}else if(TAURI&&await TSM.openManual(LG))return;openLink(manualWeb())}
-function showAbout(on){const o=$('#about');o.classList.toggle('on',!!on);if(on&&DESK)try{addonUI()}catch(e){}if(on)$('#cls').focus();else{const b=document.querySelector('[data-a=about]');b&&b.focus()}}
+function showAbout(on){const o=$('#about');o.classList.toggle('on',!!on);if(on&&(DESK||TAURI))try{addonUI()}catch(e){}if(on)$('#cls').focus();else{const b=document.querySelector('[data-a=about]');b&&b.focus()}}
 $('#cls').onclick=()=>showAbout(0);$('#about').addEventListener('click',e=>{if(e.target.id=='about')showAbout(0)});
 addEventListener('keydown',e=>{if(e.key=='Escape'){showAbout(0);hideBugReport();ddClose();if(halfEdit){stopMarking();sync()}}});
 // Report a bug / feedback: screenshot + markup + mailto
@@ -6924,13 +6924,19 @@ async function addonGetFF(say){if(ADDON_BUSY)return;ADDON_BUSY=true;const fs=req
  finally{ADDON_BUSY=false}}
 // addonUI(): the Add-ons list in the About box: shows whether ffmpeg, NDI®, Spout/Syphon are available with
 // install/remove buttons where that is possible.
-function addonUI(){const L=$('#addonList');if(!L||!DESK)return;const r=addonScan(),dir=addonDir(),ff=r.ff;
+function addonUI(){const L=$('#addonList');if(!L||!DESK&&!TAURI)return;if(TAURI){TSM.addons.scan().then(r=>{ADDON_T=r;addonDraw(L,r,r.dir)}).catch(e=>console.warn('add-ons',e));return}addonDraw(L,addonScan(),addonDir())}
+// the last add-on scan in the Tauri build ({ndi: where it was found, ff, dir, arch})
+let ADDON_T=null;const addonArch=()=>TAURI?(ADDON_T&&ADDON_T.arch)||'x64':process.arch;
+// ffmpeg downloads for this computer
+const addonFFSrcs=()=>(FF_SRC[PLAT]||[]).filter(s=>!s.arm||addonArch()=='arm64');
+// addonDraw(L, r, dir): fills the Add-ons list from a scan r
+function addonDraw(L,r,dir){const ff=r.ff;
  const row=(name,ok,stTxt,btn,note)=>`<div class="addon"><b>${name}</b><span class="st ${ok?'ok':'no'}">${stTxt}</span>${btn?`<div class="row" style="gap:8px;margin-top:6px">${btn}</div>`:''}<div class="nt">${note}</div></div>`;
- const ndiURL=NDI_RT[process.platform];
- let h=row('NDI® output',!!r.ndi,r.ndi?(NDI_FROM=='built-in NDI® runtime'?'Built in':'Ready'):'Not installed',
+ const ndiURL=NDI_RT[PLAT];
+ let h=row('NDI® output',!!r.ndi,r.ndi?((TAURI?r.ndi:NDI_FROM)=='built-in NDI® runtime'?'Built in':'Ready'):'Not installed',
   r.ndi?'':`<button data-ad="ndi">${ndiURL?'Install NDI® Runtime':'Get NDI® Tools'}</button>`,
   r.ndi?'':(ndiURL?'From Vizrt (ndi.video): downloads NDI’s own Runtime installer and runs it. Windows asks for administrator approval; on a Mac, Apple’s Installer opens. Installing it means you accept NDI’s licence.':'From Vizrt (ndi.video): install the NDI® SDK or NDI® Tools for Linux, then click Check again.'));
- const ffSrc=(FF_SRC[process.platform]||[]).filter(s=>!s.arm||process.arch=='arm64')[0];
+ const ffSrc=addonFFSrcs()[0];
  h+=row('Video export (ffmpeg)',!!ff,ff?(ff.hap?'Ready':'Ready (no HAP encoder)'):'Not installed',
   (!ff||!ff.hap)&&ffSrc?'<button data-ad="ff">Download ffmpeg</button>':'',
   ffSrc?`From ${ffSrc.by}. ffmpeg is free software by the FFmpeg developers (GPL). It is saved in TileSmith’s own folder: ${dir}`:'Install it with your package manager, for example: sudo apt install ffmpeg');
@@ -6938,19 +6944,20 @@ function addonUI(){const L=$('#addonList');if(!L||!DESK)return;const r=addonScan
  L.innerHTML=h;L.dataset.n=(r.ndi?0:1)+(ff?0:1)}
 $('#addonList').onclick=async e=>{const b=e.target.closest('[data-ad]');if(!b)return;
  const nt=b.closest('.addon').querySelector('.nt'),say=t=>{nt.textContent=t};
- if(b.dataset.ad=='ndi'){if(!NDI_RT[process.platform]){openLink(NDI_TOOLS);return}b.disabled=true;
+ if(b.dataset.ad=='ndi'){if(!NDI_RT[PLAT]){openLink(NDI_TOOLS);return}b.disabled=true;
+  if(TAURI){try{await TSM.addons.getNdi(NDI_RT[PLAT],say);const r=await TSM.addons.scan();ADDON_T=r;addonDraw($('#addonList'),r,r.dir);if(!r.ndi){const n=$('#addonList .nt');if(n)n.textContent='The NDI® Runtime was not found after installing. Click Check again, or restart TileSmith.'}}catch(x){say('Download failed: '+(x.message||x));b.disabled=false}return}
   try{await addonGetNdi(say);addonUI();if(!addonScan().ndi){const n=$('#addonList .nt');if(n)n.textContent='The NDI® Runtime was not found after installing. Click Check again, or restart TileSmith.'}}
   catch(x){say('Download failed: '+(x.message||x));b.disabled=false}return}
  b.disabled=true;
- try{await addonGetFF(say);addonUI()}catch(x){say('Download failed: '+(x.message||x));b.disabled=false}};
+ try{if(TAURI){if(ADDON_BUSY)return;ADDON_BUSY=true;try{await TSM.addons.getFF(addonFFSrcs().map(s=>({url:s.url,by:s.by})),say)}finally{ADDON_BUSY=false}}else await addonGetFF(say);addonUI()}catch(x){say('Download failed: '+(x.message||x));b.disabled=false}};
 $('#addonRe').onclick=()=>addonUI();
 // at start (desktop app): if the NDI® Runtime or ffmpeg is missing, say so once per session with Set up / Not now / Don't ask again
-function addonNote(){if(!DESK||!S.addonAsk)return;const r=addonScan(),miss=[];if(!r.ndi)miss.push('NDI® Runtime (NDI® output)');if(!r.ff)miss.push('ffmpeg (video export)');if(!miss.length)return;
+function addonNote(){if(!DESK&&!TAURI||!S.addonAsk)return;if(TAURI&&!addonNote.r){TSM.addons.scan().then(r=>{addonNote.r=ADDON_T=r;addonNote()}).catch(()=>{});return}const r=TAURI?addonNote.r:addonScan(),miss=[];if(!r.ndi)miss.push('NDI® Runtime (NDI® output)');if(!r.ff)miss.push('ffmpeg (video export)');if(!miss.length)return;
  const t=document.createElement('div');t.className='tsNote';t.setAttribute('role','status');
  t.innerHTML=`<div>Some features need free software from other companies: ${miss.join(', ')}.</div><div class="row"><button data-n="go">Set up</button><button data-n="x">Not now</button><button data-n="never">Don’t ask again</button></div>`;
  t.onclick=e=>{const b=e.target.closest('[data-n]');if(!b)return;if(b.dataset.n=='go'){showAbout(1);addonUI();setTimeout(()=>$('#addonBox').scrollIntoView({block:'center'}),50)}
   if(b.dataset.n=='never'){S.addonAsk=false;sync();saveSoon()}t.remove()};noteStack().appendChild(t)}
-if(DESK){$('#addonBox').style.display='';setTimeout(addonNote,2500)}
+if(DESK||TAURI){$('#addonBox').style.display='';setTimeout(addonNote,2500)}
 // REC: the video recording in progress (ffmpeg process or MediaRecorder, phase, frames written), or null.
 let REC=null;
 // vSay(t): shows a status line under both video export buttons (skips the write if it is unchanged so screen readers

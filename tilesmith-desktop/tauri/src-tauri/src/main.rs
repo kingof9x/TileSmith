@@ -10,6 +10,7 @@
 // Big data (exports, video, NDI® frames) arrives as raw bytes with its details in x-ts-* headers.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod addons;
 mod display;
 mod ff;
 mod ndi;
@@ -321,7 +322,10 @@ fn main() {
             ff_write_shared,
             ff::ff_end,
             ff::ff_kill,
-            shm_close
+            shm_close,
+            addons::addon_scan,
+            addons::addon_get_ff,
+            addons::addon_get_ndi
         ])
         .setup(|app| {
             // what the page needs to know before its script runs: whether Spout is built in, and its graphics cards

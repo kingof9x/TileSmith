@@ -19,6 +19,8 @@ serde_json = "1"
 libloading = "0.8"
 keepawake = { version = "0.6", default-features = false }
 percent-encoding = "2"
+ureq = { version = "2", default-features = false, features = ["native-tls", "gzip"] }
+native-tls = "0.2"
 
 [profile.release]
 # smaller, faster app: one codegen unit, link-time optimisation, no debug symbols, panics abort
