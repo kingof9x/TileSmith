@@ -8,6 +8,12 @@ fn main() {
         Some("binder") => tilesmith_render::binder::export_binder(&p, true, st).unwrap(),
         Some("cid") => tilesmith_render::binder::cid_pdf(&p, true),
         Some("labels") => tilesmith_render::pdf::labels_pdf(&p),
+        Some(f @ ("svg" | "psd")) => {
+            let k = tilesmith_render::layers::lyr_keys(&p);
+            let g = a.get(4).map(|s| s.as_str()).unwrap_or("A");
+            let b = if f == "svg" { tilesmith_render::layers::lyr_svg(&p, 0, &k, g) } else { tilesmith_render::layers::lyr_psd(&p, 0, &k, g) };
+            (b, k.len())
+        }
         _ => tilesmith_render::pdf::export_pdf(&p, true, st).unwrap(),
     };
     std::fs::write(&a[2], b).unwrap();

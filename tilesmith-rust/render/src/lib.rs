@@ -10,6 +10,7 @@ mod cid;
 pub mod img;
 mod overlay;
 pub mod binder;
+pub mod layers;
 pub mod pdf;
 pub mod sig;
 pub mod text;
@@ -25,22 +26,45 @@ pub use tiny_skia;
 /// an RGBA picture of the whole canvas `cc` of the project, as render() draws it in today's app (a still frame of a
 /// finished build): background, then per wall its pattern, tile borders and labels, data and power paths
 pub fn render(c: &Canvas, s: &Map<String, Value>, cc: usize) -> Pixmap {
+    render_layers(c, s, cc, 0xff, None)
+}
+
+/// layers of the layered export (bits for render_layers)
+pub const L_BG: u8 = 1;
+pub const L_PAT: u8 = 2;
+pub const L_GRID: u8 = 4;
+pub const L_LAB: u8 = 8;
+pub const L_DATA: u8 = 16;
+pub const L_POW: u8 = 32;
+
+/// render() drawing only the layers in `bits` (on a transparent picture unless the background is one), and only wall
+/// `only` when given
+pub fn render_layers(c: &Canvas, s: &Map<String, Value>, cc: usize, bits: u8, only: Option<usize>) -> Pixmap {
     use tilesmith_core::{power, wiring};
     let mut pm = Pixmap::new(c.cw.max(1) as u32, c.ch.max(1) as u32).expect("canvas size");
-    pm.fill(rgb("#050608"));
+    if bits & L_BG != 0 {
+        pm.fill(rgb("#050608"));
+    }
+    let _keep = overlay::LYR.with(|l| l.replace(bits));
     let flag = |k: &str| s.get(k).and_then(|v| v.as_bool()).unwrap_or(false);
     let plan = if flag("showData") && wiring::proc_on(s) { wiring::port_plan(s, &c.walls) } else { vec![] };
     let ppl = if flag("showPow") && power::pd_on(s) { Some(power::power_plan(s, &c.walls, cc)) } else { None };
     let cids = if c.walls.iter().any(|w| w.get("pat").and_then(|v| v.as_str()) == Some("cabinet IDs")) { wiring::cab_ids(s, &c.walls) } else { vec![] };
     let multi = c.walls.len() > 1;
     for (i, w) in c.walls.iter().enumerate() {
+        if only.is_some_and(|o| o != i) {
+            continue;
+        }
         let ctx = Ctx { s, cids: cids.get(i).map(|v| v.as_slice()).unwrap_or(&[]) };
         let pc = pieces(&W::of(w));
         let Some(mask) = wall_mask(&pc) else { continue };
-        wall(&mut pm, &ctx, w, &mask);
+        if bits & L_PAT != 0 {
+            wall(&mut pm, &ctx, w, &mask);
+        }
         overlay::borders_labels(&mut pm, s, w, &pc, i, multi, &mask, img::scrolls(w));
         overlay::paths(&mut pm, s, w, &pc, plan.get(i).map(|v| v.as_slice()).unwrap_or(&[]), ppl.as_ref(), i, cc);
     }
+    overlay::LYR.with(|l| l.set(0xff));
     pm
 }
 

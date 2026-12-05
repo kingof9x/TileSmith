@@ -185,6 +185,36 @@ pub fn export_cid(_: &Project) -> Option<Result<String, String>> {
     None
 }
 
+/// Export layers: one layered SVG or PSD per canvas
+#[cfg(not(target_os = "android"))]
+pub fn export_layers(p: &Project) -> Option<Result<String, String>> {
+    use tilesmith_render::layers::{lyr_keys, lyr_name_file, lyr_psd, lyr_svg};
+    let keys = lyr_keys(p);
+    if keys.is_empty() {
+        return Some(Err("Pick at least one layer.".into()));
+    }
+    let fmt = if p.get_s("lyrFmt") == "psd" { "psd" } else { "svg" };
+    let grp = match p.get_s("lyrGrp").as_str() {
+        "" => "A".to_string(),
+        g => g.to_string(),
+    };
+    let mut saved = None;
+    for ci in 0..p.cvs.len() {
+        let f = rfd::FileDialog::new().add_filter(if fmt == "psd" { "Photoshop file" } else { "SVG picture" }, &[fmt]).set_file_name(lyr_name_file(p, ci, fmt)).save_file()?;
+        let b = if fmt == "psd" { lyr_psd(p, ci, &keys, &grp) } else { lyr_svg(p, ci, &keys, &grp) };
+        if let Err(e) = std::fs::write(&f, b) {
+            return Some(Err(format!("Could not build the layered file: {e}")));
+        }
+        saved = Some(Ok(if fmt == "psd" { "Saved the layered PSD.".to_string() } else { "Saved the layered SVG.".to_string() }));
+    }
+    saved
+}
+
+#[cfg(target_os = "android")]
+pub fn export_layers(_: &Project) -> Option<Result<String, String>> {
+    None
+}
+
 fn home() -> Option<PathBuf> {
     std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(PathBuf::from)
 }

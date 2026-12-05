@@ -716,6 +716,47 @@ pub fn run() -> Result<(), slint::PlatformError> {
             ui.global::<S>().set_status(r.unwrap_or_else(|e| e).into());
         }
     });
+    fn lyr_ui(ui: &AppWindow, p: &tilesmith_core::Project) {
+        use tilesmith_render::layers::{lyr_avail, lyr_keys, lyr_why, LYRS};
+        let (av, on) = (lyr_avail(p), lyr_keys(p));
+        let items: Vec<LyrItem> = LYRS
+            .iter()
+            .map(|(k, n, _)| LyrItem { a: (*k).into(), label: (*n).into(), on: on.contains(k), enabled: av.contains(k), sub: lyr_why(k).into() })
+            .collect();
+        let s = ui.global::<S>();
+        s.set_lyr_items(Rc::new(slint::VecModel::from(items)).into());
+        let f = p.get_s("lyrFmt");
+        s.set_lyr_fmt(if f == "psd" { "psd".into() } else { "svg".into() });
+    }
+    let (wk, ab) = (ui.as_weak(), a.clone());
+    s.on_lyr_open(move || lyr_ui(&wk.unwrap(), &ab.borrow().p));
+    let (wk, ab) = (ui.as_weak(), a.clone());
+    s.on_lyr_set_fmt(move |f| {
+        ab.borrow_mut().p.s.insert("lyrFmt".into(), json!(f.as_str()));
+        lyr_ui(&wk.unwrap(), &ab.borrow().p);
+    });
+    let (wk, ab) = (ui.as_weak(), a.clone());
+    s.on_lyr_toggle(move |k| {
+        {
+            let p = &mut ab.borrow_mut().p;
+            let mut off: Vec<String> = p.s.get("lyrOff").and_then(|v| v.as_array()).map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default();
+            match off.iter().position(|x| x == k.as_str()) {
+                Some(i) => {
+                    off.remove(i);
+                }
+                None => off.push(k.to_string()),
+            }
+            p.s.insert("lyrOff".into(), json!(off));
+        }
+        lyr_ui(&wk.unwrap(), &ab.borrow().p);
+    });
+    let (wk, ab) = (ui.as_weak(), a.clone());
+    s.on_lyr_save(move || {
+        let ui = wk.unwrap();
+        if let Some(r) = files::export_layers(&ab.borrow().p) {
+            ui.global::<S>().set_status(r.unwrap_or_else(|e| e).into());
+        }
+    });
     let (wk, ab) = (ui.as_weak(), a.clone());
     s.on_export_pdf(move || {
         let ui = wk.unwrap();

@@ -11,6 +11,14 @@ use tiny_skia::{Color, FillRule, LineCap, LineJoin, Paint, PathBuilder, Pixmap, 
 
 /// data port colours (PC)
 const PC: [&str; 8] = ["#ff4d4d", "#4dff88", "#4da6ff", "#ffd24d", "#d24dff", "#4dfff0", "#ff944d", "#b0ff4d"];
+// the layers drawn (layered export): bits of crate::L_*; everything by default
+thread_local! {
+    pub static LYR: std::cell::Cell<u8> = const { std::cell::Cell::new(0xff) };
+}
+fn lyr(b: u8) -> bool {
+    LYR.with(|l| l.get() & b != 0)
+}
+
 /// power circuit colours (POWC)
 const POWC: [&str; 6] = ["#ff9f1c", "#ffd166", "#06d6a0", "#4cc9f0", "#ef476f", "#c77dff"];
 /// phase colours (PHC)
@@ -236,10 +244,15 @@ pub fn borders_labels(c: &mut Pixmap, s: &Map<String, Value>, m: &Map<String, Va
         let (x, y, tw, th) = (ox + r.x as f64, oy + r.y as f64, r.w as f64, r.h as f64);
         let fs = 8f64.max((tw / 9.0).min(th / 7.0));
         let pn = 4f64.max(bt * 2.0);
-        stroke_rect(c, x + bt / 2.0, y + bt / 2.0, tw - bt, th - bt, bt, bc);
-        stroke_rect(c, x + bt + 0.5, y + bt + 0.5, tw - 2.0 * bt - 1.0, th - 2.0 * bt - 1.0, 1.0, rgba(255, 255, 255, 0.25));
-        for (qx, qy) in [(x, y), (x + tw - pn, y), (x, y + th - pn), (x + tw - pn, y + th - pn)] {
-            fill_rect(c, qx, qy, pn, pn, bc, Transform::identity());
+        if lyr(crate::L_GRID) {
+            stroke_rect(c, x + bt / 2.0, y + bt / 2.0, tw - bt, th - bt, bt, bc);
+            stroke_rect(c, x + bt + 0.5, y + bt + 0.5, tw - 2.0 * bt - 1.0, th - 2.0 * bt - 1.0, 1.0, rgba(255, 255, 255, 0.25));
+            for (qx, qy) in [(x, y), (x + tw - pn, y), (x, y + th - pn), (x + tw - pn, y + th - pn)] {
+                fill_rect(c, qx, qy, pn, pn, bc, Transform::identity());
+            }
+        }
+        if !lyr(crate::L_LAB) {
+            continue;
         }
         if (ids || addr || mm) && !cid {
             let lab = |c: &mut Pixmap, t: &str, dy: f64, col: Color| {
@@ -268,6 +281,9 @@ pub fn borders_labels(c: &mut Pixmap, s: &Map<String, Value>, m: &Map<String, Va
             let top = tpos_top(r.x as f64, r.y as f64, tw, th, &z, lab, boxes, *foot, r.y as f64 + th >= wh - 0.5);
             tpos_draw(c, x, y, tw, row, col, top, &z);
         }
+    }
+    if !lyr(crate::L_LAB) {
+        return;
     }
     if let Some(p) = &pl {
         let _ = p.p;
@@ -314,7 +330,7 @@ pub fn paths(c: &mut Pixmap, s: &Map<String, Value>, m: &Map<String, Value>, pc:
     // data paths
     let r0 = 7f64.max(mn / 7.0);
     let lw = 2f64.max(mn / 30.0);
-    for pt in ports {
+    for pt in ports.iter().filter(|_| lyr(crate::L_DATA)) {
         let col = rgb(if pt.over { RED } else { PC[(pt.p - 1) % PC.len()] });
         let t = &pt.tiles;
         for k in 1..t.len() {
@@ -356,6 +372,9 @@ pub fn paths(c: &mut Pixmap, s: &Map<String, Value>, m: &Map<String, Value>, pc:
     }
     // power paths
     let Some(plan) = pplan else { return };
+    if !lyr(crate::L_POW) {
+        return;
+    }
     let r1 = 7f64.max(mn / 8.0);
     let lw2 = 2f64.max(mn / 36.0);
     for ci in circs {

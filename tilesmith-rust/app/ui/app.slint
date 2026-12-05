@@ -30,6 +30,7 @@ export global C {
 // an Engineering data row; kind 0 plain, 1 warning, 2 heading
 export struct KV { k: string, v: string, kind: int }
 // img: a diagram above the rows (ih = its height / width, 0 = none)
+export struct LyrItem { a: string, label: string, sub: string, on: bool, enabled: bool }
 export struct DataSection { key: string, title: string, open: bool, rows: [KV], img: image, txt: image, ih: float }
 
 export global S {
@@ -50,6 +51,13 @@ export global S {
     callback export-png();
     callback export-pdf();
     callback export-resolume(string);
+    // Export layers: the layers (a = key, label = name, on = ticked, enabled = available, sub = why not) and format
+    in property <[LyrItem]> lyr-items;
+    in property <string> lyr-fmt: "svg";
+    callback lyr-open();
+    callback lyr-toggle(string);
+    callback lyr-set-fmt(string);
+    callback lyr-save();
     callback next-pattern();
     // undo steps, newest first, and what Redo would redo ("" = nothing)
     in property <[string]> undo-labels;
@@ -427,6 +435,52 @@ component Toolbar inherits FlexboxLayout {
     Btn { text: "Next pattern"; clicked => { S.next-pattern(); } }
     Btn { text: "Export PNG"; clicked => { S.export-png(); } }
     Btn { text: "Export PDF"; clicked => { S.export-pdf(); } }
+    Btn {
+        text: "Export layers ▾";
+        clicked => { S.lyr-open(); lyr-menu.show(); }
+        lyr-menu := PopupWindow {
+            x: 0; y: parent.height + 2px;
+            width: 340px;
+            close-policy: close-on-click-outside;
+            Rectangle {
+                background: C.pn; border-width: 1px; border-color: C.ln; border-radius: 6px;
+                drop-shadow-blur: 12px; drop-shadow-color: #00000060;
+                VerticalLayout {
+                    padding: 12px; spacing: 8px;
+                    Text { text: "Export layers"; color: C.tx; font-size: 15px; font-weight: 700; }
+                    Text { text: "The pixel map as one file with the pattern, tile grid, labels and paths on separate layers, for Photoshop, Illustrator, Inkscape, GIMP or Photopea. One file per canvas."; color: C.mu; font-size: 12px; wrap: word-wrap; }
+                    HorizontalLayout {
+                        spacing: 6px; alignment: start;
+                        Btn { text: "SVG"; on: S.lyr-fmt == "svg"; clicked => { S.lyr-set-fmt("svg"); } }
+                        Btn { text: "PSD (Photoshop layers)"; on: S.lyr-fmt == "psd"; clicked => { S.lyr-set-fmt("psd"); } }
+                    }
+                    Text { text: "Layers"; color: C.tx; font-size: 13px; font-weight: 600; }
+                    for l in S.lyr-items: Rectangle {
+                        height: 24px;
+                        HorizontalLayout {
+                            spacing: 8px;
+                            Rectangle {
+                                width: 18px; height: 18px; y: 3px;
+                                border-radius: 4px;
+                                border-width: l.on && l.enabled ? 0 : 1px;
+                                border-color: C.mu;
+                                background: l.on && l.enabled ? C.ac : transparent;
+                                Text { text: "✓"; visible: l.on && l.enabled; color: C.on-ac; font-size: 13px; font-weight: 700; }
+                            }
+                            Text { text: l.label + (l.enabled ? "" : " (" + l.sub + ")"); color: l.enabled ? C.tx : C.off; font-size: 13px; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+                        }
+                        TouchArea { enabled: l.enabled; clicked => { S.lyr-toggle(l.a); } }
+                    }
+                    Text { text: "Labels and paths follow what the canvas shows: Tile IDs and positions, Data and Power. Every layer is a picture."; color: C.mu; font-size: 12px; wrap: word-wrap; }
+                    HorizontalLayout {
+                        alignment: end; spacing: 6px;
+                        Btn { text: "Cancel"; clicked => { lyr-menu.close(); } }
+                        Btn { text: "Save"; on: true; clicked => { lyr-menu.close(); S.lyr-save(); } }
+                    }
+                }
+            }
+        }
+    }
     Btn {
         text: "Resolume XML ▾";
         clicked => { res-menu.show(); }
