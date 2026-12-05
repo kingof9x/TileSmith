@@ -21,6 +21,11 @@ fn main() {
         }
         t += &tilesmith_core::export::resolume_xml(&p, 0, false, 1000);
         t += &tilesmith_core::export::resolume_xml(&p, 0, true, 1000);
+        for pr in tilesmith_core::labels::label_list(&p) {
+            for l in pr {
+                t += &format!("L|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}\n", l.big, l.tag, l.lines.join("/"), l.kind, l.col, l.fill, l.ft, l.fs, l.tint, l.wall_on, l.wall.i, l.wall.name, l.wall.col);
+            }
+        }
         println!("{}", serde_json::to_string(&t).unwrap());
     }
 }

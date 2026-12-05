@@ -134,6 +134,20 @@ pub fn export_pdf(_: &Project) -> Option<Result<String, String>> {
     None
 }
 
+/// Print labels: the label sheets as a PDF sized like the sheet
+#[cfg(not(target_os = "android"))]
+pub fn export_labels(p: &Project) -> Option<Result<String, String>> {
+    let f = rfd::FileDialog::new().add_filter("PDF", &["pdf"]).set_file_name("tilesmith-cable-labels.pdf").save_file()?;
+    let (b, n) = tilesmith_render::pdf::labels_pdf(p);
+    let fname = f.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    Some(std::fs::write(&f, b).map(|_| format!("Saved {fname} ({n} page{}). Print it at 100% (actual size).", if n == 1 { "" } else { "s" })).map_err(|e| format!("Could not save the labels: {e}")))
+}
+
+#[cfg(target_os = "android")]
+pub fn export_labels(_: &Project) -> Option<Result<String, String>> {
+    None
+}
+
 fn home() -> Option<PathBuf> {
     std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(PathBuf::from)
 }

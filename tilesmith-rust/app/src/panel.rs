@@ -743,7 +743,52 @@ fn tree(p: &Project, ui: &Ui, icons: &Icons) -> Vec<N> {
     bs.push(N::Row(vec![rng(p, "speed", "Speed 0.25–5×", 0.25, 5.0, 0.25, format!("{}×", js(p.get_f("speed"))))]));
     bs.push(note("Start, Stop, Reset and Pause come with the build animation in milestone 2. These settings already shape the Engineering figures."));
     out.push(N::Sec("Animation Options", vec![sub("build", "LED build", "", true, bs)]));
+    // ---------- Label printing options: only when there are cables to label
+    let (hd, hp) = tilesmith_core::labels::lbl_has(p);
+    if hd || hp {
+        out.push(N::Sec("Label printing options", label_rows(p, hd, hp)));
+    }
     out
+}
+
+/// Label printing options
+fn label_rows(p: &Project, hd: bool, hp: bool) -> Vec<N> {
+    use tilesmith_core::labels::{label_list, label_pages, lbl_geom, LBL, LBLFLG, LBLLAY, LBLWAL};
+    let mut r = vec![note("Prints a label for both ends of every data cable (P and R ports) and power cable (circuits) that you have wired. The two labels of a cable are printed next to each other so you can fold or cut each pair.")];
+    if hd && hp {
+        r.push(N::Row(vec![wide(sel(p, "lblWhat", "Cables to label", &["Data and power", "Data only", "Power only"]))]));
+    }
+    let all_one = p.canvas().walls.iter().all(|w| tilesmith_core::power::pw_c(&p.s, w).dt.one);
+    if hp && p.get_s("lblWhat") != "Data only" && !all_one {
+        r.push(N::Row(vec![wide(sel(p, "lblPow", "Power labels", &["Cable and circuit labels", "Circuit labels only", "Cable labels only"]))]));
+    }
+    let sheets: Vec<&str> = LBL.iter().map(|g| g.name).collect();
+    r.push(N::Row(vec![wide(sel(p, "lblSize", "Label sheet", &sheets))]));
+    let g = lbl_geom(p);
+    if LBL.iter().position(|x| x.name == p.get_s("lblSize")) == Some(LBL.len() - 1) {
+        r.push(N::Row(vec![num(p, "lblW", "Label width (mm)"), num(p, "lblH", "Label height (mm)")]));
+    }
+    if g.roll {
+        r.push(N::Row(vec![num(p, "lblCopies", "Copies of each end")]));
+    } else {
+        r.push(N::Row(vec![num(p, "lblCopies", "Copies of each end"), num(p, "lblSkip", "Start at label no.")]));
+    }
+    r.push(N::Row(vec![wide(sel(p, "lblLayout", "Wrap layout", &LBLLAY))]));
+    r.push(N::Row(vec![wide(sel(p, "lblFlag", "Colour flag style", &LBLFLG))]));
+    r.push(N::Row(vec![wide(sel(p, "lblWall", "Wall mark", &LBLWAL))]));
+    r.push(N::Row(vec![chk(p, "lblColor", "Colour the labels (data: all green primary / all red return; power: wall shade)")]));
+    r.push(N::Row(vec![chk(p, "lblJump", "Also label the tile-to-tile links")]));
+    if !g.roll {
+        r.push(N::Row(vec![chk(p, "lblKeep", "Keep the two ends of a cable in one row")]));
+    }
+    let l = label_list(p);
+    let n = l.len() * 2 * (p.get_f("lblCopies") as usize).max(1);
+    let pg = label_pages(p, &l).len();
+    let pl = |n: usize| if n == 1 { "" } else { "s" };
+    r.push(note(format!("{} cable{}, {n} label{}, {pg} page{}.", l.len(), pl(l.len()), pl(n), pl(pg))));
+    r.push(N::Acts(vec![act("lbl", "Print labels", "")]));
+    r.push(note("Print labels saves the label sheets as a PDF sized like the sheet. Print it at 100% (actual size)."));
+    r
 }
 
 fn bmodes() -> Vec<(String, String)> {

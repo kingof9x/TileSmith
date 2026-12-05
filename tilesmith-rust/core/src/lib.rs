@@ -12,6 +12,7 @@ pub mod export;
 pub mod fmt;
 pub mod half;
 pub mod info;
+pub mod labels;
 pub mod power;
 pub mod project;
 pub mod rig;

@@ -7,6 +7,7 @@ const N = +(process.argv[2] || 300);
   const b = await chromium.launch(), p = await b.newPage();
   await p.goto('file://' + path.resolve(__dirname, '../../tilesmith-desktop/app/index.html')); await p.waitForTimeout(1500);
   const out = await p.evaluate(N => {
+    Object.values(PDT).forEach(d => d.pre = d.pre || '');
     let seed = 11; const rnd = n => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed % n }, pick = a => a[rnd(a.length)];
     const models = Object.keys(P), procs = Object.keys(PROC), cases = [], web = [];
     const txt = () => {
@@ -31,7 +32,8 @@ const N = +(process.argv[2] || 300);
         zones: [{id: 1, name: 'Stage left', c: '#0aa5c0'}, {id: 3, name: 'FOH', c: '#e08a00'}].slice(0, rnd(3)), zHide: rnd(3) ? [] : [1], zProc: pick([0, 1, 3]),
         rigOn: !!rnd(2), rparts: {}, pcab: {}, autoBal: !rnd(3), pshare: [],
         cabOn: !!rnd(2), cunit: pick(['m', 'm', 'ft']), cslack: pick([10, 0, 25]), clenD: pick(['1, 3, 5, 10, 15, 20, 30, 50', '', '5, 100', '2.5 7']), clenP: pick(['1, 3, 5, 10, 15, 25', '', '50']),
-        fibLim: pick([90, 30, 295]), fibBox: pick([4, 10, 16]), fibNat: !!rnd(2), fibTr: pick(['opticalCON DUO', 'opticalCON QUAD']), fibLen: pick(['50, 100, 150, 300', '']), fibTail: pick(['1, 3, 5, 10', ''])};
+        fibLim: pick([90, 30, 295]), fibBox: pick([4, 10, 16]), fibNat: !!rnd(2), fibTr: pick(['opticalCON DUO', 'opticalCON QUAD']), fibLen: pick(['50, 100, 150, 300', '']), fibTail: pick(['1, 3, 5, 10', '']),
+        lblWhat: pick(['Data and power', 'Data only', 'Power only']), lblPow: pick(['Cable and circuit labels', 'Circuit labels only', 'Cable labels only']), lblJump: !rnd(3), lblWall: pick(LBLWAL)};
       dists.forEach(d => d.zone = pick([0, 1, 3]));
       models.slice(0, 40).forEach(m => { if (!rnd(3)) set.rparts[m] = [['Clamp', pick([1, 0.5, 2]), pick(RPER), pick([0, 0.4])], ['Safety', 1, pick(RPER), 0.2]] });
       const ws = [];
@@ -50,7 +52,9 @@ const N = +(process.argv[2] || 300);
       walls = ws; cur = 0; CVS.length = 1; CVS[0].walls = walls; cc = 0; loadWall(0); S.cw = cw; S.ch = ch; info();
       const dn = Date.now; Date.now = () => 1000; let x = txt();
       for (const v of ['One slice per LED wall', 'One slice per tile']) { S.resSl = v; x += resolumeXML() }
-      Date.now = dn; web.push(x);
+      Date.now = dn;
+      for (const pr of labelList()) for (const l of pr) x += ['L', l.big, l.tag, l.lines.join('/'), l.kind, l.col, !!l.fill, l.ft, l.fs, !!l.tint, !!l.wallOn, l.wall.i, l.wall.name, l.wall.col].join('|') + '\n';
+      web.push(x);
       cases.push(JSON.stringify({s: set, walls: JSON.parse(JSON.stringify(ws)), cw, ch}));
     }
     return {cases, web};
@@ -67,5 +71,6 @@ const N = +(process.argv[2] || 300);
       }
     }
   });
+  console.log('label lines', out.web.join('').split('\nL|').length - 1, 'power', out.web.join('').split('|p|').length - 1, 'phase', out.web.join('').split('PHASE').length - 1);
   console.log(`${out.web.length - bad} of ${out.web.length} cases match`);
 })();

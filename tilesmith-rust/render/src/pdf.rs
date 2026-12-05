@@ -1,5 +1,6 @@
 //! Export PDF: the full raster of each canvas and the spec sheet (every engineering figure), written by hand like
-//! today's app (pdfBuild): the two built-in Helvetica fonts, each page's drawing commands and its JPEG image.
+//! today's app (pdfBuild): the two built-in Helvetica fonts, each page's drawing commands and its JPEG image. Then the
+//! cable labels.
 use tilesmith_core::info::{js, Row, RowKind};
 use tilesmith_core::Project;
 
@@ -419,7 +420,198 @@ pub fn export_pdf(p: &Project, letter: bool, stamp: &str) -> Result<(Vec<u8>, us
         pages.push(raster_page(p, ci, pw, ph, mg, stamp)?);
     }
     spec_pages(&mut pages, &spec_sections(p), pw, ph, mg, stamp);
+    label_pdf_pages(p, &mut pages);
     Ok((pdf_build(&pages), pages.len()))
+}
+
+use tilesmith_core::labels::{label_list_all, label_pages, lbl_geom, lbl_ink, lbl_tint, Label, LBLFLG, LBLLAY};
+
+#[derive(Clone, Copy, Default)]
+struct PanelOpt {
+    mirror: bool,
+    textless: bool,
+    plain: bool,
+}
+
+/// where a panel sits on the page: left, top, width, height and whether it is upside down
+struct Tr {
+    l: f64,
+    t: f64,
+    w: f64,
+    h: f64,
+    rot: bool,
+}
+
+struct Flag {
+    c: String,
+    t: String,
+    s: String,
+}
+
+/// lblPanelPdf(): one half of a cable label: the colour flag and wall mark, the big ID and the route lines
+fn lbl_panel_pdf(p: &Project, pg: &mut PdfPage, x: &Label, pw: f64, h: f64, o: PanelOpt, tr: &Tr, ink: &str) {
+    let st = LBLFLG.iter().position(|f| *f == p.get_s("lblFlag")).unwrap_or(0);
+    let pad = (1.5f64).min(h * 0.06);
+    let (mut tx0, mut ty0, mut tw, mut th_) = (pad, pad, pw - 2.0 * pad, h - 2.0 * pad);
+    let colr = p.get_b("lblColor");
+    let fl = (colr && !o.plain && !x.fill).then(|| Flag { c: x.col.clone(), t: x.ft.clone(), s: x.fs.clone() });
+    let wl = (colr && !o.plain && x.wall_on).then(|| Flag { c: x.wall.col.clone(), t: x.wall.name.clone(), s: format!("W{}", x.wall.i + 1) });
+    let has_fl = fl.is_some();
+    let it: Vec<(Flag, bool)> = fl.map(|f| (f, true)).into_iter().chain(wl.map(|f| (f, false))).collect();
+    let n = it.len();
+    // blocks: x, y, w, h, flag index, kind
+    let mut b: Vec<(f64, f64, f64, f64, usize, char)> = vec![];
+    if n > 0 {
+        if o.textless {
+            if st == 0 {
+                let mut cx = 0.0;
+                let ws: &[f64] = if n == 2 { &[0.58, 0.42] } else { &[1.0] };
+                for i in 0..n {
+                    b.push((cx, 0.0, pw * ws[i], h, i, 'v'));
+                    cx += pw * ws[i];
+                }
+            } else if st == 1 {
+                let bh = h / n as f64;
+                for i in 0..n {
+                    b.push((0.0, i as f64 * bh, pw, bh, i, 'h'));
+                }
+            } else {
+                let bh = h / n as f64;
+                let q = pw.min(bh);
+                for i in 0..n {
+                    b.push(((pw - q) / 2.0, i as f64 * bh + (bh - q) / 2.0, q, q, i, 'q'));
+                }
+            }
+        } else if st == 0 {
+            let mut cx = 0.0;
+            for (i, (_, is_fl)) in it.iter().enumerate() {
+                let bw = pw * if n == 2 { if *is_fl && has_fl { 0.2 } else { 0.14 } } else { 0.26 };
+                b.push((cx, 0.0, bw, h, i, 'v'));
+                cx += bw;
+            }
+            (tx0, ty0, tw, th_) = (cx + pad, pad, pw - cx - 2.0 * pad, h - 2.0 * pad);
+        } else if st == 1 {
+            let bh = h * 0.17;
+            for i in 0..n {
+                b.push((0.0, if i > 0 { h - bh } else { 0.0 }, pw, bh, i, 'h'));
+            }
+            (tx0, ty0, tw, th_) = (pad, bh + pad, pw - 2.0 * pad, h - bh * n as f64 - 2.0 * pad);
+        } else {
+            let q = (h * 0.36).min(pw * 0.3);
+            for i in 0..n {
+                b.push((0.0, if i > 0 { h - q } else { 0.0 }, q, q, i, 'q'));
+            }
+            (tx0, ty0, tw, th_) = (q + pad, pad, pw - q - 2.0 * pad, h - 2.0 * pad);
+        }
+    }
+    let fx = |bx: f64, bw: f64| if o.mirror { pw - bx - bw } else { bx };
+    let th = |a: f64| if tr.rot { a + 180.0 } else { a };
+    let pt = |lx: f64, ly: f64| if tr.rot { (tr.l + tr.w - lx, tr.t + tr.h - ly) } else { (tr.l + lx, tr.t + ly) };
+    for (bx, by, bw, bh, i, k) in b {
+        let m = &it[i].0;
+        let x0 = fx(bx, bw);
+        let (a, c) = (pt(x0, by), pt(x0 + bw, by + bh));
+        let (rx, ry) = (a.0.min(c.0), a.1.min(c.1));
+        pg.fill(rx, ry, bw, bh, &m.c);
+        let t = if k == 'q' { &m.s } else { &m.t };
+        let len = (t.encode_utf16().count() as f64).max(3.0);
+        let f0 = match k {
+            'v' => (bw * 0.62).min(bh * 0.9 / (len * 0.62)),
+            'h' => (bh * 0.7).min(bw * 0.9 / (len * 0.62)),
+            _ => bw.min(bh) * 0.6,
+        };
+        let mx = if k == 'v' { bh * 0.95 } else { bw * 0.95 };
+        let f = f0.min(f0 * mx / pdf_w(t, f0, true).max(0.01));
+        let cc = pt(x0 + bw / 2.0, by + bh / 2.0);
+        pg.text_c(t, cc.0, cc.1, f, true, lbl_ink(&m.c), th(if k == 'v' { 90.0 } else { 0.0 }));
+        let ms = m.s.as_bytes();
+        if ms.len() > 1 && ms[0] == b'W' && ms[1].is_ascii_digit() {
+            pg.rect(rx + 0.225, ry + 0.225, bw - 0.45, bh - 0.45, None, Some("#ffffff"), 0.45);
+        }
+    }
+    if o.textless {
+        return;
+    }
+    let tx = fx(tx0, tw);
+    let lf = (1.7f64).max((h * 0.1).min(tw * 0.075));
+    let tg = lf * 0.85;
+    let ln = |t: &str| t.encode_utf16().count() as f64;
+    let big_f = (3.0f64).max((h * 0.4).min(tw * 0.85 / (2.6f64).max(ln(&x.big) * 0.62)).min((th_ - tg * 1.3 - 3.0 * lf * 1.25) / 1.05));
+    let fit = |t: &str, f0: f64| (1.4f64).max(f0.min(tw / ((4.0f64).max(ln(t)) * 0.52)));
+    let clamp_w = |t: &str, f: f64, b: bool| f.min(f * tw / pdf_w(t, f, b).max(0.01));
+    let base = |top: f64, lh: f64, f: f64| top + (lh - 1.117 * f) / 2.0 + 0.905 * f;
+    let mut y = ty0;
+    let dk = if x.kind == 'd' { "DATA" } else { "POWER" };
+    let full = format!("{dk} {}", x.tag);
+    let tgf = clamp_w(&full, fit(&full, tg), true);
+    {
+        let a = pt(tx, base(y, tgf * 1.15, tgf));
+        let wd = pdf_w(&format!("{dk} "), tgf, true);
+        let r = th(0.0).to_radians();
+        pg.text_r(dk, a.0, a.1, tgf, true, ink, th(0.0));
+        pg.text_r(&x.tag, a.0 + r.cos() * wd, a.1 - r.sin() * wd, tgf, false, ink, th(0.0));
+    }
+    y += tgf * 1.15;
+    let bf = clamp_w(&x.big, big_f, true);
+    let a = pt(tx, base(y, big_f * 1.05, bf));
+    pg.text_r(&x.big, a.0, a.1, bf, true, ink, th(0.0));
+    y += big_f * 1.05;
+    for t in &x.lines {
+        let f = clamp_w(t, fit(t, lf), false);
+        let a = pt(tx, base(y, lf * 1.25, f));
+        pg.text_r(t, a.0, a.1, f, false, ink, th(0.0));
+        y += lf * 1.25;
+    }
+}
+
+/// the cable labels, one PDF page per label sheet, sized like the sheet itself
+pub fn label_pdf_pages(p: &Project, pages: &mut Vec<PdfPage>) {
+    let l = label_list_all(p);
+    if l.is_empty() {
+        return;
+    }
+    let g = lbl_geom(p);
+    let lay = LBLLAY.iter().position(|x| *x == p.get_s("lblLayout")).unwrap_or(0);
+    let k = 72.0 / 25.4;
+    let colr = p.get_b("lblColor");
+    for cells in label_pages(p, &l) {
+        let mut pg = PdfPage { k, ..PdfPage::new(g.pw, g.ph) };
+        for (i, x) in cells.iter().enumerate() {
+            let Some(x) = x else { continue };
+            let (c, r) = (i % g.c, i / g.c);
+            let left = g.x + c as f64 * (g.w + g.gx);
+            let top = g.y + r as f64 * (g.h + g.gy);
+            let (w, h) = (g.w, g.h);
+            let fill = x.fill && colr;
+            let ink = if fill { lbl_ink(&x.col) } else { "#000" };
+            pg.clip(left, top, w, h);
+            if fill {
+                pg.fill(left, top, w, h, &x.col);
+            } else if x.tint {
+                pg.fill(left, top, w, h, &lbl_tint(&x.wall.col));
+            }
+            let pn = |pg: &mut PdfPage, l: f64, pw: f64, o: PanelOpt, rot: bool| lbl_panel_pdf(p, pg, x, pw, h, o, &Tr { l: left + l, t: top, w: pw, h, rot }, ink);
+            if lay == 2 {
+                let t = (w * 0.2).min(h * 1.1);
+                pn(&mut pg, 0.0, t, PanelOpt { textless: true, ..Default::default() }, false);
+                pn(&mut pg, t, w - 2.0 * t, PanelOpt { plain: true, ..Default::default() }, false);
+                pn(&mut pg, w - t, t, PanelOpt { textless: true, mirror: true, ..Default::default() }, false);
+            } else {
+                pn(&mut pg, 0.0, w / 2.0, PanelOpt::default(), false);
+                pn(&mut pg, w / 2.0, w / 2.0, PanelOpt { mirror: lay == 0, ..Default::default() }, lay == 1);
+                pg.line(left + w / 2.0, top, left + w / 2.0, top + h, "#888888", 0.2, 1.0);
+            }
+            pg.unclip();
+        }
+        pages.push(pg);
+    }
+}
+
+/// the label sheets on their own (Print labels)
+pub fn labels_pdf(p: &Project) -> (Vec<u8>, usize) {
+    let mut pages = vec![];
+    label_pdf_pages(p, &mut pages);
+    (pdf_build(&pages), pages.len())
 }
 
 #[cfg(test)]
