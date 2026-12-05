@@ -6,9 +6,11 @@
 //   - open web and mail links in the system browser / mail app; the window itself only ever shows the app
 //   - keep the computer awake while NDI® or a recording runs
 //   - real NDI® output (ndi.rs)
+//   - the displays, "Take over a display" output windows and the other windows the page opens (display.rs)
 // Big data (exports, video, NDI® frames) arrives as raw bytes with its details in x-ts-* headers.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod display;
 mod ndi;
 #[cfg(windows)]
 mod shm;
@@ -19,7 +21,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Mutex;
 use tauri::ipc::{InvokeBody, Request};
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
 
@@ -211,6 +213,7 @@ fn main() {
         .manage(ndi::Ndi::default())
         .manage(Streams::default())
         .manage(Awake::default())
+        .manage(display::Opened::default())
         .invoke_handler(tauri::generate_handler![
             save_file,
             stream_open,
@@ -223,14 +226,18 @@ fn main() {
             ndi_send,
             ndi_destroy,
             ndi_shared,
-            ndi_send_shared
+            ndi_send_shared,
+            display::displays,
+            display::output_place
         ])
         .setup(|app| {
             #[cfg(windows)]
             app.manage(shm::Shm::default());
             let cfg = app.config().app.windows.first().cloned().ok_or("no window in tauri.conf.json")?;
             let h = app.handle().clone();
-            tauri::WebviewWindowBuilder::from_config(app.handle(), &cfg)?
+            let h2 = app.handle().clone();
+            let w = tauri::WebviewWindowBuilder::from_config(app.handle(), &cfg)?
+                .on_new_window(move |u, f| display::on_new_window(&h2, u, f))
                 .on_navigation(move |u| {
                     if app_url(u) {
                         return true;
@@ -241,6 +248,22 @@ fn main() {
                     false
                 })
                 .build()?;
+            // tell the page when the window is minimised or back, so it pauses drawing while nothing is shown
+            let (w2, was) = (w.clone(), std::sync::atomic::AtomicBool::new(false));
+            let h3 = app.handle().clone();
+            w.on_window_event(move |e| {
+                // closing the TileSmith window closes its output windows and the rest of the app too
+                if let tauri::WindowEvent::Destroyed = e {
+                    h3.exit(0);
+                }
+                if matches!(e, tauri::WindowEvent::Resized(_) | tauri::WindowEvent::Focused(_)) {
+                    let m = w2.is_minimized().unwrap_or(false) || !w2.is_visible().unwrap_or(true);
+                    if was.swap(m, Ordering::Relaxed) != m {
+                        let _ = w2.emit("ts-minimized", m);
+                    }
+                }
+            });
+            display::watch(app.handle().clone());
             Ok(())
         })
         .build(tauri::generate_context!())

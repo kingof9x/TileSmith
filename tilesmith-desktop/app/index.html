@@ -6272,11 +6272,11 @@ async function exportPDF(binder){storeWall();toast('Building the PDF…',2500);a
 // canvas pixel is one pixel on the output even when the system scales the display (125 %, Retina...). Esc on the output closes it.
 // OUTW maps a display id to its output window {c,win,cv,x,d,g,dpr}: one canvas per display, but a canvas can be on several displays.
 const OUTW=new Map();const outsOf=c=>[...OUTW.values()].filter(o=>o.c===c);let DISP=[];
-let SD=null;const WEBMS=()=>!DESK&&typeof window.getScreenDetails=='function';
+let SD=null;const WEBMS=()=>!DESK&&!TAURI&&typeof window.getScreenDetails=='function';
 const dispSort=a=>a.sort((p,q)=>(q.primary?1:0)-(p.primary?1:0)||p.bounds.x-q.bounds.x||p.bounds.y-q.bounds.y);
 // dispList(ask): the list of displays for Send to display: from Electron's main process on the desktop, or the
 // browser's Window Management API (asking permission only when ask is true).
-async function dispList(ask){if(DESK){try{DISP=dispSort(await require('electron').ipcRenderer.invoke('ts-displays')||[])}catch(e){DISP=[]}outUI();return DISP}
+async function dispList(ask){if(DESK||TAURI){try{DISP=dispSort(await (DESK?require('electron').ipcRenderer.invoke('ts-displays'):TSM.displays())||[])}catch(e){DISP=[]}outUI();return DISP}
  if(!WEBMS()){DISP=[];outUI();return DISP}
  try{if(!SD){if(!ask){let st='prompt';try{st=(await navigator.permissions.query({name:'window-management'})).state}catch(e){}if(st!='granted'){outUI();return DISP}}SD=await window.getScreenDetails();SD.addEventListener('screenschange',()=>dispList())}
   const here=SD.currentScreen;DISP=dispSort(SD.screens.map((s,i)=>({id:s.label?s.label+'#'+i:'screen'+i,label:s.label||'',bounds:{x:s.availLeft,y:s.availTop,width:s.availWidth,height:s.availHeight},full:{x:s.left,y:s.top,width:s.width,height:s.height},scale:s.devicePixelRatio||1,px:[Math.round(s.width*(s.devicePixelRatio||1)),Math.round(s.height*(s.devicePixelRatio||1))],main:s===here,primary:!!s.isPrimary,web:s})))}
@@ -6284,14 +6284,14 @@ async function dispList(ask){if(DESK){try{DISP=dispSort(await require('electron'
 let WEBDENY=false;
 // outInit(): at start, reads the displays and listens for displays being plugged in or removed (closing output windows
 // on displays that went away).
-function outInit(){if(!DESK){setTimeout(()=>dispList(),300);return}setTimeout(dispList,300);try{const ir=require('electron').ipcRenderer;ir.on('ts-displays-changed',()=>dispList().then(()=>{for(const[c,o]of OUTW)if(!DISP.some(d=>String(d.id)===String(o.d.id)))outClose(c);outUI()}))}catch(e){}}
+function outInit(){if(!DESK&&!TAURI){setTimeout(()=>dispList(),300);return}setTimeout(dispList,300);const ch=()=>dispList().then(()=>{for(const[c,o]of OUTW)if(!DISP.some(d=>String(d.id)===String(o.d.id)))outClose(c);outUI()});try{if(DESK)require('electron').ipcRenderer.on('ts-displays-changed',ch);else TSM.onDisplays(ch)}catch(e){}}
 const dispName=(d,i)=>`Display ${i+1}: ${d.px[0]}×${d.px[1]}${d.label?' ('+d.label+')':''}${d.main?' (TileSmith is here)':''}`;
 // outOpen(c, id): opens a borderless full-screen output window for canvas c on display id. The window name carries the
 // display id so main.js can place it; the page then draws the canvas into it pixel for pixel (outDraw).
 function outOpen(c,id){const d=DISP.find(x=>String(x.id)===String(id));if(!d||!c)return;const k=String(d.id);outClose(k);
- const B=d.full||d.bounds,win=window.open('about:blank','tsout:'+String(d.id).replace(/[^\w#-]/g,'_')+':'+c.id,`popup,left=${B.x},top=${B.y},width=${B.width},height=${B.height}`);if(!win){toast(DESK?'Could not open the output window.':'The browser blocked the output window. Allow pop-ups for TileSmith and try again.',6000);return}
- const doc=win.document;doc.title='TileSmith output: '+c.name;doc.body.style.cssText='margin:0;background:#000;overflow:hidden;cursor:none';const cv=doc.createElement('canvas');cv.style.cssText='position:fixed;left:0;top:0;image-rendering:pixelated';doc.body.appendChild(cv);
- if(!DESK){const fb=doc.createElement('button');fb.textContent='Click to fill this display';fb.style.cssText='position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);z-index:2;font:600 22px sans-serif;padding:18px 28px;border-radius:12px;border:2px solid #fff;background:#0b6f86;color:#fff;cursor:pointer';fb.onclick=()=>{try{const q=doc.documentElement.requestFullscreen(d.web?{screen:d.web}:undefined);if(q&&q.catch)q.catch(()=>{})}catch(e){}fb.remove();doc.body.style.cursor='none'};doc.body.style.cursor='default';doc.body.appendChild(fb);try{win.moveTo(B.x,B.y);win.resizeTo(B.width,B.height)}catch(e){}}
+ const B=d.full||d.bounds,win=window.open('about:blank','tsout:'+String(d.id).replace(/[^\w#-]/g,'_')+':'+c.id,`popup,left=${B.x},top=${B.y},width=${B.width},height=${B.height}`);if(!win){toast(DESK||TAURI?'Could not open the output window.':'The browser blocked the output window. Allow pop-ups for TileSmith and try again.',6000);return}
+ if(TAURI)TSM.outputPlace(d.id).catch(e=>toast('Could not put the output on that display: '+e,6000));const doc=win.document;doc.title='TileSmith output: '+c.name;doc.body.style.cssText='margin:0;background:#000;overflow:hidden;cursor:none';const cv=doc.createElement('canvas');cv.style.cssText='position:fixed;left:0;top:0;image-rendering:pixelated';doc.body.appendChild(cv);
+ if(!DESK&&!TAURI){const fb=doc.createElement('button');fb.textContent='Click to fill this display';fb.style.cssText='position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);z-index:2;font:600 22px sans-serif;padding:18px 28px;border-radius:12px;border:2px solid #fff;background:#0b6f86;color:#fff;cursor:pointer';fb.onclick=()=>{try{const q=doc.documentElement.requestFullscreen(d.web?{screen:d.web}:undefined);if(q&&q.catch)q.catch(()=>{})}catch(e){}fb.remove();doc.body.style.cursor='none'};doc.body.style.cursor='default';doc.body.appendChild(fb);try{win.moveTo(B.x,B.y);win.resizeTo(B.width,B.height)}catch(e){}}
  const o={c,win,cv,x:cv.getContext('2d',{alpha:false}),d,g:-1,dpr:0};win.addEventListener('keydown',e=>{if(e.key=='Escape'){outClose(k);cvUI()}else unKeys(e)});
  win.addEventListener('beforeunload',()=>{if(OUTW.get(k)===o){OUTW.delete(k);setTimeout(cvUI)}});OUTW.set(k,o);
  [0,200,800].forEach(t=>setTimeout(()=>outDraw(c,true),t));setTimeout(outUI);toast(`${c.name} is on ${dispName(d,DISP.indexOf(d))}. Press Esc on that display to close it.`,5000)}
@@ -6313,7 +6313,7 @@ function dispUI(){const R=$('#dispRows'),N=$('#dispNote');if(!R)return;const ex=
  if(R.__k!==k){R.__k=k;R.innerHTML=ex.map(([d,i])=>{const on=OUTW.get(String(d.id)),cs=on?on.c:(R.__pick&&R.__pick[d.id]&&CVS.find(c=>c.id==R.__pick[d.id]))||CVS[cc];
   return `<div class="row" style="align-items:center">${on?`<button data-a="dispoff" data-v="${esc(String(d.id))}" class="live">Release Display ${i+1}</button>`:`<button data-a="dispon" data-v="${esc(String(d.id))}">Take over Display ${i+1}</button>`}<span style="color:var(--mu);font-size:12px">${d.px[0]}×${d.px[1]}${d.label?' · '+esc(d.label):''}</span>${CVS.length>1?`<label style="font-size:12px">Canvas <select data-dispcv="${esc(String(d.id))}"${on?' disabled':''}>${CVS.map(c=>`<option value="${c.id}"${c===cs?' selected':''}>${esc(c.name)}</option>`).join('')}</select></label>`:''}</div>`}).join('')+
   (!DESK&&WEBMS()&&!SD?`<div class="row">${B('dispfind','Find displays')}</div>`:'')}
- let t='';if(DESK)t=ex.length?'Each button sends a canvas full screen to that display, pixel for pixel from the top-left. Several displays can show the same canvas. Esc on the display releases it.':'Only one display is connected. Connect a 2nd, 3rd or 4th display (HDMI / DisplayPort) and it appears here.';
+ let t='';if(DESK||TAURI)t=ex.length?'Each button sends a canvas full screen to that display, pixel for pixel from the top-left. Several displays can show the same canvas. Esc on the display releases it.':'Only one display is connected. Connect a 2nd, 3rd or 4th display (HDMI / DisplayPort) and it appears here.';
  else if(!WEBMS())t='Taking over a display needs the TileSmith desktop app, or TileSmith opened in Chrome or Edge on a computer. This browser or preview cannot reach other displays.';
  else if(WEBDENY)t='The browser did not allow access to other displays. Allow "Window management" for this site in the browser settings, then press Find displays.';
  else if(!SD)t='Press Find displays and allow window management; Chrome or Edge then lists the 2nd, 3rd and 4th displays. Allow pop-ups for TileSmith too.';
@@ -6322,7 +6322,7 @@ function dispUI(){const R=$('#dispRows'),N=$('#dispNote');if(!R)return;const ex=
 // outUI(): refreshes the whole Output section: shows it only where output windows work (desktop, tests, or a browser
 // with the Window Management permission), fills the screen picker and the note under it. Same cache-key trick as
 // dispUI.
-function outUI(){dispUI();const bx=$('#outBox');if(bx)bx.style.display=DESK||window.__outTest||(WEBMS()&&SD)?'':'none';const sel=$('#outSel'),n=$('#outNote');if(!sel||!CVS[cc])return;const c=CVS[cc],k=DISP.map(d=>d.id+':'+d.px+':'+d.main).join()+'#'+c.id+'#'+[...OUTW].map(([k,o])=>o.c.id+'>'+k).join()+'#'+CVS.map(c=>c.name).join();
+function outUI(){dispUI();const bx=$('#outBox');if(bx)bx.style.display=DESK||TAURI||window.__outTest||(WEBMS()&&SD)?'':'none';const sel=$('#outSel'),n=$('#outNote');if(!sel||!CVS[cc])return;const c=CVS[cc],k=DISP.map(d=>d.id+':'+d.px+':'+d.main).join()+'#'+c.id+'#'+[...OUTW].map(([k,o])=>o.c.id+'>'+k).join()+'#'+CVS.map(c=>c.name).join();
  if(sel.__k!==k){sel.innerHTML=DISP.map((d,i)=>{const o=OUTW.get(String(d.id)),oth=o&&o.c!==c?` <span style="color:var(--mu)">(now showing ${esc(o.c.name)})</span>`:'';
   return `<label class="chk" style="font-size:12px"><input type="checkbox" data-outd="${esc(String(d.id))}"${o&&o.c===c?' checked':''}>${esc(dispName(d,i))}${oth}</label>`}).join('');sel.__k=k}
  const on=outsOf(c).map(o=>o.d);let t='';
@@ -7208,7 +7208,7 @@ function loopWake(){if(loopNap){clearTimeout(loopNap);loopNap=0;requestAnimation
 // the background for the outputs, so while minimised with no NDI®, Spout / Syphon, output window or recording running,
 // the loop draws nothing at all and only checks once a second. Animations pause and carry on when the window returns.
 let WMIN=false;const outsNeed=()=>!!(nd||shOut||REC||LOOPREC||VQ||OUTW.size);
-if(DESK)try{require('electron').ipcRenderer.on('ts-minimized',(e,v)=>{WMIN=!!v;if(!WMIN){forceRen=true;lastStep=performance.now();loopWake()}})}catch(e){}
+{const mn=v=>{WMIN=!!v;if(!WMIN){forceRen=true;lastStep=performance.now();loopWake()}};if(DESK)try{require('electron').ipcRenderer.on('ts-minimized',(e,v)=>mn(v))}catch(e){}else if(TAURI)try{TSM.onMinimized(mn)}catch(e){}}
 function loop(){if(WMIN&&!outsNeed()){loopNap=setTimeout(()=>{loopNap=0;requestAnimationFrame(loop)},1000);return}
  let idle=false;try{const now=performance.now();
  // When the output clock runs (NDI®/Spout/Syphon) it calls tick itself; otherwise tick here at most 60 times a second.

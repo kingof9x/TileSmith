@@ -98,6 +98,11 @@
     },
     openUrl: function (url) { return invoke('open_url', { url: String(url) }); },
     keepAwake: function (on) { return invoke('keep_awake', { on: !!on }).catch(function () {}); },
+    // displays for "Take over a display" (same shape as Electron's), and placing a just-opened output window on one
+    displays: function () { return invoke('displays'); },
+    outputPlace: function (id) { return invoke('output_place', { id: String(id) }); },
+    onDisplays: function (cb) { if (T.event) T.event.listen('ts-displays-changed', function () { cb(); }); },
+    onMinimized: function (cb) { if (T.event) T.event.listen('ts-minimized', function (e) { cb(!!e.payload); }); },
     ndi: ndi
   };
 })();
