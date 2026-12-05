@@ -735,6 +735,11 @@ fn wall_rows(p: &Project, wi: usize, mine: &[Port], pl: Option<&Plan>, rp: Optio
             r.push(row("Over capacity", format!("{ov} port{}", if ov > 1 { "s" } else { "" })));
         }
     }
+    let zs = crate::sets::zones(p);
+    if !zs.is_empty() {
+        let id = nf(w, "zone") as i64;
+        r.push(row("Location", zs.iter().find(|z| z.id == id).map(|z| z.name.clone()).unwrap_or("No location".into())));
+    }
     r.push(row("Test pattern", sn(w, "pat")));
     let corner = sn(w, "corner");
     let bmode = sn(w, "bmode");
@@ -810,11 +815,93 @@ pub fn sections(p: &Project) -> Vec<Section> {
     if on && plan.iter().any(|r| !r.is_empty()) {
         out.push(Section { key: "red".into(), title: "Redundancy".into(), rows: red_rows(s, &c.walls, &rp) });
     }
+    if !crate::sets::zones(p).is_empty() {
+        out.push(Section { key: "zones".into(), title: "Locations".into(), rows: zone_rows(p) });
+    }
     out.push(Section { key: "tiles".into(), title: "LED Tiles".into(), rows: tile_rows(p) });
     for (i, w) in c.walls.iter().enumerate() {
-        out.push(Section { key: format!("w{i}"), title: nm(w, i), rows: wall_rows(p, i, plan.get(i).map(|v| v.as_slice()).unwrap_or(&[]), pl.as_ref(), on.then_some(&rp)) });
+        let mut rows = wall_rows(p, i, plan.get(i).map(|v| v.as_slice()).unwrap_or(&[]), pl.as_ref(), on.then_some(&rp));
+        rows.extend(crate::rig::rig_rows(p, w));
+        out.push(Section { key: format!("w{i}"), title: nm(w, i), rows });
     }
     out
+}
+
+/// zoneRows(): one block per location over every canvas: walls, tiles, weight, power, ports, circuits and the gear
+/// staged there
+fn zone_rows(p: &Project) -> Vec<Row> {
+    use crate::sets::{hidden, zone_of, zones};
+    let s = &p.s;
+    let zs = zones(p);
+    let hid = hidden(p);
+    let mut list: Vec<(i64, String)> = zs.iter().map(|z| (z.id, z.name.clone())).collect();
+    list.push((0, "No location".into()));
+    #[derive(Default)]
+    struct T {
+        walls: usize,
+        n: usize,
+        kg: f64,
+        pk: f64,
+        dp: usize,
+        pc: usize,
+        names: Vec<String>,
+    }
+    let mut t: Vec<T> = list.iter().map(|_| T::default()).collect();
+    let (on, pon) = (proc_on(s), pd_on(s));
+    for (ci, c) in p.cvs.iter().enumerate() {
+        let plan: Vec<Vec<Port>> = if on { port_plan(s, &c.walls) } else { c.walls.iter().map(|_| vec![]).collect() };
+        let pl = pon.then(|| power_plan(s, &c.walls, ci));
+        let rp = plan.iter().any(|x| !x.is_empty()).then(|| red_plan(s, &c.walls, &plan));
+        for (i, w) in c.walls.iter().enumerate() {
+            let z = zone_of(p, w);
+            let Some(k) = list.iter().position(|q| q.0 == z) else { continue };
+            let st = totals(&W::of(w));
+            let x = &mut t[k];
+            x.walls += 1;
+            x.n += st.n;
+            x.kg += st.kg;
+            x.pk += st.pk;
+            x.dp += plan.get(i).map(|v| v.len()).unwrap_or(0) * if rp.as_ref().is_some_and(|r| r.got.get(i).is_some_and(|g| has_r(g))) { 2 } else { 1 };
+            x.pc += pl.as_ref().and_then(|pl| pl.walls.get(i)).map(|v| v.len()).unwrap_or(0);
+            x.names.push(nm(w, i));
+        }
+    }
+    let ok = |v: i64| if zs.iter().any(|z| z.id == v) { v } else { 0 };
+    let mut r = vec![];
+    for (k, (id, name)) in list.iter().enumerate() {
+        let mut gear: Vec<String> = vec![];
+        if on && ok(nf(s, "zProc") as i64) == *id {
+            gear.push(sn(s, "proc").to_string());
+        }
+        if pon {
+            for d in s.get("dists").and_then(|v| v.as_array()).into_iter().flatten() {
+                if ok(d.get("zone").and_then(|v| v.as_f64()).unwrap_or(0.0) as i64) == *id {
+                    gear.push(d.get("name").and_then(|v| v.as_str()).unwrap_or("").to_string());
+                }
+            }
+        }
+        let x = &t[k];
+        if x.walls == 0 && gear.is_empty() {
+            continue;
+        }
+        r.push(Row { k: format!("{name}{}", if hid.contains(id) { " (hidden in the viewport)" } else { "" }), v: String::new(), kind: RowKind::Head });
+        if x.walls > 0 {
+            r.push(row("LED walls", format!("{} ({})", x.walls, x.names.join(", "))));
+            r.push(row("Tiles", x.n.to_string()));
+            r.push(row("Weight", format!("{} kg / {} lbs", fixed(x.kg, 1), fixed(x.kg * 2.20462, 0))));
+            r.push(row("Peak power", kw(x.pk)));
+            if on {
+                r.push(row("Data ports", x.dp.to_string()));
+            }
+            if pon {
+                r.push(row("Power circuits", x.pc.to_string()));
+            }
+        }
+        if !gear.is_empty() {
+            r.push(row("Gear staged here", gear.join(", ")));
+        }
+    }
+    r
 }
 
 /// sections as plain text (tools/info.js compares it with today's app)
