@@ -332,30 +332,6 @@ fn json1(v: &Value) -> String {
     String::from_utf8(b).unwrap_or_default()
 }
 
-fn b64d(s: &str) -> Option<Vec<u8>> {
-    let mut out = vec![];
-    let (mut acc, mut bits) = (0u32, 0);
-    for c in s.bytes() {
-        let v = match c {
-            b'A'..=b'Z' => c - b'A',
-            b'a'..=b'z' => c - b'a' + 26,
-            b'0'..=b'9' => c - b'0' + 52,
-            b'+' | b'-' => 62,
-            b'/' | b'_' => 63,
-            b'=' | b' ' | b'\n' | b'\r' | b'\t' => continue,
-            _ => return None,
-        } as u32;
-        acc = acc << 6 | v;
-        bits += 6;
-        if bits >= 8 {
-            bits -= 8;
-            out.push((acc >> bits) as u8);
-            acc &= (1 << bits) - 1;
-        }
-    }
-    Some(out)
-}
-
 pub struct Cfg {
     pub files: Vec<(String, Vec<u8>)>,
     pub name: String,
@@ -476,7 +452,7 @@ pub fn config_files(p: &Project) -> Result<Cfg, &'static str> {
     let mut n_used = 0;
     for (id, ws) in &used {
         let r = &rc[id];
-        let Some(data) = r.get("data").and_then(|v| v.as_str()).and_then(b64d) else { continue };
+        let Some(data) = r.get("data").and_then(|v| v.as_str()).and_then(crate::rc::b64d) else { continue };
         n_used += 1;
         let ext = if r.get("ext").and_then(|v| v.as_str()) == Some("rcfg") { "rcfg" } else { "rcfgx" };
         let rname: String = r.get("name").and_then(|v| v.as_str()).map(|s| s.to_string()).unwrap_or(format!("receiving-card.{ext}")).chars().take(120).collect();

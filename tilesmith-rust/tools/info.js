@@ -46,6 +46,14 @@ const N = +(process.argv[2] || 300);
           cdD: pick([25, 0, 80, 150, 12.5]), cdP: pick([15, 0, 60]), cin: pick(['Bottom left', 'Bottom centre', 'Bottom right', 'Top left', 'Top centre', 'Top right']), wfib: pick(['Auto', 'Auto', 'Fibre', 'Copper'])});
         const q = P[m]; w.wmm = q[0]; w.hmm = q[1]; w.tw = q[2]; w.th = q[3]; w.pitch = q[4]; w.kg = q[5]; w.wmax = q[6]; w.dmm = q[7] || w.dmm; ws.push(w);
       }
+      // receiving card files (two may share a name, to test the renaming)
+      RC.clear(); const rc = {};
+      if (!rnd(3)) {
+        const fl = [['ab12cd34ef', 'card.rcfgx', 'Rental Co', 'rev B'], ['9f8e7d6c5b', pick(['card.rcfgx', 'Other card.rcfg']), '', '2024-03']].slice(0, 1 + rnd(2));
+        fl.forEach(([id, name, vendor, revision]) => { const data = new Uint8Array(5 + rnd(40)).map(() => rnd(256)); RC.set(id, {id, name, ext: name.endsWith('x') ? 'rcfgx' : 'rcfg', size: data.length, data, models: [ws[0].preset], vendor, revision, added: '2026-01-02T03:04:05.000Z'}) });
+        ws.forEach(w => w.rcfg = pick(fl.map(f => f[0]).concat([''])));
+        for (const r of RC.values()) rc[r.id] = {name: r.name, ext: r.ext, vendor: r.vendor, revision: r.revision, models: r.models, added: r.added, data: b64e(r.data)};
+      }
       const cw = pick([1920, 3840]), ch = pick([1080, 2160]);
       Object.assign(S, set); if (PROC[pr]) applySpec();
       set.ppx = S.ppx; set.pports = S.pports;
@@ -61,7 +69,7 @@ const N = +(process.argv[2] || 300);
         x += 'C ' + fn + ' ' + (zf ? '' : msg) + '\n';
         (zf || []).forEach(f => { const d = typeof f.data == 'string' ? new TextEncoder().encode(f.data) : f.data; x += 'F ' + f.name + '\n' + (/\.(scr|rcfgx?)$/.test(f.name) ? [...d].map(b => b.toString(16).padStart(2, '0')).join('') : f.data) + '\n' }) }
       web.push(x);
-      cases.push(JSON.stringify({s: set, walls: JSON.parse(JSON.stringify(ws)), cw, ch}));
+      cases.push(JSON.stringify({s: set, walls: JSON.parse(JSON.stringify(ws)), cw, ch, rc}));
     }
     return {cases, web};
   }, N);
@@ -77,6 +85,6 @@ const N = +(process.argv[2] || 300);
       }
     }
   });
-  console.log('cfg zips', out.web.join('').split('\nC tilesmith').length - 1, 'scr', out.web.join('').split('F novastar').length - 1);console.log('label lines', out.web.join('').split('\nL|').length - 1, 'power', out.web.join('').split('|p|').length - 1, 'phase', out.web.join('').split('PHASE').length - 1);
+  console.log('cfg zips', out.web.join('').split('\nC tilesmith').length - 1, 'scr', out.web.join('').split('F novastar').length - 1, 'rc', out.web.join('').split('F receiving-card-files/README').length - 1);console.log('label lines', out.web.join('').split('\nL|').length - 1, 'power', out.web.join('').split('|p|').length - 1, 'phase', out.web.join('').split('PHASE').length - 1);
   console.log(`${out.web.length - bad} of ${out.web.length} cases match`);
 })();

@@ -28,6 +28,8 @@ pub struct Ui {
     pub open: HashMap<String, bool>,
     pub edit: Edit,
     pub msg: String,
+    /// the receiving card file library on this computer
+    pub rc: Vec<tilesmith_core::rc::RcFile>,
 }
 
 enum N {
@@ -298,6 +300,8 @@ fn tree(p: &Project, ui: &Ui, icons: &Icons) -> Vec<N> {
         N::Row(vec![num(p, "wmax", "Max watts"), Fld { text: ss(&format!("{} W", (p.get_f("wmax") * 0.4).round())), ..fld("", "Typical (40%)", 6) }]),
         note("Changing any detail changes this wall's tile. Saving it as your own model under Custom comes with the tile library."),
     ];
+    let mut td = td;
+    td.extend(rc_rows(p, ui, &preset));
     tm.push(sub("tiledet", "Tile details", "", false, td));
     cv.push(sub("tile", "Tile model", &wn, false, tm));
     // Size
@@ -758,6 +762,28 @@ fn tree(p: &Project, ui: &Ui, icons: &Icons) -> Vec<N> {
 }
 
 /// Label printing options
+/// NovaStar receiving card file for this wall (rcBox / rcUI)
+fn rc_rows(p: &Project, ui: &Ui, preset: &str) -> Vec<N> {
+    use tilesmith_core::rc::{label, note as rc_note};
+    let cur = p.get_s("rcfg");
+    let sel = ui.rc.iter().find(|r| r.id == cur);
+    let mut o = vec![(String::new(), "None".to_string())];
+    let linked = |r: &&tilesmith_core::rc::RcFile| r.models.iter().any(|m| m == preset);
+    o.extend(ui.rc.iter().filter(linked).map(|r| (r.id.clone(), label(r))));
+    o.extend(ui.rc.iter().filter(|r| !linked(r)).map(|r| (r.id.clone(), format!("{} (from another tile model, links it to this one)", label(r)))));
+    let mut v = vec![N::Info("NovaStar receiving card file (.rcfg / .rcfgx)".into(), String::new()), N::Row(vec![wide(sel_v("rcfg", "File for this wall", if sel.is_some() { &cur } else { "" }, &o))])];
+    if let Some(r) = sel {
+        v.push(N::Row(vec![Fld { text: ss(&r.vendor), ..fld("rcVend", "Vendor / source", 3) }, Fld { text: ss(&r.revision), ..fld("rcRev", "Revision", 3) }]));
+    }
+    let mut a = vec![act("rcadd", "Add file…", "")];
+    if sel.is_some() {
+        a.push(act("rcdel", "Delete from library", ""));
+    }
+    v.push(N::Acts(a));
+    v.push(note(rc_note(&ui.rc, preset, sel)));
+    v
+}
+
 fn label_rows(p: &Project, hd: bool, hp: bool) -> Vec<N> {
     use tilesmith_core::labels::{label_list, label_pages, lbl_geom, LBL, LBLFLG, LBLLAY, LBLWAL};
     let mut r = vec![note("Prints a label for both ends of every data cable (P and R ports) and power cable (circuits) that you have wired. The two labels of a cable are printed next to each other so you can fold or cut each pair.")];

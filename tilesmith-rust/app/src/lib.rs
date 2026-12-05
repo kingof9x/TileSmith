@@ -401,6 +401,29 @@ fn set_key(a: &mut App, k: &str, t: &str) {
         }
     }
     match k {
+        "rcfg" => {
+            a.p.set("rcfg", t);
+            let preset = a.p.get_s("preset");
+            if let Some(r) = a.ui.rc.iter_mut().find(|r| r.id == t) {
+                if !r.models.contains(&preset) {
+                    r.models.push(preset);
+                    let _ = files::rc_store(r);
+                }
+            }
+            tilesmith_core::rc::sync(&mut a.p, &a.ui.rc);
+        }
+        "rcVend" | "rcRev" => {
+            let id = a.p.get_s("rcfg");
+            if let Some(r) = a.ui.rc.iter_mut().find(|r| r.id == id) {
+                if k == "rcVend" {
+                    r.vendor = t.chars().take(60).collect();
+                } else {
+                    r.revision = t.chars().take(40).collect();
+                }
+                let _ = files::rc_store(r);
+            }
+            tilesmith_core::rc::sync(&mut a.p, &a.ui.rc);
+        }
         "cunit" => {
             let was = a.p.get_s("cunit");
             if t == "m" || t == "ft" {
@@ -453,6 +476,58 @@ fn man(a: &mut App, key: &str, op: &str) {
     }
     w.insert(key.into(), json!(m));
     a.ui.msg.clear();
+}
+
+/// rcAdd(): adds a NovaStar receiving card file picked by the user to the library, linked to the current tile model,
+/// and selects it for the current wall. A file already in the library is only linked.
+fn rc_add(a: &mut App) -> Option<String> {
+    let (name, data) = match files::rc_pick()? {
+        Ok(x) => x,
+        Err(e) => return Some(e),
+    };
+    let low = name.to_ascii_lowercase();
+    let ext = if low.ends_with(".rcfgx") { "rcfgx" } else if low.ends_with(".rcfg") { "rcfg" } else { return Some("Pick a NovaStar receiving card file (.rcfg or .rcfgx).".into()) };
+    let id = tilesmith_core::rc::sha256_hex(&data);
+    let preset = a.p.get_s("preset");
+    let msg = if let Some(r) = a.ui.rc.iter_mut().find(|r| r.id == id) {
+        if !r.models.contains(&preset) {
+            r.models.push(preset.clone());
+        }
+        let _ = files::rc_store(r);
+        format!("{name} is already in your library ({}); it is now linked to {preset}.", tilesmith_core::rc::label(r))
+    } else {
+        let r = tilesmith_core::rc::RcFile {
+            id: id.clone(),
+            name: name.chars().take(120).collect(),
+            ext: ext.into(),
+            size: data.len(),
+            data,
+            models: vec![preset.clone()],
+            added: chrono::Utc::now().format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string(),
+            ..Default::default()
+        };
+        if let Err(e) = files::rc_store(&r) {
+            return Some(format!("Could not save the receiving card file in this app: {e}"));
+        }
+        a.ui.rc.push(r);
+        format!("Added {name} to your receiving card files for {preset}. Fill in vendor / source and revision below.")
+    };
+    a.p.set("rcfg", &id);
+    tilesmith_core::rc::sync(&mut a.p, &a.ui.rc);
+    Some(msg)
+}
+
+/// a project was opened: its receiving card files join the library. Returns a line for the status bar, if any.
+fn rc_opened(a: &mut App) -> Option<String> {
+    let (touched, n) = tilesmith_core::rc::from_project(&a.p, &mut a.ui.rc);
+    for id in touched {
+        if let Some(r) = a.ui.rc.iter().find(|r| r.id == id) {
+            let _ = files::rc_store(r);
+        }
+    }
+    let lib = a.ui.rc.clone();
+    tilesmith_core::rc::sync(&mut a.p, &lib);
+    (n > 0).then(|| format!("Added {n} receiving card file{} from the project to your library.", if n > 1 { "s" } else { "" }))
 }
 
 /// a panel button: action and value. Returns a line for the status bar, if any.
@@ -555,7 +630,25 @@ fn do_act(a: &mut App, act: &str, v: &str) -> Option<String> {
             }
             return files::export_cid(p).map(|r| r.unwrap_or_else(|e| e));
         }
+        "rcadd" => return rc_add(a),
+        "rcdel" => {
+            let id = p.get_s("rcfg");
+            let Some(i) = a.ui.rc.iter().position(|r| r.id == id) else { return None };
+            let r = a.ui.rc.remove(i);
+            files::rc_remove(&r.id);
+            for c in p.cvs.iter_mut() {
+                for w in c.walls.iter_mut() {
+                    if w.get("rcfg").and_then(|v| v.as_str()) == Some(&r.id) {
+                        w.insert("rcfg".into(), json!(""));
+                    }
+                }
+            }
+            p.set("rcfg", "");
+            tilesmith_core::rc::sync(p, &a.ui.rc);
+            return Some(format!("Deleted {} from your library. Walls that used it now have no file.", r.name));
+        }
         "pcfg" => {
+            tilesmith_core::rc::sync(p, &a.ui.rc);
             return files::export_config(p).map(|r| r.unwrap_or_else(|e| e));
         }
         "lbl" => {
@@ -612,11 +705,13 @@ pub fn run() -> Result<(), slint::PlatformError> {
     let s = ui.global::<S>();
     s.set_version(format!("Rust {}", env!("CARGO_PKG_VERSION")).into());
     ui.global::<P>().set_items(items.into());
+    a.borrow_mut().ui.rc = files::rc_load();
     if let Some(mut p) = files::autoload() {
         tilesmith_core::ds::ds_sync(&mut p);
         let mut a = a.borrow_mut();
         a.un.base(&p);
         a.p = p;
+        rc_opened(&mut a);
     }
     // for screenshots only: MOCK_OPEN=id,id opens those panel sections
     if let Ok(ids) = std::env::var("MOCK_OPEN") {
@@ -727,8 +822,9 @@ pub fn run() -> Result<(), slint::PlatformError> {
         match files::open() {
             Some(Ok((p, name))) => {
                 ab.borrow_mut().p = p;
+                let added = rc_opened(&mut ab.borrow_mut());
                 r(format!("Open {name}"));
-                ui.global::<S>().set_status(format!("Opened {name}").into());
+                ui.global::<S>().set_status(format!("Opened {name}{}", added.map(|t| format!(". {t}")).unwrap_or_default()).into());
             }
             Some(Err(e)) => ui.global::<S>().set_status(e.into()),
             None => {}
@@ -737,6 +833,11 @@ pub fn run() -> Result<(), slint::PlatformError> {
     let (wk, ab) = (ui.as_weak(), a.clone());
     s.on_save_project(move || {
         let ui = wk.unwrap();
+        {
+            let mut a = ab.borrow_mut();
+            let lib = a.ui.rc.clone();
+            tilesmith_core::rc::sync(&mut a.p, &lib);
+        }
         if let Some(r) = files::save(&ab.borrow().p) {
             ui.global::<S>().set_status(r.unwrap_or_else(|e| e).into());
         }

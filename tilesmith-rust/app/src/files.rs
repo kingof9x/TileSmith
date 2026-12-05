@@ -38,6 +38,45 @@ fn settings_dir() -> Option<PathBuf> {
     }
 }
 
+/// the receiving card file library: one JSON file per receiving card file in <settings>/rcfg
+pub fn rc_load() -> Vec<tilesmith_core::rc::RcFile> {
+    let Some(d) = settings_dir().map(|d| d.join("rcfg")) else { return vec![] };
+    let mut v = vec![];
+    for e in std::fs::read_dir(d).into_iter().flatten().flatten() {
+        let path = e.path();
+        let Some(id) = path.file_stem().and_then(|s| s.to_str()).map(String::from) else { continue };
+        if path.extension().and_then(|x| x.to_str()) != Some("json") {
+            continue;
+        }
+        if let Some(r) = std::fs::read_to_string(&path).ok().and_then(|t| serde_json::from_str(&t).ok()).and_then(|x: serde_json::Value| tilesmith_core::rc::RcFile::from_json(&id, &x)) {
+            v.push(r);
+        }
+    }
+    v.sort_by(|a, b| a.added.cmp(&b.added).then(a.id.cmp(&b.id)));
+    v
+}
+pub fn rc_store(r: &tilesmith_core::rc::RcFile) -> Result<(), String> {
+    let d = settings_dir().ok_or("no settings folder")?.join("rcfg");
+    std::fs::create_dir_all(&d).map_err(|e| e.to_string())?;
+    std::fs::write(d.join(format!("{}.json", r.id)), r.to_json().to_string()).map_err(|e| e.to_string())
+}
+pub fn rc_remove(id: &str) {
+    if let Some(d) = settings_dir() {
+        let _ = std::fs::remove_file(d.join("rcfg").join(format!("{id}.json")));
+    }
+}
+/// Add file…: a receiving card file picked by the user (name and bytes)
+#[cfg(not(target_os = "android"))]
+pub fn rc_pick() -> Option<Result<(String, Vec<u8>), String>> {
+    let f = rfd::FileDialog::new().add_filter("NovaStar receiving card file", &["rcfg", "rcfgx"]).pick_file()?;
+    let name = f.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    Some(std::fs::read(&f).map(|b| (name, b)).map_err(|e| format!("Could not read the file: {e}")))
+}
+#[cfg(target_os = "android")]
+pub fn rc_pick() -> Option<Result<(String, Vec<u8>), String>> {
+    None
+}
+
 pub fn autoload() -> Option<Project> {
     let f = settings_dir()?.join("state-rust.json");
     Project::from_json(&std::fs::read_to_string(f).ok()?).ok()

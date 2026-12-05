@@ -656,6 +656,10 @@ fn wall_rows(p: &Project, wi: usize, mine: &[Port], pl: Option<&Plan>, rp: Optio
     if let Some(e) = pest(preset) {
         r.push(warn("MISSING DATA", format!("Not published by the manufacturer, so ESTIMATED from similar panels: {e}. Check with the manufacturer before relying on weight, power or circuit counts.")));
     }
+    let rcid = sn(w, "rcfg");
+    if let Some(f) = p.keep.get("rc").and_then(|o| o.get(rcid)).and_then(|x| crate::rc::RcFile::from_json(rcid, x)) {
+        r.push(row("Receiving card file", crate::rc::label(&f)));
+    }
     // hangRows()
     if let Some(q) = tables().get("PINFO").get(preset).and_then(|v| v.as_object()) {
         let hang = nf(q, "hang");

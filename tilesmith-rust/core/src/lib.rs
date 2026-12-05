@@ -17,6 +17,7 @@ pub mod power;
 pub mod project;
 pub mod proccfg;
 pub mod pull;
+pub mod rc;
 pub mod rig;
 pub mod sets;
 pub mod undo;
