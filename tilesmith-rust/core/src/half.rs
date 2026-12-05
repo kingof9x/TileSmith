@@ -39,7 +39,8 @@ pub fn lay_get(m: &Map<String, Value>) -> L {
 }
 
 fn lay_at(l: &L, u: i64, v: i64) -> Option<usize> {
-    l.iter().position(|q| u >= q[0] && u < q[0] + q[2] && v >= q[1] && v < q[1] + q[3])
+    l.iter()
+        .position(|q| u >= q[0] && u < q[0] + q[2] && v >= q[1] && v < q[1] + q[3])
 }
 
 /// what a press does on a half-tile wall
@@ -58,7 +59,10 @@ impl Project {
         let m = self.wall().clone();
         let Some(g) = unit_g(&W::of(&m)) else { return };
         let p: Vec<Value> = p.into_iter().map(|q| json!(q)).collect();
-        self.wall_mut().insert("lay".into(), json!({"s": g.sp.to_string(), "uc": g.uc, "ur": g.ur, "p": p}));
+        self.wall_mut().insert(
+            "lay".into(),
+            json!({"s": g.sp.to_string(), "uc": g.uc, "ur": g.ur, "p": p}),
+        );
     }
 
     /// unitAt(): the unit under wall pixel x, y and where inside it (0 to 1)
@@ -113,7 +117,12 @@ impl Project {
             let sp = if hz { (2, 1) } else { (1, 2) };
             near = true;
             if sp == g.full || g.side == Some(sp) {
-                return Some(Act::Join { u: u.min(u2), v: v.min(v2), a: sp.0, b: sp.1 });
+                return Some(Act::Join {
+                    u: u.min(u2),
+                    v: v.min(v2),
+                    a: sp.0,
+                    b: sp.1,
+                });
             }
         }
         if near {
@@ -131,10 +140,19 @@ impl Project {
         let m = self.wall().clone();
         let l = lay_get(&m);
         let i = lay_at(&l, u, v);
-        let without = |l: &L, ks: &[usize]| -> L { l.iter().enumerate().filter(|(k, _)| !ks.contains(k)).map(|(_, q)| *q).collect() };
+        let without = |l: &L, ks: &[usize]| -> L {
+            l.iter()
+                .enumerate()
+                .filter(|(k, _)| !ks.contains(k))
+                .map(|(_, q)| *q)
+                .collect()
+        };
         let n = match a {
             Act::Join { u, v, a, b } => {
-                let (Some(x), Some(y)) = (lay_at(&l, u, v), lay_at(&l, u + a - 1, v + b - 1)) else { return false };
+                let (Some(x), Some(y)) = (lay_at(&l, u, v), lay_at(&l, u + a - 1, v + b - 1))
+                else {
+                    return false;
+                };
                 if x == y {
                     return false;
                 }
@@ -164,11 +182,18 @@ impl Project {
                 None => return false,
             },
             Act::In if i.is_none() => {
-                let Some(g) = unit_g(&W::of(&m)) else { return false };
+                let Some(g) = unit_g(&W::of(&m)) else {
+                    return false;
+                };
                 let (cu, cv) = (u.div_euclid(g.ux) * g.ux, v.div_euclid(g.uy) * g.uy);
-                let free = (0..g.ux).all(|s| (0..g.uy).all(|t| lay_at(&l, cu + s, cv + t).is_none()));
+                let free =
+                    (0..g.ux).all(|s| (0..g.uy).all(|t| lay_at(&l, cu + s, cv + t).is_none()));
                 let mut n = l.clone();
-                n.push(if free { [cu, cv, g.full.0, g.full.1] } else { [u, v, 1, 1] });
+                n.push(if free {
+                    [cu, cv, g.full.0, g.full.1]
+                } else {
+                    [u, v, 1, 1]
+                });
                 n
             }
             _ => return false,
@@ -182,17 +207,33 @@ impl Project {
 
     /// unitDrag(): the press decides the action (`first`), dragging repeats it on every unit crossed. x, y are canvas
     /// pixels.
-    fn unit_drag(&mut self, d: &mut TileDrag, x: f64, y: f64, down: bool, first: &dyn Fn(&Project, f64, f64, i64, i64) -> Option<Act>) -> bool {
+    fn unit_drag(
+        &mut self,
+        d: &mut TileDrag,
+        x: f64,
+        y: f64,
+        down: bool,
+        first: &dyn Fn(&Project, f64, f64, i64, i64) -> Option<Act>,
+    ) -> bool {
         let m = self.wall().clone();
-        let Some(g) = unit_g(&W::of(&m)) else { return false };
+        let Some(g) = unit_g(&W::of(&m)) else {
+            return false;
+        };
         let (x0, y0) = d.last.unwrap_or((x, y));
-        let n = ((x - x0).hypot(y - y0) / (g.uw.min(g.uh).max(1) as f64 / 4.0)).ceil().max(1.0) as usize;
+        let n = ((x - x0).hypot(y - y0) / (g.uw.min(g.uh).max(1) as f64 / 4.0))
+            .ceil()
+            .max(1.0) as usize;
         let (ox, oy) = (ni(&m, "ox") as f64, ni(&m, "oy") as f64);
         let mut how_down = down;
         let mut ch = false;
         for k in 1..=n {
-            let (px, py) = (x0 + (x - x0) * k as f64 / n as f64 - ox, y0 + (y - y0) * k as f64 / n as f64 - oy);
-            let Some((u, v, ..)) = self.unit_at(px, py) else { continue };
+            let (px, py) = (
+                x0 + (x - x0) * k as f64 / n as f64 - ox,
+                y0 + (y - y0) * k as f64 / n as f64 - oy,
+            );
+            let Some((u, v, ..)) = self.unit_at(px, py) else {
+                continue;
+            };
             let key = format!("{u},{v}");
             if d.tile.as_deref() == Some(&key) {
                 continue;
@@ -221,7 +262,13 @@ impl Project {
 
     /// goneDrag() on a half-tile layout: a press on a tile takes the whole tile out, on an empty spot puts one back
     pub fn gone_drag_lay(&mut self, d: &mut TileDrag, x: f64, y: f64, down: bool) -> bool {
-        self.unit_drag(d, x, y, down, &|p, _, _, u, v| Some(if lay_at(&lay_get(p.wall()), u, v).is_some() { Act::Out } else { Act::In }))
+        self.unit_drag(d, x, y, down, &|p, _, _, u, v| {
+            Some(if lay_at(&lay_get(p.wall()), u, v).is_some() {
+                Act::Out
+            } else {
+                Act::In
+            })
+        })
     }
 
     /// halfRowState(): for half-height models, whether the bottom or top row is already half tiles (None when the
@@ -233,20 +280,44 @@ impl Project {
             return None;
         }
         let l = lay_get(m);
-        let (out, keep) = if side == "bottom" { (g.ur - 1, g.ur - 2) } else { (0, 1) };
+        let (out, keep) = if side == "bottom" {
+            (g.ur - 1, g.ur - 2)
+        } else {
+            (0, 1)
+        };
         let cover = |v: i64| l.iter().any(|q| v >= q[1] && v < q[1] + q[3]);
         Some(!cover(out) && cover(keep))
     }
 
     /// halfRow(): turns the bottom or top row into half tiles, or back into full tiles
     pub fn half_row(&mut self, side: &str) {
-        let Some(half) = self.half_row_state(side) else { return };
+        let Some(half) = self.half_row_state(side) else {
+            return;
+        };
         let m = self.wall().clone();
         let Some(g) = unit_g(&W::of(&m)) else { return };
         let l = lay_get(&m);
-        let (out, keep) = if side == "bottom" { (g.ur - 1, g.ur - 2) } else { (0, 1) };
+        let (out, keep) = if side == "bottom" {
+            (g.ur - 1, g.ur - 2)
+        } else {
+            (0, 1)
+        };
         let n: L = if !half {
-            l.into_iter().filter(|q| !(q[3] == 1 && q[1] == out)).map(|q| if q[1] <= out && out < q[1] + q[3] { [q[0], if side == "bottom" { q[1] } else { 1 }, q[2], q[3] - 1] } else { q }).collect()
+            l.into_iter()
+                .filter(|q| !(q[3] == 1 && q[1] == out))
+                .map(|q| {
+                    if q[1] <= out && out < q[1] + q[3] {
+                        [
+                            q[0],
+                            if side == "bottom" { q[1] } else { 1 },
+                            q[2],
+                            q[3] - 1,
+                        ]
+                    } else {
+                        q
+                    }
+                })
+                .collect()
         } else {
             let mut occ = std::collections::HashSet::new();
             for q in &l {
@@ -256,7 +327,16 @@ impl Project {
                     }
                 }
             }
-            l.into_iter().map(|q| if q[2] == 1 && q[3] == 1 && q[1] == keep && !occ.contains(&(out * g.uc + q[0])) { [q[0], keep.min(out), 1, 2] } else { q }).collect()
+            l.into_iter()
+                .map(|q| {
+                    if q[2] == 1 && q[3] == 1 && q[1] == keep && !occ.contains(&(out * g.uc + q[0]))
+                    {
+                        [q[0], keep.min(out), 1, 2]
+                    } else {
+                        q
+                    }
+                })
+                .collect()
         };
         self.lay_set(n);
     }

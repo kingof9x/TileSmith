@@ -20,6 +20,8 @@ sys-locale = "0.3"
 
 [target.'cfg(not(target_os = "android"))'.dependencies]
 rfd = "0.15"
+# Skia draws the window with the graphics card: Direct3D on Windows, Metal on a Mac, OpenGL on Linux
+slint = { version = "1.19", features = ["renderer-skia"] }
 
 [target.'cfg(windows)'.dependencies]
 winreg = "0.56"

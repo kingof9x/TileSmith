@@ -23,7 +23,10 @@ fn stroke(c: &mut Pixmap, pb: PathBuilder, width: f64, col: Color, dash: Option<
     let mut p = Paint::default();
     p.set_color(col);
     p.anti_alias = true;
-    let mut st = Stroke { width: width as f32, ..Default::default() };
+    let mut st = Stroke {
+        width: width as f32,
+        ..Default::default()
+    };
     if let Some((a, b)) = dash {
         st.dash = StrokeDash::new(vec![a as f32, b as f32], 0.0);
     }
@@ -48,7 +51,12 @@ pub fn cid_pat(c: &mut Pixmap, ctx: &Ctx, m: &Map<String, Value>, w: f64, h: f64
         };
         let b = 1f64.max(qw.min(qh) * 0.025);
         fill_rect(c, qx, qy, qw, qh, fill, id);
-        if let Some(r) = Rect::from_xywh((qx + b / 2.0) as f32, (qy + b / 2.0) as f32, (qw - b) as f32, (qh - b) as f32) {
+        if let Some(r) = Rect::from_xywh(
+            (qx + b / 2.0) as f32,
+            (qy + b / 2.0) as f32,
+            (qw - b) as f32,
+            (qh - b) as f32,
+        ) {
             let mut pb = PathBuilder::new();
             pb.push_rect(r);
             stroke(c, pb, b, edge, None);
@@ -59,15 +67,44 @@ pub fn cid_pat(c: &mut Pixmap, ctx: &Ctx, m: &Map<String, Value>, w: f64, h: f64
         if tw > qw * 0.84 {
             fs = 4f64.max(fs * qw * 0.84 / tw);
         }
-        let col = if x.is_some() { Color::WHITE } else { rgb("#5b6672") };
-        text::draw_in(c, Face::Bold, t, qx + qw / 2.0, qy + qh * 0.44, fs, col, Align::Center, None);
+        let col = if x.is_some() {
+            Color::WHITE
+        } else {
+            rgb("#5b6672")
+        };
+        text::draw_in(
+            c,
+            Face::Bold,
+            t,
+            qx + qw / 2.0,
+            qy + qh * 0.44,
+            fs,
+            col,
+            Align::Center,
+            None,
+        );
         if let Some(x) = x {
             let s = format!("C{} R{}{}", x.col, x.row, if x.half { " ½" } else { "" });
-            text::draw_in(c, Face::Sans, &s, qx + qw / 2.0, qy + qh * 0.44 + fs * 0.82, fs * 0.45, edge, Align::Center, None);
+            text::draw_in(
+                c,
+                Face::Sans,
+                &s,
+                qx + qw / 2.0,
+                qy + qh * 0.44 + fs * 0.82,
+                fs * 0.45,
+                edge,
+                Align::Center,
+                None,
+            );
         }
     }
     // the data paths overlay already draws the cables and port badges
-    if ctx.s.get("showData").and_then(|v| v.as_bool()).unwrap_or(false) {
+    if ctx
+        .s
+        .get("showData")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false)
+    {
         return;
     }
     let mut ports: Vec<Vec<&Cab>> = vec![];
@@ -81,7 +118,14 @@ pub fn cid_pat(c: &mut Pixmap, ctx: &Ctx, m: &Map<String, Value>, w: f64, h: f64
         let k = cid_col(pt[0].p);
         let Some(q0) = pc.of(pt[0].e) else { continue };
         let mm = (q0.w.min(q0.h)) as f64;
-        let xy = |x: &Cab| pc.of(x.e).map(|q| (q.x as f64 + q.w as f64 * 0.94, q.y as f64 + q.h as f64 * 0.84));
+        let xy = |x: &Cab| {
+            pc.of(x.e).map(|q| {
+                (
+                    q.x as f64 + q.w as f64 * 0.94,
+                    q.y as f64 + q.h as f64 * 0.84,
+                )
+            })
+        };
         if pt.len() > 1 {
             let mut pb = PathBuilder::new();
             for (i, x) in pt.iter().enumerate() {
@@ -107,6 +151,16 @@ pub fn cid_pat(c: &mut Pixmap, ctx: &Ctx, m: &Map<String, Value>, w: f64, h: f64
             p.anti_alias = true;
             c.fill_path(&path, &p, tiny_skia::FillRule::Winding, id, None);
         }
-        text::draw_in(c, Face::Bold, &format!("P{}", pt[0].p), cx, cy, r * 0.95, Color::BLACK, Align::Center, None);
+        text::draw_in(
+            c,
+            Face::Bold,
+            &format!("P{}", pt[0].p),
+            cx,
+            cy,
+            r * 0.95,
+            Color::BLACK,
+            Align::Center,
+            None,
+        );
     }
 }

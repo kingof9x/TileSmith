@@ -18,7 +18,12 @@ impl Project {
             "cw" => json!(self.canvas().cw),
             "ch" => json!(self.canvas().ch),
             _ if is_wall_key(k) => self.wall().get(k).cloned().unwrap_or(Value::Null),
-            _ => self.s.get(k).cloned().or_else(|| tables().defaults().get(k).cloned()).unwrap_or(Value::Null),
+            _ => self
+                .s
+                .get(k)
+                .cloned()
+                .or_else(|| tables().defaults().get(k).cloned())
+                .unwrap_or(Value::Null),
         }
     }
 
@@ -58,7 +63,9 @@ impl Project {
         let v = match &cur {
             Value::Bool(_) => json!(text == "true"),
             Value::Number(_) => {
-                let Ok(mut f) = text.trim().parse::<f64>() else { return false };
+                let Ok(mut f) = text.trim().parse::<f64>() else {
+                    return false;
+                };
                 if !f.is_finite() {
                     return false;
                 }
@@ -91,7 +98,16 @@ impl Project {
     pub fn apply_preset(&mut self) {
         let p = self.get_s("preset");
         if let Some(m) = tables().model(&p) {
-            for (k, v) in [("wmm", m.wmm), ("hmm", m.hmm), ("tw", m.pxw), ("th", m.pxh), ("pitch", m.pitch), ("kg", m.kg), ("wmax", m.wmax), ("dmm", m.dmm)] {
+            for (k, v) in [
+                ("wmm", m.wmm),
+                ("hmm", m.hmm),
+                ("tw", m.pxw),
+                ("th", m.pxh),
+                ("pitch", m.pitch),
+                ("kg", m.kg),
+                ("wmax", m.wmax),
+                ("dmm", m.dmm),
+            ] {
                 self.wall_mut().insert(k.into(), num(v));
             }
         }
@@ -100,7 +116,14 @@ impl Project {
     /// applySpec(): the pixels per port and ports of the chosen processor
     pub fn apply_spec(&mut self) {
         let name = self.get_s("proc");
-        let Some(m) = tables().get("PROC").get(&name).and_then(|v| v.as_object()).cloned() else { return };
+        let Some(m) = tables()
+            .get("PROC")
+            .get(&name)
+            .and_then(|v| v.as_object())
+            .cloned()
+        else {
+            return;
+        };
         let px = spec_px(&m, self.get_f("bpc"), self.get_f("fps"), self.get_b("ull"));
         self.s.insert("ppx".into(), json!(px));
         if let Some(p) = m.get("ports") {
@@ -119,7 +142,11 @@ pub fn spec_px(m: &serde_json::Map<String, Value>, bpc: f64, fps: f64, ull: bool
     }
     let sc = m.get("sc").and_then(|v| v.as_str()).unwrap_or("");
     if sc == "table" {
-        return tab_px(m.get("tab").and_then(|v| v.as_str()).unwrap_or(""), bpc, fps);
+        return tab_px(
+            m.get("tab").and_then(|v| v.as_str()).unwrap_or(""),
+            bpc,
+            fps,
+        );
     }
     let mut v = f("px") * f("hz") / fps;
     match sc {
@@ -131,7 +158,11 @@ pub fn spec_px(m: &serde_json::Map<String, Value>, bpc: f64, fps: f64, ull: bool
         }
         "novastar" => {
             if bpc > 8.0 {
-                v = if f("px10") > 0.0 { f("px10") * f("hz") / fps } else { v / 2.0 };
+                v = if f("px10") > 0.0 {
+                    f("px10") * f("hz") / fps
+                } else {
+                    v / 2.0
+                };
             }
         }
         "fixed" => {
@@ -147,15 +178,24 @@ pub fn spec_px(m: &serde_json::Map<String, Value>, bpc: f64, fps: f64, ull: bool
 /// tabPx(): pixels per port from a processor's published table for the nearest bit depth at or above bpc and the
 /// nearest frame rate at or above fps (no published capacity above the last row: 0)
 fn tab_px(name: &str, bpc: f64, fps: f64) -> i64 {
-    let Some(t) = tables().get("PTAB").get(name).and_then(|v| v.as_object()) else { return 0 };
+    let Some(t) = tables().get("PTAB").get(name).and_then(|v| v.as_object()) else {
+        return 0;
+    };
     let mut ds: Vec<f64> = t.keys().filter_map(|k| k.parse().ok()).collect();
     ds.sort_by(|a, b| a.total_cmp(b));
-    let Some(d) = ds.iter().find(|&&x| x >= bpc).or(ds.last()) else { return 0 };
-    let Some(row) = t.get(&format!("{d}")).and_then(|v| v.as_object()) else { return 0 };
+    let Some(d) = ds.iter().find(|&&x| x >= bpc).or(ds.last()) else {
+        return 0;
+    };
+    let Some(row) = t.get(&format!("{d}")).and_then(|v| v.as_object()) else {
+        return 0;
+    };
     let mut rs: Vec<f64> = row.keys().filter_map(|k| k.parse().ok()).collect();
     rs.sort_by(|a, b| a.total_cmp(b));
     match rs.iter().find(|&&x| x >= fps - 1e-9) {
-        Some(r) => row.get(&format!("{r}")).and_then(|v| v.as_i64()).unwrap_or(0),
+        Some(r) => row
+            .get(&format!("{r}"))
+            .and_then(|v| v.as_i64())
+            .unwrap_or(0),
         None => 0,
     }
 }

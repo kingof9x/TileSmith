@@ -6,10 +6,18 @@ use tilesmith_core::Project;
 
 fn now_iso() -> String {
     // seconds since 1970 as an ISO date (UTC), without a date library
-    let s = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
+    let s = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
     let (days, rem) = (s.div_euclid(86400), s.rem_euclid(86400));
     let (y, m, d) = civil(days);
-    format!("{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}.000Z", rem / 3600, rem % 3600 / 60, rem % 60)
+    format!(
+        "{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}.000Z",
+        rem / 3600,
+        rem % 3600 / 60,
+        rem % 60
+    )
 }
 
 /// days since 1970-01-01 -> (year, month, day)
@@ -34,8 +42,23 @@ fn settings_dir() -> Option<PathBuf> {
     } else if cfg!(target_os = "android") {
         None
     } else {
-        home("XDG_CONFIG_HOME").or_else(|| home("HOME").map(|p| p.join(".config"))).map(|p| p.join("TileSmith"))
+        home("XDG_CONFIG_HOME")
+            .or_else(|| home("HOME").map(|p| p.join(".config")))
+            .map(|p| p.join("TileSmith"))
     }
+}
+
+/// draw the window with the graphics card (on unless gpu-rust.txt in the settings folder says "off")
+pub fn gpu_on() -> bool {
+    settings_dir()
+        .and_then(|d| std::fs::read_to_string(d.join("gpu-rust.txt")).ok())
+        .is_none_or(|t| t.trim() != "off")
+}
+
+pub fn gpu_set(on: bool) {
+    let Some(d) = settings_dir() else { return };
+    let _ = std::fs::create_dir_all(&d);
+    let _ = std::fs::write(d.join("gpu-rust.txt"), if on { "on" } else { "off" });
 }
 
 /// your own tile models: tiles.json in the settings folder
@@ -49,20 +72,31 @@ pub fn ut_load() -> tilesmith_core::ut::Ut {
 pub fn ut_store(ut: &tilesmith_core::ut::Ut) {
     let Some(d) = settings_dir() else { return };
     let _ = std::fs::create_dir_all(&d);
-    let _ = std::fs::write(d.join("tiles.json"), serde_json::Value::Object(tilesmith_core::ut::to_json(ut)).to_string());
+    let _ = std::fs::write(
+        d.join("tiles.json"),
+        serde_json::Value::Object(tilesmith_core::ut::to_json(ut)).to_string(),
+    );
 }
 
 /// the receiving card file library: one JSON file per receiving card file in <settings>/rcfg
 pub fn rc_load() -> Vec<tilesmith_core::rc::RcFile> {
-    let Some(d) = settings_dir().map(|d| d.join("rcfg")) else { return vec![] };
+    let Some(d) = settings_dir().map(|d| d.join("rcfg")) else {
+        return vec![];
+    };
     let mut v = vec![];
     for e in std::fs::read_dir(d).into_iter().flatten().flatten() {
         let path = e.path();
-        let Some(id) = path.file_stem().and_then(|s| s.to_str()).map(String::from) else { continue };
+        let Some(id) = path.file_stem().and_then(|s| s.to_str()).map(String::from) else {
+            continue;
+        };
         if path.extension().and_then(|x| x.to_str()) != Some("json") {
             continue;
         }
-        if let Some(r) = std::fs::read_to_string(&path).ok().and_then(|t| serde_json::from_str(&t).ok()).and_then(|x: serde_json::Value| tilesmith_core::rc::RcFile::from_json(&id, &x)) {
+        if let Some(r) = std::fs::read_to_string(&path)
+            .ok()
+            .and_then(|t| serde_json::from_str(&t).ok())
+            .and_then(|x: serde_json::Value| tilesmith_core::rc::RcFile::from_json(&id, &x))
+        {
             v.push(r);
         }
     }
@@ -72,7 +106,8 @@ pub fn rc_load() -> Vec<tilesmith_core::rc::RcFile> {
 pub fn rc_store(r: &tilesmith_core::rc::RcFile) -> Result<(), String> {
     let d = settings_dir().ok_or("no settings folder")?.join("rcfg");
     std::fs::create_dir_all(&d).map_err(|e| e.to_string())?;
-    std::fs::write(d.join(format!("{}.json", r.id)), r.to_json().to_string()).map_err(|e| e.to_string())
+    std::fs::write(d.join(format!("{}.json", r.id)), r.to_json().to_string())
+        .map_err(|e| e.to_string())
 }
 pub fn rc_remove(id: &str) {
     if let Some(d) = settings_dir() {
@@ -82,9 +117,18 @@ pub fn rc_remove(id: &str) {
 /// Add file…: a receiving card file picked by the user (name and bytes)
 #[cfg(not(target_os = "android"))]
 pub fn rc_pick() -> Option<Result<(String, Vec<u8>), String>> {
-    let f = rfd::FileDialog::new().add_filter("NovaStar receiving card file", &["rcfg", "rcfgx"]).pick_file()?;
-    let name = f.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    Some(std::fs::read(&f).map(|b| (name, b)).map_err(|e| format!("Could not read the file: {e}")))
+    let f = rfd::FileDialog::new()
+        .add_filter("NovaStar receiving card file", &["rcfg", "rcfgx"])
+        .pick_file()?;
+    let name = f
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    Some(
+        std::fs::read(&f)
+            .map(|b| (name, b))
+            .map_err(|e| format!("Could not read the file: {e}")),
+    )
 }
 #[cfg(target_os = "android")]
 pub fn rc_pick() -> Option<Result<(String, Vec<u8>), String>> {
@@ -108,36 +152,78 @@ pub fn autosave(p: &Project) {
 
 fn stamp() -> String {
     let i = now_iso();
-    format!("{}{}{}-{}{}", &i[0..4], &i[5..7], &i[8..10], &i[11..13], &i[14..16])
+    format!(
+        "{}{}{}-{}{}",
+        &i[0..4],
+        &i[5..7],
+        &i[8..10],
+        &i[11..13],
+        &i[14..16]
+    )
 }
 
 #[cfg(not(target_os = "android"))]
 pub fn open() -> Option<Result<(Project, String), String>> {
-    let f = rfd::FileDialog::new().add_filter("TileSmith project", &["tilesmith", "json"]).pick_file()?;
-    let name = f.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    Some(std::fs::read_to_string(&f).map_err(|e| format!("Could not read {name}: {e}")).and_then(|t| Project::from_json(&t).map_err(|e| format!("{name} is {e}"))).map(|p| (p, name)))
+    let f = rfd::FileDialog::new()
+        .add_filter("TileSmith project", &["tilesmith", "json"])
+        .pick_file()?;
+    let name = f
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    Some(
+        std::fs::read_to_string(&f)
+            .map_err(|e| format!("Could not read {name}: {e}"))
+            .and_then(|t| Project::from_json(&t).map_err(|e| format!("{name} is {e}")))
+            .map(|p| (p, name)),
+    )
 }
 
 #[cfg(not(target_os = "android"))]
 pub fn save(p: &Project) -> Option<Result<String, String>> {
-    let f = rfd::FileDialog::new().add_filter("TileSmith project", &["tilesmith"]).set_file_name(format!("TileSmith-project-{}.tilesmith", stamp())).save_file()?;
-    Some(std::fs::write(&f, p.to_json(&now_iso())).map(|_| format!("Saved {}", f.display())).map_err(|e| format!("Could not save the project: {e}")))
+    let f = rfd::FileDialog::new()
+        .add_filter("TileSmith project", &["tilesmith"])
+        .set_file_name(format!("TileSmith-project-{}.tilesmith", stamp()))
+        .save_file()?;
+    Some(
+        std::fs::write(&f, p.to_json(&now_iso()))
+            .map(|_| format!("Saved {}", f.display()))
+            .map_err(|e| format!("Could not save the project: {e}")),
+    )
 }
 
 #[cfg(not(target_os = "android"))]
 pub fn export_png(p: &Project) -> Option<Result<String, String>> {
     let c = p.canvas();
-    let f = rfd::FileDialog::new().add_filter("PNG picture", &["png"]).set_file_name(format!("TileSmith-{}x{}-{}.png", c.cw, c.ch, &stamp()[..8])).save_file()?;
+    let f = rfd::FileDialog::new()
+        .add_filter("PNG picture", &["png"])
+        .set_file_name(format!("TileSmith-{}x{}-{}.png", c.cw, c.ch, &stamp()[..8]))
+        .save_file()?;
     let pm = tilesmith_render::render(c, &p.s, p.ac);
-    Some(pm.save_png(&f).map(|_| format!("Saved {}", f.display())).map_err(|e| format!("Could not save the picture: {e}")))
+    Some(
+        pm.save_png(&f)
+            .map(|_| format!("Saved {}", f.display()))
+            .map_err(|e| format!("Could not save the picture: {e}")),
+    )
 }
 
 /// asks for a picture and returns it as a PNG data: URL no bigger than max × max (the pattern and logo uploads)
 #[cfg(not(target_os = "android"))]
 pub fn pick_image(max: u32) -> Option<Result<String, String>> {
-    let f = rfd::FileDialog::new().add_filter("Picture", &["png", "jpg", "jpeg", "webp", "gif", "bmp"]).pick_file()?;
-    let name = f.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    Some(std::fs::read(&f).map_err(|e| format!("Could not read {name}: {e}")).and_then(|b| tilesmith_render::img::file_data_url(&b, max).map_err(|e| format!("{name} is {e}"))))
+    let f = rfd::FileDialog::new()
+        .add_filter("Picture", &["png", "jpg", "jpeg", "webp", "gif", "bmp"])
+        .pick_file()?;
+    let name = f
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    Some(
+        std::fs::read(&f)
+            .map_err(|e| format!("Could not read {name}: {e}"))
+            .and_then(|b| {
+                tilesmith_render::img::file_data_url(&b, max).map_err(|e| format!("{name} is {e}"))
+            }),
+    )
 }
 
 // phones: file picking comes with the phone milestone
@@ -161,8 +247,16 @@ pub fn export_png(_: &Project) -> Option<Result<String, String>> {
 /// pdfLetter(): US Letter paper in the Americas' Letter countries, A4 elsewhere (from the system language)
 pub fn letter() -> bool {
     let l = sys_locale::get_locale().unwrap_or_else(|| "en-US".into());
-    let reg = l.rsplit(['-', '_']).next().unwrap_or("").to_ascii_uppercase();
-    l.contains(['-', '_']) && ["US", "CA", "MX", "PH", "CL", "CO", "VE", "GT", "CR", "PA", "DO", "PR"].contains(&reg.as_str())
+    let reg = l
+        .rsplit(['-', '_'])
+        .next()
+        .unwrap_or("")
+        .to_ascii_uppercase();
+    l.contains(['-', '_'])
+        && [
+            "US", "CA", "MX", "PH", "CL", "CO", "VE", "GT", "CR", "PA", "DO", "PR",
+        ]
+        .contains(&reg.as_str())
 }
 
 /// Export PDF: the full raster of every canvas and the spec sheet
@@ -171,15 +265,25 @@ pub fn export_pdf(p: &Project) -> Option<Result<String, String>> {
     let now = chrono::Local::now();
     let c = p.canvas();
     let name = format!("TileSmith-{}x{}-{}.pdf", c.cw, c.ch, now.format("%Y%m%d"));
-    let f = rfd::FileDialog::new().add_filter("PDF", &["pdf"]).set_file_name(&name).save_file()?;
+    let f = rfd::FileDialog::new()
+        .add_filter("PDF", &["pdf"])
+        .set_file_name(&name)
+        .save_file()?;
     let stamp = now.format("%-m/%-d/%Y, %-I:%M:%S %p").to_string();
-    Some(match tilesmith_render::pdf::export_pdf(p, letter(), &stamp) {
-        Ok((b, n)) => {
-            let fname = f.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-            std::fs::write(&f, b).map(|_| format!("Saved {fname} ({n} page{}).", if n == 1 { "" } else { "s" })).map_err(|e| format!("Could not save the PDF: {e}"))
-        }
-        Err(e) => Err(format!("Could not build the PDF: {e}")),
-    })
+    Some(
+        match tilesmith_render::pdf::export_pdf(p, letter(), &stamp) {
+            Ok((b, n)) => {
+                let fname = f
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                std::fs::write(&f, b)
+                    .map(|_| format!("Saved {fname} ({n} page{}).", if n == 1 { "" } else { "s" }))
+                    .map_err(|e| format!("Could not save the PDF: {e}"))
+            }
+            Err(e) => Err(format!("Could not build the PDF: {e}")),
+        },
+    )
 }
 
 #[cfg(target_os = "android")]
@@ -190,10 +294,25 @@ pub fn export_pdf(_: &Project) -> Option<Result<String, String>> {
 /// Print labels: the label sheets as a PDF sized like the sheet
 #[cfg(not(target_os = "android"))]
 pub fn export_labels(p: &Project) -> Option<Result<String, String>> {
-    let f = rfd::FileDialog::new().add_filter("PDF", &["pdf"]).set_file_name("tilesmith-cable-labels.pdf").save_file()?;
+    let f = rfd::FileDialog::new()
+        .add_filter("PDF", &["pdf"])
+        .set_file_name("tilesmith-cable-labels.pdf")
+        .save_file()?;
     let (b, n) = tilesmith_render::pdf::labels_pdf(p);
-    let fname = f.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    Some(std::fs::write(&f, b).map(|_| format!("Saved {fname} ({n} page{}). Print it at 100% (actual size).", if n == 1 { "" } else { "s" })).map_err(|e| format!("Could not save the labels: {e}")))
+    let fname = f
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    Some(
+        std::fs::write(&f, b)
+            .map(|_| {
+                format!(
+                    "Saved {fname} ({n} page{}). Print it at 100% (actual size).",
+                    if n == 1 { "" } else { "s" }
+                )
+            })
+            .map_err(|e| format!("Could not save the labels: {e}")),
+    )
 }
 
 #[cfg(target_os = "android")]
@@ -202,12 +321,24 @@ pub fn export_labels(_: &Project) -> Option<Result<String, String>> {
 }
 
 #[cfg(not(target_os = "android"))]
-fn save_pdf(name: &str, what: &str, f: impl FnOnce() -> Result<(Vec<u8>, usize), String>) -> Option<Result<String, String>> {
-    let path = rfd::FileDialog::new().add_filter("PDF", &["pdf"]).set_file_name(name).save_file()?;
+fn save_pdf(
+    name: &str,
+    what: &str,
+    f: impl FnOnce() -> Result<(Vec<u8>, usize), String>,
+) -> Option<Result<String, String>> {
+    let path = rfd::FileDialog::new()
+        .add_filter("PDF", &["pdf"])
+        .set_file_name(name)
+        .save_file()?;
     Some(match f() {
         Ok((b, n)) => {
-            let fname = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-            std::fs::write(&path, b).map(|_| format!("Saved {fname} ({n} page{}).", if n == 1 { "" } else { "s" })).map_err(|e| format!("Could not save the {what}: {e}"))
+            let fname = path
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            std::fs::write(&path, b)
+                .map(|_| format!("Saved {fname} ({n} page{}).", if n == 1 { "" } else { "s" }))
+                .map_err(|e| format!("Could not save the {what}: {e}"))
         }
         Err(e) => Err(format!("Could not build the PDF: {e}")),
     })
@@ -219,15 +350,20 @@ pub fn export_binder(p: &Project) -> Option<Result<String, String>> {
     let now = chrono::Local::now();
     let name = tilesmith_render::binder::binder_name(p, &now.format("%Y%m%d").to_string());
     let stamp = now.format("%-m/%-d/%Y, %-I:%M:%S %p").to_string();
-    save_pdf(&name, "binder", || tilesmith_render::binder::export_binder(p, letter(), &stamp))
+    save_pdf(&name, "binder", || {
+        tilesmith_render::binder::export_binder(p, letter(), &stamp)
+    })
 }
 
 /// Save cabinet ID sheet
 #[cfg(not(target_os = "android"))]
 pub fn export_cid(p: &Project) -> Option<Result<String, String>> {
     let now = chrono::Local::now();
-    let name = tilesmith_render::binder::binder_name(p, &now.format("%Y%m%d").to_string()).replace("-binder-", "-cabinet-ids-");
-    save_pdf(&name, "sheet", || Ok(tilesmith_render::binder::cid_pdf(p, letter())))
+    let name = tilesmith_render::binder::binder_name(p, &now.format("%Y%m%d").to_string())
+        .replace("-binder-", "-cabinet-ids-");
+    save_pdf(&name, "sheet", || {
+        Ok(tilesmith_render::binder::cid_pdf(p, letter()))
+    })
 }
 
 #[cfg(target_os = "android")]
@@ -247,13 +383,31 @@ pub fn export_config(p: &Project) -> Option<Result<String, String>> {
         Ok(c) => c,
         Err(e) => return Some(Err(e.to_string())),
     };
-    let path = rfd::FileDialog::new().add_filter("Zip file", &["zip"]).set_file_name(&c.name).save_file()?;
+    let path = rfd::FileDialog::new()
+        .add_filter("Zip file", &["zip"])
+        .set_file_name(&c.name)
+        .save_file()?;
     let n = chrono::Local::now();
-    let dt = ((((n.year() - 1980) << 9) as u32 | n.month() << 5 | n.day()) as u16, (n.hour() << 11 | n.minute() << 5 | n.second() >> 1) as u16);
-    let fname = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let dt = (
+        (((n.year() - 1980) << 9) as u32 | n.month() << 5 | n.day()) as u16,
+        (n.hour() << 11 | n.minute() << 5 | n.second() >> 1) as u16,
+    );
+    let fname = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
     Some(
         std::fs::write(&path, tilesmith_core::proccfg::zip_store(&c.files, dt))
-            .map(|_| format!("Saved {fname}{}. Experimental: check everything on the processor.", if c.sum.is_empty() { String::new() } else { format!(" ({})", c.sum.join("; ")) }))
+            .map(|_| {
+                format!(
+                    "Saved {fname}{}. Experimental: check everything on the processor.",
+                    if c.sum.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" ({})", c.sum.join("; "))
+                    }
+                )
+            })
             .map_err(|e| format!("Could not save the config file: {e}")),
     )
 }
@@ -270,19 +424,41 @@ pub fn export_layers(p: &Project) -> Option<Result<String, String>> {
     if keys.is_empty() {
         return Some(Err("Pick at least one layer.".into()));
     }
-    let fmt = if p.get_s("lyrFmt") == "psd" { "psd" } else { "svg" };
+    let fmt = if p.get_s("lyrFmt") == "psd" {
+        "psd"
+    } else {
+        "svg"
+    };
     let grp = match p.get_s("lyrGrp").as_str() {
         "" => "A".to_string(),
         g => g.to_string(),
     };
     let mut saved = None;
     for ci in 0..p.cvs.len() {
-        let f = rfd::FileDialog::new().add_filter(if fmt == "psd" { "Photoshop file" } else { "SVG picture" }, &[fmt]).set_file_name(lyr_name_file(p, ci, fmt)).save_file()?;
-        let b = if fmt == "psd" { lyr_psd(p, ci, &keys, &grp) } else { lyr_svg(p, ci, &keys, &grp) };
+        let f = rfd::FileDialog::new()
+            .add_filter(
+                if fmt == "psd" {
+                    "Photoshop file"
+                } else {
+                    "SVG picture"
+                },
+                &[fmt],
+            )
+            .set_file_name(lyr_name_file(p, ci, fmt))
+            .save_file()?;
+        let b = if fmt == "psd" {
+            lyr_psd(p, ci, &keys, &grp)
+        } else {
+            lyr_svg(p, ci, &keys, &grp)
+        };
         if let Err(e) = std::fs::write(&f, b) {
             return Some(Err(format!("Could not build the layered file: {e}")));
         }
-        saved = Some(Ok(if fmt == "psd" { "Saved the layered PSD.".to_string() } else { "Saved the layered SVG.".to_string() }));
+        saved = Some(Ok(if fmt == "psd" {
+            "Saved the layered PSD.".to_string()
+        } else {
+            "Saved the layered SVG.".to_string()
+        }));
     }
     saved
 }
@@ -300,17 +476,39 @@ fn home() -> Option<PathBuf> {
 /// folder in Documents when that folder exists, otherwise the user picks where to save it.
 #[cfg(not(target_os = "android"))]
 pub fn export_resolume(p: &Project, per_tile: bool) -> Option<Result<String, String>> {
-    let id0 = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
-    let dir = home().map(|h| h.join("Documents").join("Resolume Arena").join("Presets").join("Advanced Output")).filter(|d| d.is_dir());
+    let id0 = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0);
+    let dir = home()
+        .map(|h| {
+            h.join("Documents")
+                .join("Resolume Arena")
+                .join("Presets")
+                .join("Advanced Output")
+        })
+        .filter(|d| d.is_dir());
     let mut msg = None;
     for ci in 0..p.cvs.len() {
-        let (xml, fname) = (tilesmith_core::export::resolume_xml(p, ci, per_tile, id0), tilesmith_core::export::resolume_name(p, ci));
+        let (xml, fname) = (
+            tilesmith_core::export::resolume_xml(p, ci, per_tile, id0),
+            tilesmith_core::export::resolume_name(p, ci),
+        );
         let m = if let Some(d) = &dir {
             let f = d.join(&fname);
             std::fs::write(&f, xml).map(|_| format!("Saved to your Resolume presets: {}. In Arena open Output > Advanced Output and pick it from the preset list, then assign the screen to your real output.", f.display()))
         } else {
-            let Some(f) = rfd::FileDialog::new().add_filter("Resolume preset", &["xml"]).set_file_name(&fname).save_file() else { continue };
-            let n = f.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            let Some(f) = rfd::FileDialog::new()
+                .add_filter("Resolume preset", &["xml"])
+                .set_file_name(&fname)
+                .save_file()
+            else {
+                continue;
+            };
+            let n = f
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
             std::fs::write(&f, xml).map(|_| format!("Saved {n}. Copy it to Documents/Resolume Arena/Presets/Advanced Output, pick it in Arena's Advanced Output preset list, then assign the screen to your real output."))
         };
         match m {

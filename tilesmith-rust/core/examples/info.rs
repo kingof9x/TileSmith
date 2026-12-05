@@ -11,9 +11,23 @@ fn main() {
         for (k, x) in v["s"].as_object().unwrap() {
             p.s.insert(k.clone(), x.clone());
         }
-        let walls: Vec<Map<String, Value>> = v["walls"].as_array().unwrap().iter().map(|w| w.as_object().unwrap().clone()).collect();
-        p.cvs = vec![Canvas { name: "Canvas 1".into(), cw: v["cw"].as_i64().unwrap(), ch: v["ch"].as_i64().unwrap(), walls, cur: 0 }];
-        if let Some(rc) = v.get("rc").filter(|r| r.as_object().is_some_and(|o| !o.is_empty())) {
+        let walls: Vec<Map<String, Value>> = v["walls"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|w| w.as_object().unwrap().clone())
+            .collect();
+        p.cvs = vec![Canvas {
+            name: "Canvas 1".into(),
+            cw: v["cw"].as_i64().unwrap(),
+            ch: v["ch"].as_i64().unwrap(),
+            walls,
+            cur: 0,
+        }];
+        if let Some(rc) = v
+            .get("rc")
+            .filter(|r| r.as_object().is_some_and(|o| !o.is_empty()))
+        {
             p.keep.insert("rc".into(), rc.clone());
         }
         // Rebalance after every wiring change: today's app balances inside info()
@@ -26,7 +40,22 @@ fn main() {
         t += &tilesmith_core::export::resolume_xml(&p, 0, true, 1000);
         for pr in tilesmith_core::labels::label_list(&p) {
             for l in pr {
-                t += &format!("L|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}\n", l.big, l.tag, l.lines.join("/"), l.kind, l.col, l.fill, l.ft, l.fs, l.tint, l.wall_on, l.wall.i, l.wall.name, l.wall.col);
+                t += &format!(
+                    "L|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}\n",
+                    l.big,
+                    l.tag,
+                    l.lines.join("/"),
+                    l.kind,
+                    l.col,
+                    l.fill,
+                    l.ft,
+                    l.fs,
+                    l.tint,
+                    l.wall_on,
+                    l.wall.i,
+                    l.wall.name,
+                    l.wall.col
+                );
             }
         }
         let mut zs = vec![None];
@@ -45,7 +74,14 @@ fn main() {
                 t += &format!("C {} \n", c.name);
                 for (n, d) in &c.files {
                     let scr = n.ends_with(".scr") || n.ends_with(".rcfg") || n.ends_with(".rcfgx");
-                    t += &format!("F {n}\n{}\n", if scr { d.iter().map(|b| format!("{b:02x}")).collect::<String>() } else { String::from_utf8_lossy(d).to_string() });
+                    t += &format!(
+                        "F {n}\n{}\n",
+                        if scr {
+                            d.iter().map(|b| format!("{b:02x}")).collect::<String>()
+                        } else {
+                            String::from_utf8_lossy(d).to_string()
+                        }
+                    );
                 }
             }
             Err(m) => t += &format!("C  {m}\n"),

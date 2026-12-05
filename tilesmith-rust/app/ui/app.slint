@@ -45,6 +45,8 @@ export global S {
     in property <string> canvas-name: "Canvas 1";
     in property <string> status;
     in property <string> version;
+    // the frame rate next to the zoom
+    in property <string> fps;
     callback new-project();
     callback open-project();
     callback save-project();
@@ -524,7 +526,7 @@ component Toolbar inherits FlexboxLayout {
         spacing: 8px;
         Text { text: "Zoom"; color: C.mu; font-size: 11px; vertical-alignment: center; }
         ZoomSlider { width: 130px; }
-        Text { text: round(V.z * 100) + "%"; color: C.mu; font-size: 13px; vertical-alignment: center; }
+        Text { text: round(V.z * 100) + "%" + S.fps; color: C.mu; font-size: 13px; vertical-alignment: center; }
     }
     Text { text: S.status; color: C.mu; font-size: 12px; vertical-alignment: center; wrap: word-wrap; width: min(self.preferred-width, max(200px, V.vw - 12px)); }
 }

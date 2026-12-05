@@ -3,5 +3,7 @@
 fn main() {
     let a: Vec<String> = std::env::args().skip(1).collect();
     let p = tilesmith_core::Project::from_json(&std::fs::read_to_string(&a[0]).unwrap()).unwrap();
-    tilesmith_render::render(p.canvas(), &p.s, p.ac).save_png(&a[1]).unwrap();
+    tilesmith_render::render(p.canvas(), &p.s, p.ac)
+        .save_png(&a[1])
+        .unwrap();
 }

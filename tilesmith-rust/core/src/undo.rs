@@ -17,7 +17,13 @@ pub struct Undo {
 
 impl Undo {
     pub fn new(p: &Project) -> Undo {
-        Undo { st: vec![], rd: vec![], last: p.clone(), group: String::new(), t: Instant::now() }
+        Undo {
+            st: vec![],
+            rd: vec![],
+            last: p.clone(),
+            group: String::new(),
+            t: Instant::now(),
+        }
     }
 
     /// unBase(): takes the design as it is now as the base the next edit is compared with (after opening a file)
@@ -32,10 +38,14 @@ impl Undo {
             return;
         }
         let g = label.split(" → ").next().unwrap_or("").to_string();
-        if g == self.group && self.t.elapsed() < Duration::from_millis(1500) && !self.st.is_empty() {
+        if g == self.group && self.t.elapsed() < Duration::from_millis(1500) && !self.st.is_empty()
+        {
             self.st.last_mut().unwrap().0 = label.to_string();
         } else {
-            self.st.push((label.to_string(), std::mem::replace(&mut self.last, p.clone())));
+            self.st.push((
+                label.to_string(),
+                std::mem::replace(&mut self.last, p.clone()),
+            ));
             if self.st.len() > MAX {
                 self.st.remove(0);
             }
@@ -50,7 +60,9 @@ impl Undo {
     pub fn undo(&mut self, p: &mut Project, n: usize) -> Option<String> {
         let mut lbl = None;
         for _ in 0..n {
-            let Some((l, snap)) = self.st.pop() else { break };
+            let Some((l, snap)) = self.st.pop() else {
+                break;
+            };
             self.rd.push((l.clone(), std::mem::replace(p, snap)));
             lbl = Some(l);
         }

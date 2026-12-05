@@ -16,11 +16,19 @@ pub struct Rig {
 }
 
 fn r(k: impl Into<String>, v: impl Into<String>) -> Row {
-    Row { k: k.into(), v: v.into(), kind: RowKind::Plain }
+    Row {
+        k: k.into(),
+        v: v.into(),
+        kind: RowKind::Plain,
+    }
 }
 
 fn warn(k: impl Into<String>, v: impl Into<String>) -> Row {
-    Row { k: k.into(), v: v.into(), kind: RowKind::Warn }
+    Row {
+        k: k.into(),
+        v: v.into(),
+        kind: RowKind::Warn,
+    }
 }
 
 fn nf(m: &Map<String, Value>, k: &str) -> f64 {
@@ -47,7 +55,11 @@ pub fn truss_pick(need: f64, t: &str) -> Vec<(f64, i64)> {
     let (mut rest, mut n) = (need, 0);
     while rest > 1e-9 && n < 200 {
         n += 1;
-        let f = st.iter().copied().find(|x| *x <= rest + 1e-9).unwrap_or(*st.last().unwrap());
+        let f = st
+            .iter()
+            .copied()
+            .find(|x| *x <= rest + 1e-9)
+            .unwrap_or(*st.last().unwrap());
         match o.iter_mut().find(|q| q.0 == f) {
             Some(q) => q.1 += 1,
             None => o.push((f, 1)),
@@ -75,7 +87,10 @@ pub fn rig_calc(p: &Project, w: &Map<String, Value>) -> Rig {
         let n = (c / bw).ceil();
         o.kg += n * bkg;
         o.rows.push(r("Hang method", "Ground stacked"));
-        o.rows.push(r("Ground bases", format!("{} × {} wide ({})", js(n), tiles(bw), kg(n * bkg))));
+        o.rows.push(r(
+            "Ground bases",
+            format!("{} × {} wide ({})", js(n), tiles(bw), kg(n * bkg)),
+        ));
         pk(&mut o, format!("Ground base, {} wide", tiles(bw)), n as i64);
     } else {
         let (bw, pts, bkg1, wll) = (nf(w, "rbw"), nf(w, "rpts"), nf(w, "rbkg"), nf(w, "rwll"));
@@ -93,29 +108,59 @@ pub fn rig_calc(p: &Project, w: &Map<String, Value>) -> Rig {
             let thn = nf(w, "thn");
             o.hp = thn as i64;
             o.rows.push(r("Hang method", "Bumpers flown from a truss"));
-            o.rows.push(r("Bumpers", format!("{} × {} wide ({})", js(n), tiles(bw), kg(bk))));
+            o.rows.push(r(
+                "Bumpers",
+                format!("{} × {} wide ({})", js(n), tiles(bw), kg(bk)),
+            ));
             o.rows.push(r("Bumper pickups on the truss", js(pp)));
             if tl > 0.0 {
-                o.rows.push(r("Truss", format!("{} m ({}) for a {} m span", js(fixed(tl, 2).parse().unwrap_or(tl)), kg(tk), fixed(need, 2))));
+                o.rows.push(r(
+                    "Truss",
+                    format!(
+                        "{} m ({}) for a {} m span",
+                        js(fixed(tl, 2).parse().unwrap_or(tl)),
+                        kg(tk),
+                        fixed(need, 2)
+                    ),
+                ));
             } else {
-                o.rows.push(warn("Truss", "Add the truss section lengths you own"));
+                o.rows
+                    .push(warn("Truss", "Add the truss section lengths you own"));
             }
             o.rows.push(r("Hoists on the truss", js(thn)));
             if pp > 0.0 {
-                o.rows.push(r("Load per bumper pickup", format!("{} if shared evenly", kg((st.kg + bk) / pp))));
+                o.rows.push(r(
+                    "Load per bumper pickup",
+                    format!("{} if shared evenly", kg((st.kg + bk) / pp)),
+                ));
             }
             for (k, n) in &sec {
                 pk(&mut o, format!("Truss section {} m", js(*k)), *n);
             }
-            pk(&mut o, "Round sling / spanset (bumper to truss)".into(), pp as i64);
+            pk(
+                &mut o,
+                "Round sling / spanset (bumper to truss)".into(),
+                pp as i64,
+            );
             pk(&mut o, "Shackle (bumper pickup)".into(), pp as i64);
-            pk(&mut o, format!("Hoist / chain motor ({} kg)", js(wll)), thn as i64);
+            pk(
+                &mut o,
+                format!("Hoist / chain motor ({} kg)", js(wll)),
+                thn as i64,
+            );
         } else {
             o.hp = pp as i64;
             o.rows.push(r("Hang method", "Bumpers flown from motors"));
-            o.rows.push(r("Bumpers", format!("{} × {} wide ({})", js(n), tiles(bw), kg(bk))));
+            o.rows.push(r(
+                "Bumpers",
+                format!("{} × {} wide ({})", js(n), tiles(bw), kg(bk)),
+            ));
             o.rows.push(r("Hoist points", js(pp)));
-            pk(&mut o, format!("Hoist / chain motor ({} kg)", js(wll)), pp as i64);
+            pk(
+                &mut o,
+                format!("Hoist / chain motor ({} kg)", js(wll)),
+                pp as i64,
+            );
         }
     }
     let mut skip = false;
@@ -137,20 +182,42 @@ pub fn rig_calc(p: &Project, w: &Map<String, Value>) -> Rig {
             continue;
         }
         o.kg += n * part.kg;
-        o.pull.push((part.name.clone(), n as i64, part.per == "tile"));
+        o.pull
+            .push((part.name.clone(), n as i64, part.per == "tile"));
     }
     if skip {
-        o.rows.push(r("Parts per hoist point", "Not counted: this wall has no hoist points"));
+        o.rows.push(r(
+            "Parts per hoist point",
+            "Not counted: this wall has no hoist points",
+        ));
     }
     let tot = st.kg + o.kg;
     o.rows.push(r("Rigging weight", kg(o.kg)));
-    o.rows.push(r("Total weight with rigging", format!("{} / {} lbs", kg(tot), fixed(tot * 2.20462, 0))));
+    o.rows.push(r(
+        "Total weight with rigging",
+        format!("{} / {} lbs", kg(tot), fixed(tot * 2.20462, 0)),
+    ));
     if o.hp > 0 {
         let wll = nf(w, "rwll");
         let per = tot / o.hp as f64;
-        o.rows.push(r("Load per hoist", format!("{} if shared evenly ({}% of {} kg)", kg(per), fixed(per / wll * 100.0, 0), js(wll))));
+        o.rows.push(r(
+            "Load per hoist",
+            format!(
+                "{} if shared evenly ({}% of {} kg)",
+                kg(per),
+                fixed(per / wll * 100.0, 0),
+                js(wll)
+            ),
+        ));
         if per > wll {
-            o.rows.push(warn("Hoist over its rating", format!("Each hoist carries about {} kg, more than its {} kg rating.", fixed(per, 0), js(wll))));
+            o.rows.push(warn(
+                "Hoist over its rating",
+                format!(
+                    "Each hoist carries about {} kg, more than its {} kg rating.",
+                    fixed(per, 0),
+                    js(wll)
+                ),
+            ));
         }
     }
     o.rows.push(r("Rigging figures", "Planning figures only. A qualified rigger has to check every point, motor and bumper before anything is flown."));
@@ -162,7 +229,11 @@ pub fn rig_rows(p: &Project, w: &Map<String, Value>) -> Vec<Row> {
     if !p.get_b("rigOn") {
         return vec![];
     }
-    let mut v = vec![Row { k: "Rigging".into(), v: String::new(), kind: RowKind::Head }];
+    let mut v = vec![Row {
+        k: "Rigging".into(),
+        v: String::new(),
+        kind: RowKind::Head,
+    }];
     v.extend(rig_calc(p, w).rows);
     v
 }

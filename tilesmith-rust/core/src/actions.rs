@@ -11,7 +11,14 @@ use serde_json::{json, Map, Value};
 pub const GAP: i64 = 2;
 
 /// canvas size presets (R)
-pub const RES: [(&str, i64, i64); 6] = [("1080p Full HD", 1920, 1080), ("4K UHD", 3840, 2160), ("2K DCI", 2048, 1080), ("4K DCI", 4096, 2160), ("720p HD", 1280, 720), ("32:9 Banner", 3840, 1080)];
+pub const RES: [(&str, i64, i64); 6] = [
+    ("1080p Full HD", 1920, 1080),
+    ("4K UHD", 3840, 2160),
+    ("2K DCI", 2048, 1080),
+    ("4K DCI", 4096, 2160),
+    ("720p HD", 1280, 720),
+    ("32:9 Banner", 3840, 1080),
+];
 
 /// wW / wH: a wall's size in pixels
 pub fn wall_size(m: &Map<String, Value>) -> (i64, i64) {
@@ -24,7 +31,15 @@ fn ni(m: &Map<String, Value>, k: &str) -> i64 {
 }
 
 fn strs(k: &str) -> Vec<String> {
-    tables().get(k).as_array().map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect()).unwrap_or_default()
+    tables()
+        .get(k)
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .filter_map(|v| v.as_str().map(String::from))
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 impl Project {
@@ -63,8 +78,15 @@ impl Project {
             w.insert("corner".into(), json!("Top-left"));
             w.insert("dir".into(), json!("Horizontal"));
             w.insert("bmode".into(), json!("Ground stack"));
-            let used: Vec<&str> = c.walls.iter().filter_map(|x| x.get("pat").and_then(|v| v.as_str())).collect();
-            let pat = strs("PATS").into_iter().find(|q| !used.contains(&q.as_str())).unwrap_or_else(|| "tileshade".into());
+            let used: Vec<&str> = c
+                .walls
+                .iter()
+                .filter_map(|x| x.get("pat").and_then(|v| v.as_str()))
+                .collect();
+            let pat = strs("PATS")
+                .into_iter()
+                .find(|q| !used.contains(&q.as_str()))
+                .unwrap_or_else(|| "tileshade".into());
             w.insert("pat".into(), json!(pat));
             let sh = strs("SHADES");
             w.insert("shadeC".into(), json!(sh[c.walls.len() % sh.len().max(1)]));
@@ -74,12 +96,26 @@ impl Project {
             w.insert("half".into(), json!([]));
             w.insert("lay".into(), json!({}));
         } else {
-            let n = b.get("name").and_then(|v| v.as_str()).filter(|s| !s.is_empty()).unwrap_or("Wall");
+            let n = b
+                .get("name")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.is_empty())
+                .unwrap_or("Wall");
             w.insert("name".into(), json!(format!("{n} copy")));
         }
         let (ww, wh) = wall_size(&w);
-        let r = c.walls.iter().map(|x| ni(x, "ox") + wall_size(x).0).max().unwrap_or(0);
-        let bm = c.walls.iter().map(|x| ni(x, "oy") + wall_size(x).1).max().unwrap_or(0);
+        let r = c
+            .walls
+            .iter()
+            .map(|x| ni(x, "ox") + wall_size(x).0)
+            .max()
+            .unwrap_or(0);
+        let bm = c
+            .walls
+            .iter()
+            .map(|x| ni(x, "oy") + wall_size(x).1)
+            .max()
+            .unwrap_or(0);
         let (cw, ch) = (c.cw, c.ch);
         let (ox, oy) = if r + GAP + ww <= cw {
             (r + GAP, ni(&b, "oy"))
@@ -112,25 +148,62 @@ impl Project {
     /// fitCanvas(): moves the walls so none is left of or above the canvas, then sizes the canvas to just hold them
     pub fn fit_canvas(&mut self) {
         let c = self.canvas_mut();
-        let mx = c.walls.iter().map(|w| ni(w, "ox")).min().unwrap_or(0).min(0);
-        let my = c.walls.iter().map(|w| ni(w, "oy")).min().unwrap_or(0).min(0);
+        let mx = c
+            .walls
+            .iter()
+            .map(|w| ni(w, "ox"))
+            .min()
+            .unwrap_or(0)
+            .min(0);
+        let my = c
+            .walls
+            .iter()
+            .map(|w| ni(w, "oy"))
+            .min()
+            .unwrap_or(0)
+            .min(0);
         for w in &mut c.walls {
             let (x, y) = (ni(w, "ox") - mx, ni(w, "oy") - my);
             w.insert("ox".into(), json!(x));
             w.insert("oy".into(), json!(y));
         }
-        c.cw = c.walls.iter().map(|w| ni(w, "ox") + wall_size(w).0).max().unwrap_or(1920).clamp(16, 8192);
-        c.ch = c.walls.iter().map(|w| ni(w, "oy") + wall_size(w).1).max().unwrap_or(1080).clamp(16, 8192);
+        c.cw = c
+            .walls
+            .iter()
+            .map(|w| ni(w, "ox") + wall_size(w).0)
+            .max()
+            .unwrap_or(1920)
+            .clamp(16, 8192);
+        c.ch = c
+            .walls
+            .iter()
+            .map(|w| ni(w, "oy") + wall_size(w).1)
+            .max()
+            .unwrap_or(1080)
+            .clamp(16, 8192);
     }
 
     /// the al action: put the selected wall at the top-left, centre, top-centre, bottom-left or bottom-centre
     pub fn align(&mut self, v: &str) {
         let (cw, ch) = (self.canvas().cw, self.canvas().ch);
         let (ww, wh) = wall_size(self.wall());
-        let x = if v.starts_with('c') || v == "tc" || v == "bc" { ((cw - ww) as f64 / 2.0).round() as i64 } else { 0 };
-        let y = if v == "c" { ((ch - wh) as f64 / 2.0).round() as i64 } else if v.starts_with('b') { ch - wh } else { 0 };
+        let x = if v.starts_with('c') || v == "tc" || v == "bc" {
+            ((cw - ww) as f64 / 2.0).round() as i64
+        } else {
+            0
+        };
+        let y = if v == "c" {
+            ((ch - wh) as f64 / 2.0).round() as i64
+        } else if v.starts_with('b') {
+            ch - wh
+        } else {
+            0
+        };
         let w = self.wall_mut();
-        w.insert("ox".into(), json!(if v == "tl" || v == "bl" { 0 } else { x }));
+        w.insert(
+            "ox".into(),
+            json!(if v == "tl" || v == "bl" { 0 } else { x }),
+        );
         w.insert("oy".into(), json!(y));
     }
 
@@ -161,11 +234,25 @@ impl Project {
         while used.contains(&format!("Canvas {n}")) {
             n += 1;
         }
-        let mut name = if dup { format!("{} copy", src.name) } else { format!("Canvas {n}") };
+        let mut name = if dup {
+            format!("{} copy", src.name)
+        } else {
+            format!("Canvas {n}")
+        };
         while dup && used.contains(&name) {
             name += " copy";
         }
-        let c = if dup { Canvas { name, ..src } } else { Canvas { name, cw: 1920, ch: 1080, walls: vec![wall_default()], cur: 0 } };
+        let c = if dup {
+            Canvas { name, ..src }
+        } else {
+            Canvas {
+                name,
+                cw: 1920,
+                ch: 1080,
+                walls: vec![wall_default()],
+                cur: 0,
+            }
+        };
         self.cvs.push(c);
         self.ac = self.cvs.len() - 1;
     }
@@ -221,7 +308,12 @@ impl Project {
         let mut g: Vec<(i64, i64)> = w
             .get("gone")
             .and_then(|v| v.as_array())
-            .map(|a| a.iter().filter_map(|x| Some((x.get(0)?.as_f64()? as i64, x.get(1)?.as_f64()? as i64))).filter(|&(x, y)| x >= 0 && y >= 0 && x < cols && y < rows).collect())
+            .map(|a| {
+                a.iter()
+                    .filter_map(|x| Some((x.get(0)?.as_f64()? as i64, x.get(1)?.as_f64()? as i64)))
+                    .filter(|&(x, y)| x >= 0 && y >= 0 && x < cols && y < rows)
+                    .collect()
+            })
             .unwrap_or_default();
         let has = g.contains(&(c, r));
         if out && !has {

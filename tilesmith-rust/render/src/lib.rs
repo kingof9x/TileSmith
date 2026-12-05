@@ -6,11 +6,11 @@ use tilesmith_core::eng::{pieces, W};
 use tilesmith_core::project::Canvas;
 use tiny_skia::{Color, FillRule, Paint, PathBuilder, Pixmap, Rect, Stroke, Transform};
 
+pub mod binder;
 mod cid;
 pub mod img;
-mod overlay;
-pub mod binder;
 pub mod layers;
+mod overlay;
 pub mod pdf;
 pub mod sig;
 pub mod text;
@@ -31,7 +31,168 @@ pub fn render(c: &Canvas, s: &Map<String, Value>, cc: usize) -> Pixmap {
 
 /// render() at clock t (seconds), for the patterns that move (T in today's app)
 pub fn render_at(c: &Canvas, s: &Map<String, Value>, cc: usize, t: f64) -> Pixmap {
-    render_layers_at(c, s, cc, 0xff, None, t)
+    render_layers_at(c, s, cc, 0xff, None, t, &[])
+}
+
+/// does wall m's picture change with time (moving, stepping or scrolling pattern)
+pub fn moves(m: &Map<String, Value>) -> bool {
+    matches!(
+        m.get("pat").and_then(|v| v.as_str()).unwrap_or(""),
+        "sweep" | "cycle" | "tileshade-cycle"
+    ) || img::scrolls(m)
+}
+
+/// a canvas being animated: everything that does not move is drawn once, and each frame only redraws the moving
+/// walls' patterns inside their own rectangles (the layer cache of today's app)
+pub struct Anim {
+    /// the whole canvas as last drawn
+    pub frame: Pixmap,
+    walls: Vec<AnimWall>,
+}
+
+struct AnimWall {
+    i: usize,
+    x: i32,
+    y: i32,
+    /// what is under the wall's pattern (background, other walls) and what goes over it (borders, labels, paths)
+    under: Pixmap,
+    over: Pixmap,
+    mask: tiny_skia::Mask,
+}
+
+fn crop(src: &Pixmap, x: i32, y: i32, w: u32, h: u32) -> Option<Pixmap> {
+    let mut o = Pixmap::new(w, h)?;
+    o.draw_pixmap(
+        -x,
+        -y,
+        src.as_ref(),
+        &tiny_skia::PixmapPaint::default(),
+        Transform::identity(),
+        None,
+    );
+    Some(o)
+}
+
+impl Anim {
+    /// draws canvas cc at clock t and keeps what the next frames need; None when nothing on it moves
+    pub fn new(c: &Canvas, s: &Map<String, Value>, cc: usize, t: f64) -> Option<Anim> {
+        let mv: Vec<usize> = c
+            .walls
+            .iter()
+            .enumerate()
+            .filter(|(_, w)| moves(w))
+            .map(|(i, _)| i)
+            .collect();
+        if mv.is_empty() {
+            return None;
+        }
+        let under = render_layers_at(c, s, cc, L_BG | L_PAT, None, t, &mv);
+        let over = render_layers_at(c, s, cc, L_GRID | L_LAB | L_DATA | L_POW, None, t, &[]);
+        let mut walls = vec![];
+        for &i in &mv {
+            let w = &c.walls[i];
+            let Some(mask) = wall_mask(&pieces(&W::of(w))) else {
+                continue;
+            };
+            let (x, y) = (num(w, "ox") as i32, num(w, "oy") as i32);
+            let (Some(u), Some(o)) = (
+                crop(&under, x, y, mask.width(), mask.height()),
+                crop(&over, x, y, mask.width(), mask.height()),
+            ) else {
+                continue;
+            };
+            walls.push(AnimWall {
+                i,
+                x,
+                y,
+                under: u,
+                over: o,
+                mask,
+            });
+        }
+        let mut frame = under;
+        frame.draw_pixmap(
+            0,
+            0,
+            over.as_ref(),
+            &tiny_skia::PixmapPaint::default(),
+            Transform::identity(),
+            None,
+        );
+        let mut a = Anim { frame, walls };
+        a.step(c, s, t);
+        Some(a)
+    }
+
+    /// redraws the moving walls at clock t
+    pub fn step(&mut self, c: &Canvas, s: &Map<String, Value>, t: f64) {
+        let cids = if c
+            .walls
+            .iter()
+            .any(|w| w.get("pat").and_then(|v| v.as_str()) == Some("cabinet IDs"))
+        {
+            tilesmith_core::wiring::cab_ids(s, &c.walls)
+        } else {
+            vec![]
+        };
+        // plain loops: tiny-skia's draw_pixmap goes through its general pipeline, several times slower for this
+        for aw in &self.walls {
+            let Some(w) = c.walls.get(aw.i) else { continue };
+            let ctx = Ctx {
+                s,
+                cids: cids.get(aw.i).map(|v| v.as_slice()).unwrap_or(&[]),
+            };
+            let (ww, wh) = (aw.mask.width(), aw.mask.height());
+            let Some(mut q) = Pixmap::new(ww, wh) else {
+                continue;
+            };
+            let pat = w.get("pat").and_then(|v| v.as_str()).unwrap_or("tileshade");
+            img::pat(&mut q, &ctx, w, pat, ww as f64, wh as f64, t);
+            let (fw, fh) = (self.frame.width() as i32, self.frame.height() as i32);
+            let (m, u, o, pq) = (aw.mask.data(), aw.under.data(), aw.over.data(), q.data());
+            let fd = self.frame.data_mut();
+            for y in 0..wh as i32 {
+                let fy = aw.y + y;
+                if fy < 0 || fy >= fh {
+                    continue;
+                }
+                for x in 0..ww as i32 {
+                    let fx = aw.x + x;
+                    if fx < 0 || fx >= fw {
+                        continue;
+                    }
+                    let k = (y * ww as i32 + x) as usize;
+                    let b = k * 4;
+                    // the pattern through the tile mask (coverage m) over what is under the wall
+                    let a = m[k] as u32;
+                    let oa = o[b + 3] as u32;
+                    let d = ((fy * fw + fx) * 4) as usize;
+                    // most pixels: a whole tile with nothing over it, or opaque overlay
+                    if oa == 255 {
+                        fd[d..d + 4].copy_from_slice(&o[b..b + 4]);
+                        continue;
+                    }
+                    if oa == 0 && (a == 255 || a == 0) {
+                        fd[d..d + 4].copy_from_slice(if a == 255 {
+                            &pq[b..b + 4]
+                        } else {
+                            &u[b..b + 4]
+                        });
+                        continue;
+                    }
+                    let mut px = [0u32; 4];
+                    for j in 0..4 {
+                        px[j] = (pq[b + j] as u32 * a + u[b + j] as u32 * (255 - a) + 127) / 255;
+                    }
+                    // the overlays on top (premultiplied source-over)
+                    for j in 0..4 {
+                        fd[d + j] =
+                            (o[b + j] as u32 + (px[j] * (255 - oa) + 127) / 255).min(255) as u8;
+                    }
+                }
+            }
+        }
+    }
 }
 
 /// what makes the canvas move: 0 nothing, 1 a pattern that steps (redraw when `step_key` changes), 2 every frame
@@ -61,7 +222,11 @@ pub fn step_key(c: &Canvas, t: f64) -> i64 {
                 let u = t / 2.5;
                 let fr = u - u.floor();
                 // during the slide every frame is new
-                let f = if fr > 1.0 - 1.5 / 2.5 { (t * 60.0).floor() as i64 } else { u.floor() as i64 * 100_000 };
+                let f = if fr > 1.0 - 1.5 / 2.5 {
+                    (t * 60.0).floor() as i64
+                } else {
+                    u.floor() as i64 * 100_000
+                };
                 k = k.wrapping_mul(31).wrapping_add(f);
             }
             _ => {}
@@ -80,11 +245,26 @@ pub const L_POW: u8 = 32;
 
 /// render() drawing only the layers in `bits` (on a transparent picture unless the background is one), and only wall
 /// `only` when given
-pub fn render_layers(c: &Canvas, s: &Map<String, Value>, cc: usize, bits: u8, only: Option<usize>) -> Pixmap {
-    render_layers_at(c, s, cc, bits, only, 0.0)
+pub fn render_layers(
+    c: &Canvas,
+    s: &Map<String, Value>,
+    cc: usize,
+    bits: u8,
+    only: Option<usize>,
+) -> Pixmap {
+    render_layers_at(c, s, cc, bits, only, 0.0, &[])
 }
 
-fn render_layers_at(c: &Canvas, s: &Map<String, Value>, cc: usize, bits: u8, only: Option<usize>, t: f64) -> Pixmap {
+/// `skip`: walls whose pattern is left out
+fn render_layers_at(
+    c: &Canvas,
+    s: &Map<String, Value>,
+    cc: usize,
+    bits: u8,
+    only: Option<usize>,
+    t: f64,
+    skip: &[usize],
+) -> Pixmap {
     use tilesmith_core::{power, wiring};
     let mut pm = Pixmap::new(c.cw.max(1) as u32, c.ch.max(1) as u32).expect("canvas size");
     if bits & L_BG != 0 {
@@ -92,22 +272,50 @@ fn render_layers_at(c: &Canvas, s: &Map<String, Value>, cc: usize, bits: u8, onl
     }
     let _keep = overlay::LYR.with(|l| l.replace(bits));
     let flag = |k: &str| s.get(k).and_then(|v| v.as_bool()).unwrap_or(false);
-    let plan = if flag("showData") && wiring::proc_on(s) { wiring::port_plan(s, &c.walls) } else { vec![] };
-    let ppl = if flag("showPow") && power::pd_on(s) { Some(power::power_plan(s, &c.walls, cc)) } else { None };
-    let cids = if c.walls.iter().any(|w| w.get("pat").and_then(|v| v.as_str()) == Some("cabinet IDs")) { wiring::cab_ids(s, &c.walls) } else { vec![] };
+    let plan = if flag("showData") && wiring::proc_on(s) {
+        wiring::port_plan(s, &c.walls)
+    } else {
+        vec![]
+    };
+    let ppl = if flag("showPow") && power::pd_on(s) {
+        Some(power::power_plan(s, &c.walls, cc))
+    } else {
+        None
+    };
+    let cids = if c
+        .walls
+        .iter()
+        .any(|w| w.get("pat").and_then(|v| v.as_str()) == Some("cabinet IDs"))
+    {
+        wiring::cab_ids(s, &c.walls)
+    } else {
+        vec![]
+    };
     let multi = c.walls.len() > 1;
     for (i, w) in c.walls.iter().enumerate() {
         if only.is_some_and(|o| o != i) {
             continue;
         }
-        let ctx = Ctx { s, cids: cids.get(i).map(|v| v.as_slice()).unwrap_or(&[]) };
+        let ctx = Ctx {
+            s,
+            cids: cids.get(i).map(|v| v.as_slice()).unwrap_or(&[]),
+        };
         let pc = pieces(&W::of(w));
         let Some(mask) = wall_mask(&pc) else { continue };
-        if bits & L_PAT != 0 {
+        if bits & L_PAT != 0 && !skip.contains(&i) {
             wall(&mut pm, &ctx, w, &mask, t);
         }
         overlay::borders_labels(&mut pm, s, w, &pc, i, multi, &mask, img::scrolls(w));
-        overlay::paths(&mut pm, s, w, &pc, plan.get(i).map(|v| v.as_slice()).unwrap_or(&[]), ppl.as_ref(), i, cc);
+        overlay::paths(
+            &mut pm,
+            s,
+            w,
+            &pc,
+            plan.get(i).map(|v| v.as_slice()).unwrap_or(&[]),
+            ppl.as_ref(),
+            i,
+            cc,
+        );
     }
     overlay::LYR.with(|l| l.set(0xff));
     pm
@@ -120,7 +328,11 @@ fn num(m: &Map<String, Value>, k: &str) -> f64 {
 pub fn rgb(hex: &str) -> Color {
     let h = hex.trim_start_matches('#');
     let n = u32::from_str_radix(h, 16).unwrap_or(0);
-    let (r, g, b) = if h.len() == 3 { (((n >> 8) & 15) * 17, ((n >> 4) & 15) * 17, (n & 15) * 17) } else { ((n >> 16) & 255, (n >> 8) & 255, n & 255) };
+    let (r, g, b) = if h.len() == 3 {
+        (((n >> 8) & 15) * 17, ((n >> 4) & 15) * 17, (n & 15) * 17)
+    } else {
+        ((n >> 16) & 255, (n >> 8) & 255, n & 255)
+    };
     Color::from_rgba8(r as u8, g as u8, b as u8, 255)
 }
 
@@ -165,11 +377,20 @@ fn wall(pm: &mut Pixmap, ctx: &Ctx, m: &Map<String, Value>, mask: &tiny_skia::Ma
     let (ox, oy) = (num(m, "ox"), num(m, "oy"));
     let (ww, wh) = (mask.width() as f64, mask.height() as f64);
     // draw the pattern into its own picture, then copy it onto the canvas through a mask of the wall's tiles
-    let Some(mut q) = Pixmap::new(mask.width(), mask.height()) else { return };
+    let Some(mut q) = Pixmap::new(mask.width(), mask.height()) else {
+        return;
+    };
     let pat = m.get("pat").and_then(|v| v.as_str()).unwrap_or("tileshade");
     img::pat(&mut q, ctx, m, pat, ww, wh, t);
     q.apply_mask(mask);
-    pm.draw_pixmap(ox as i32, oy as i32, q.as_ref(), &tiny_skia::PixmapPaint::default(), Transform::identity(), None);
+    pm.draw_pixmap(
+        ox as i32,
+        oy as i32,
+        q.as_ref(),
+        &tiny_skia::PixmapPaint::default(),
+        Transform::identity(),
+        None,
+    );
 }
 
 /// patRaw(): the generated patterns. Not every pattern is ported yet: the rest draw black.
@@ -189,11 +410,17 @@ pub fn pattern_at(c: &mut Pixmap, m: &Map<String, Value>, p: &str, w: f64, h: f6
     };
     match p {
         "sweep" => {
-            let stops = (0..=6).map(|i| stop(i as f64 / 6.0, hsl((i as f64 * 60.0 + t * 60.0) % 360.0))).collect();
+            let stops = (0..=6)
+                .map(|i| stop(i as f64 / 6.0, hsl((i as f64 * 60.0 + t * 60.0) % 360.0)))
+                .collect();
             if let Some(g) = lin((0.0, 0.0), (w, 0.0), stops) {
                 whole(c, g);
             }
-            let v = vec![stop(0.0, Color::from_rgba(1.0, 1.0, 1.0, 0.7).unwrap()), stop(0.5, Color::from_rgba(1.0, 1.0, 1.0, 0.0).unwrap()), stop(1.0, Color::from_rgba(0.0, 0.0, 0.0, 0.6).unwrap())];
+            let v = vec![
+                stop(0.0, Color::from_rgba(1.0, 1.0, 1.0, 0.7).unwrap()),
+                stop(0.5, Color::from_rgba(1.0, 1.0, 1.0, 0.0).unwrap()),
+                stop(1.0, Color::from_rgba(0.0, 0.0, 0.0, 0.6).unwrap()),
+            ];
             if let Some(g) = lin((0.0, 0.0), (0.0, h), v) {
                 whole(c, g);
             }
@@ -205,7 +432,8 @@ pub fn pattern_at(c: &mut Pixmap, m: &Map<String, Value>, p: &str, w: f64, h: f6
             for y in 0..ph {
                 for x in 0..pw {
                     if (x + y) % 2 == 0 {
-                        px[y * pw + x] = tiny_skia::PremultipliedColorU8::from_rgba(255, 255, 255, 255).unwrap();
+                        px[y * pw + x] =
+                            tiny_skia::PremultipliedColorU8::from_rgba(255, 255, 255, 255).unwrap();
                     }
                 }
             }
@@ -218,7 +446,12 @@ pub fn pattern_at(c: &mut Pixmap, m: &Map<String, Value>, p: &str, w: f64, h: f6
             for (a, b) in [(0.12, 0.18), (0.88, 0.18), (0.12, 0.82), (0.88, 0.82)] {
                 pb.push_circle((w * a) as f32, (h * b) as f32, (m_ * 0.12) as f32);
             }
-            for (x0, y0, x1, y1) in [(0.0, h / 2.0, w, h / 2.0), (w / 2.0, 0.0, w / 2.0, h), (0.0, 0.0, w, h), (w, 0.0, 0.0, h)] {
+            for (x0, y0, x1, y1) in [
+                (0.0, h / 2.0, w, h / 2.0),
+                (w / 2.0, 0.0, w / 2.0, h),
+                (0.0, 0.0, w, h),
+                (w, 0.0, 0.0, h),
+            ] {
                 pb.move_to(x0 as f32, y0 as f32);
                 pb.line_to(x1 as f32, y1 as f32);
             }
@@ -226,13 +459,29 @@ pub fn pattern_at(c: &mut Pixmap, m: &Map<String, Value>, p: &str, w: f64, h: f6
         }
         "gradH" | "gradV" => {
             let end = if p == "gradH" { (w, 0.0) } else { (0.0, h) };
-            if let Some(g) = lin((0.0, 0.0), end, vec![stop(0.0, Color::BLACK), stop(1.0, Color::WHITE)]) {
+            if let Some(g) = lin(
+                (0.0, 0.0),
+                end,
+                vec![stop(0.0, Color::BLACK), stop(1.0, Color::WHITE)],
+            ) {
                 whole(c, g);
             }
         }
         "rgbramp" => {
             for (i, q) in ["#f00", "#0f0", "#00f", "#fff"].iter().enumerate() {
-                if let (Some(g), Some(r)) = (lin((0.0, 0.0), (w, 0.0), vec![stop(0.0, Color::BLACK), stop(1.0, rgb(q))]), Rect::from_xywh(0.0, (i as f64 * h / 4.0) as f32, w as f32, (h / 4.0 + 1.0) as f32)) {
+                if let (Some(g), Some(r)) = (
+                    lin(
+                        (0.0, 0.0),
+                        (w, 0.0),
+                        vec![stop(0.0, Color::BLACK), stop(1.0, rgb(q))],
+                    ),
+                    Rect::from_xywh(
+                        0.0,
+                        (i as f64 * h / 4.0) as f32,
+                        w as f32,
+                        (h / 4.0 + 1.0) as f32,
+                    ),
+                ) {
                     let mut pt = Paint::default();
                     pt.shader = g;
                     c.fill_rect(r, &pt, id, None);
@@ -255,19 +504,46 @@ pub fn pattern_at(c: &mut Pixmap, m: &Map<String, Value>, p: &str, w: f64, h: f6
             stroke(c, pb, 1.0, Color::WHITE);
         }
         "cycle" => {
-            let cs = ["#f00", "#0f0", "#00f", "#fff", "#000", "#ff0", "#0ff", "#f0f"];
-            fill_rect(c, 0.0, 0.0, w, h, rgb(cs[((t / 1.5).floor() as usize) % 8]), id);
+            let cs = [
+                "#f00", "#0f0", "#00f", "#fff", "#000", "#ff0", "#0ff", "#f0f",
+            ];
+            fill_rect(
+                c,
+                0.0,
+                0.0,
+                w,
+                h,
+                rgb(cs[((t / 1.5).floor() as usize) % 8]),
+                id,
+            );
         }
         "tileshade-cycle" => tileshade_at(c, m, false, true, w, h, t),
         "ramp" => {
             for i in 0..16 {
                 let g = (i as f64 * 255.0 / 15.0).round() as u8;
-                fill_rect(c, i as f64 * w / 16.0, 0.0, w / 16.0 + 1.0, h, Color::from_rgba8(g, g, g, 255), id);
+                fill_rect(
+                    c,
+                    i as f64 * w / 16.0,
+                    0.0,
+                    w / 16.0 + 1.0,
+                    h,
+                    Color::from_rgba8(g, g, g, 255),
+                    id,
+                );
             }
         }
-        "tileshade" | "tileshade-clean" => tileshade_at(c, m, p == "tileshade-clean", false, w, h, t),
+        "tileshade" | "tileshade-clean" => {
+            tileshade_at(c, m, p == "tileshade-clean", false, w, h, t)
+        }
         "white" | "red" | "green" | "blue" | "black" | "gray50" => {
-            let col = match p { "white" => "#fff", "red" => "#f00", "green" => "#0f0", "blue" => "#00f", "black" => "#000", _ => "#808080" };
+            let col = match p {
+                "white" => "#fff",
+                "red" => "#f00",
+                "green" => "#0f0",
+                "blue" => "#00f",
+                "black" => "#000",
+                _ => "#808080",
+            };
             fill_rect(c, 0.0, 0.0, w, h, rgb(col), id);
         }
         _ => fill_rect(c, 0.0, 0.0, w, h, Color::BLACK, id),
@@ -276,19 +552,38 @@ pub fn pattern_at(c: &mut Pixmap, m: &Map<String, Value>, p: &str, w: f64, h: f6
 
 /// the tile-shade pattern: tiles in the wall's shade and the shade mixed half way to white, a cross and a circle,
 /// the wall name and size in the middle and the footer line
-fn tileshade_at(c: &mut Pixmap, m: &Map<String, Value>, clean: bool, cyc: bool, w: f64, h: f64, t: f64) {
+fn tileshade_at(
+    c: &mut Pixmap,
+    m: &Map<String, Value>,
+    clean: bool,
+    cyc: bool,
+    w: f64,
+    h: f64,
+    t: f64,
+) {
     let id = Transform::identity();
     let wl = W::of(m);
-    let shade = m.get("shadeC").and_then(|v| v.as_str()).unwrap_or("#3f8080");
+    let shade = m
+        .get("shadeC")
+        .and_then(|v| v.as_str())
+        .unwrap_or("#3f8080");
     let (tw, th) = (wl.tw as f64, wl.th as f64);
     // wOff: a half-tile layout's offset inside its grid
     let pc = pieces(&wl);
-    let (gx, gy) = if pc.lay { (pc.x0 as f64, pc.y0 as f64) } else { (0.0, 0.0) };
+    let (gx, gy) = if pc.lay {
+        (pc.x0 as f64, pc.y0 as f64)
+    } else {
+        (0.0, 0.0)
+    };
     // tileshade-cycle: each step lasts TC_STEP s; for the last TC_SLIDE s the next colour slides in from the left
     let (u, sl) = (t / TC_STEP, TC_SLIDE / TC_STEP);
     let k = u.floor() as i64;
     let fr = u - k as f64;
-    let ep = if fr > 1.0 - sl { (fr - 1.0 + sl) / sl } else { 0.0 };
+    let ep = if fr > 1.0 - sl {
+        (fr - 1.0 + sl) / sl
+    } else {
+        0.0
+    };
     let sp = ep * ep * (3.0 - 2.0 * ep);
     for r in 0..wl.rows {
         for q in 0..wl.cols {
@@ -297,7 +592,11 @@ fn tileshade_at(c: &mut Pixmap, m: &Map<String, Value>, clean: bool, cyc: bool, 
                 tcyc_tile(c, (q + 2 * r) as i64 + k, x, y, tw, th, sp);
                 continue;
             }
-            let col = if (q + r) % 2 != 0 { mix_w(shade, 0.5) } else { rgb(shade) };
+            let col = if (q + r) % 2 != 0 {
+                mix_w(shade, 0.5)
+            } else {
+                rgb(shade)
+            };
             fill_rect(c, x, y, tw, th, col, id);
         }
     }
@@ -311,15 +610,41 @@ fn tileshade_at(c: &mut Pixmap, m: &Map<String, Value>, clean: bool, cyc: bool, 
     if let Some(path) = pb.finish() {
         // a dark edge keeps the lines visible on the white tiles of the cycle pattern
         if cyc {
-            c.stroke_path(&path, &paint(Color::BLACK), &Stroke { width: (lw * 2.6) as f32, ..Default::default() }, id, None);
+            c.stroke_path(
+                &path,
+                &paint(Color::BLACK),
+                &Stroke {
+                    width: (lw * 2.6) as f32,
+                    ..Default::default()
+                },
+                id,
+                None,
+            );
         }
-        c.stroke_path(&path, &paint(Color::WHITE), &Stroke { width: lw as f32, ..Default::default() }, id, None);
+        c.stroke_path(
+            &path,
+            &paint(Color::WHITE),
+            &Stroke {
+                width: lw as f32,
+                ..Default::default()
+            },
+            id,
+            None,
+        );
     }
     let name = m.get("name").and_then(|v| v.as_str()).unwrap_or("LED Wall");
     if !clean {
         for b in shade_boxes(m, w, h) {
             fill_rect(c, b.x, b.y, b.w, b.h, b.bg, id);
-            text::draw(c, &b.t, b.x + b.w / 2.0, b.y + b.h / 2.0, b.fs, b.fg, text::Align::Center);
+            text::draw(
+                c,
+                &b.t,
+                b.x + b.w / 2.0,
+                b.y + b.h / 2.0,
+                b.fs,
+                b.fg,
+                text::Align::Center,
+            );
         }
     }
     footer(c, m, name, w, h);
@@ -341,13 +666,35 @@ pub struct TBox {
 pub fn shade_boxes(m: &Map<String, Value>, w: f64, h: f64) -> Vec<TBox> {
     let name = m.get("name").and_then(|v| v.as_str()).unwrap_or("LED Wall");
     let f = 12f64.max((h / 22.0).min(w / 30.0));
-    [(name.to_string(), h / 2.0 - f * 0.65, Color::from_rgba8(235, 240, 240, 235), Color::from_rgba8(17, 17, 17, 255)), (format!("W {} X H {}", w as i64, h as i64), h / 2.0 + f * 0.6, Color::from_rgba8(17, 17, 17, 255), Color::WHITE)]
-        .into_iter()
-        .map(|(t, y, bg, fg)| {
-            let tw_ = text::width(&t, f) + f * 0.5;
-            TBox { t, x: w / 2.0 - tw_ / 2.0, y: y - f * 0.6, w: tw_, h: f * 1.2, bg, fg, fs: f }
-        })
-        .collect()
+    [
+        (
+            name.to_string(),
+            h / 2.0 - f * 0.65,
+            Color::from_rgba8(235, 240, 240, 235),
+            Color::from_rgba8(17, 17, 17, 255),
+        ),
+        (
+            format!("W {} X H {}", w as i64, h as i64),
+            h / 2.0 + f * 0.6,
+            Color::from_rgba8(17, 17, 17, 255),
+            Color::WHITE,
+        ),
+    ]
+    .into_iter()
+    .map(|(t, y, bg, fg)| {
+        let tw_ = text::width(&t, f) + f * 0.5;
+        TBox {
+            t,
+            x: w / 2.0 - tw_ / 2.0,
+            y: y - f * 0.6,
+            w: tw_,
+            h: f * 1.2,
+            bg,
+            fg,
+            fs: f,
+        }
+    })
+    .collect()
 }
 
 /// footer size: grows with the wall but never taller than about a tenth of a tile (footFs, footPad)
@@ -380,13 +727,32 @@ fn stop(p: f64, c: Color) -> tiny_skia::GradientStop {
     tiny_skia::GradientStop::new(p as f32, c)
 }
 
-fn lin(a: (f64, f64), b: (f64, f64), stops: Vec<tiny_skia::GradientStop>) -> Option<tiny_skia::Shader<'static>> {
-    tiny_skia::LinearGradient::new(tiny_skia::Point::from_xy(a.0 as f32, a.1 as f32), tiny_skia::Point::from_xy(b.0 as f32, b.1 as f32), stops, tiny_skia::SpreadMode::Pad, Transform::identity())
+fn lin(
+    a: (f64, f64),
+    b: (f64, f64),
+    stops: Vec<tiny_skia::GradientStop>,
+) -> Option<tiny_skia::Shader<'static>> {
+    tiny_skia::LinearGradient::new(
+        tiny_skia::Point::from_xy(a.0 as f32, a.1 as f32),
+        tiny_skia::Point::from_xy(b.0 as f32, b.1 as f32),
+        stops,
+        tiny_skia::SpreadMode::Pad,
+        Transform::identity(),
+    )
 }
 
 fn stroke(c: &mut Pixmap, pb: PathBuilder, width: f64, col: Color) {
     if let Some(path) = pb.finish() {
-        c.stroke_path(&path, &paint(col), &Stroke { width: width as f32, ..Default::default() }, Transform::identity(), None);
+        c.stroke_path(
+            &path,
+            &paint(col),
+            &Stroke {
+                width: width as f32,
+                ..Default::default()
+            },
+            Transform::identity(),
+            None,
+        );
     }
 }
 
@@ -428,6 +794,22 @@ pub(crate) fn footer(c: &mut Pixmap, m: &Map<String, Value>, name: &str, w: f64,
     let pad = 2f64.max((h / 300.0).min(th * 0.02));
     let tw_ = text::width(&ft, fs) + fs * 0.5;
     let y = h - fs * 0.6 - pad;
-    fill_rect(c, w / 2.0 - tw_ / 2.0, y - fs * 0.6, tw_, fs * 1.2, Color::from_rgba8(235, 240, 240, 235), Transform::identity());
-    text::draw(c, &ft, w / 2.0, y, fs, Color::from_rgba8(17, 17, 17, 255), text::Align::Center);
+    fill_rect(
+        c,
+        w / 2.0 - tw_ / 2.0,
+        y - fs * 0.6,
+        tw_,
+        fs * 1.2,
+        Color::from_rgba8(235, 240, 240, 235),
+        Transform::identity(),
+    );
+    text::draw(
+        c,
+        &ft,
+        w / 2.0,
+        y,
+        fs,
+        Color::from_rgba8(17, 17, 17, 255),
+        text::Align::Center,
+    );
 }

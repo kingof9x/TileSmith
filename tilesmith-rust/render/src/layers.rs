@@ -3,13 +3,20 @@
 //! Here every layer is a picture, in the SVG too.
 use crate::{render_layers, L_BG, L_DATA, L_GRID, L_LAB, L_PAT, L_POW};
 use base64::Engine;
-use tiny_skia::{Pixmap, PixmapPaint, Transform};
 use tilesmith_core::power::pd_on;
 use tilesmith_core::wiring::proc_on;
 use tilesmith_core::Project;
+use tiny_skia::{Pixmap, PixmapPaint, Transform};
 
 /// LYRS: key, name, bit; bottom to top
-pub const LYRS: [(&str, &str, u8); 6] = [("bg", "Background", L_BG), ("pat", "Test pattern", L_PAT), ("grid", "Tile grid", L_GRID), ("lab", "Tile labels", L_LAB), ("data", "Data paths", L_DATA), ("pow", "Power paths", L_POW)];
+pub const LYRS: [(&str, &str, u8); 6] = [
+    ("bg", "Background", L_BG),
+    ("pat", "Test pattern", L_PAT),
+    ("grid", "Tile grid", L_GRID),
+    ("lab", "Tile labels", L_LAB),
+    ("data", "Data paths", L_DATA),
+    ("pow", "Power paths", L_POW),
+];
 
 fn is_shade(p: &str) -> bool {
     p.starts_with("tileshade")
@@ -21,7 +28,17 @@ pub fn lyr_avail(p: &Project) -> Vec<&'static str> {
     let s = &p.s;
     LYRS.iter()
         .filter(|(k, _, _)| match *k {
-            "lab" => p.get_b("ids") || p.get_b("addr") || p.get_b("mm") || p.get_b("tpos") || p.canvas().walls.iter().any(|w| w.get("pat").and_then(|v| v.as_str()).is_some_and(|x| is_shade(x) && x != "tileshade-clean")),
+            "lab" => {
+                p.get_b("ids")
+                    || p.get_b("addr")
+                    || p.get_b("mm")
+                    || p.get_b("tpos")
+                    || p.canvas().walls.iter().any(|w| {
+                        w.get("pat")
+                            .and_then(|v| v.as_str())
+                            .is_some_and(|x| is_shade(x) && x != "tileshade-clean")
+                    })
+            }
             "data" => p.get_b("showData") && proc_on(s),
             "pow" => p.get_b("showPow") && pd_on(s),
             _ => true,
@@ -61,11 +78,19 @@ fn lyr_tree(p: &Project, ci: usize, keys: &[&'static str], grp: &str) -> Vec<L> 
     let mut l = vec![];
     if grp == "B" && !walls.is_empty() {
         for &i in &ws {
-            l.push(L::Folder(wn(i), ks.iter().map(|k| L::Leaf(lyr_name(k).into(), k, Some(i))).collect()));
+            l.push(L::Folder(
+                wn(i),
+                ks.iter()
+                    .map(|k| L::Leaf(lyr_name(k).into(), k, Some(i)))
+                    .collect(),
+            ));
         }
     } else if grp == "C" && !walls.is_empty() {
         for k in &ks {
-            l.push(L::Folder(lyr_name(k).into(), ws.iter().map(|&i| L::Leaf(wn(i), k, Some(i))).collect()));
+            l.push(L::Folder(
+                lyr_name(k).into(),
+                ws.iter().map(|&i| L::Leaf(wn(i), k, Some(i))).collect(),
+            ));
         }
     } else {
         for k in &ks {
@@ -84,7 +109,9 @@ fn draw(p: &Project, ci: usize, k: &str, wi: Option<usize>) -> Pixmap {
 }
 
 fn x(t: &str) -> String {
-    t.replace('&', "&amp;").replace('<', "&lt;").replace('"', "&quot;")
+    t.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('"', "&quot;")
 }
 
 /// lyrSVG(): one Inkscape layer per chosen layer, each an embedded PNG
@@ -104,7 +131,10 @@ pub fn lyr_svg(p: &Project, ci: usize, keys: &[&'static str], grp: &str) -> Vec<
                 run = true;
             }
         }
-        if b.chars().next().is_some_and(|c| !(c.is_ascii_alphabetic() || c == '_')) {
+        if b.chars()
+            .next()
+            .is_some_and(|c| !(c.is_ascii_alphabetic() || c == '_'))
+        {
             b.insert(0, '_');
         }
         if b.is_empty() {
@@ -118,18 +148,42 @@ pub fn lyr_svg(p: &Project, ci: usize, keys: &[&'static str], grp: &str) -> Vec<
         ids.push(o.clone());
         o
     };
-    fn lay(p: &Project, ci: usize, l: &L, w: i64, h: i64, lid: &mut dyn FnMut(&str) -> String) -> String {
+    fn lay(
+        p: &Project,
+        ci: usize,
+        l: &L,
+        w: i64,
+        h: i64,
+        lid: &mut dyn FnMut(&str) -> String,
+    ) -> String {
         let (n, body) = match l {
-            L::Folder(n, kids) => (n, kids.iter().rev().map(|k| lay(p, ci, k, w, h, lid)).collect::<Vec<_>>().join("\n")),
+            L::Folder(n, kids) => (
+                n,
+                kids.iter()
+                    .rev()
+                    .map(|k| lay(p, ci, k, w, h, lid))
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+            ),
             L::Leaf(n, k, wi) => {
                 let png = draw(p, ci, k, *wi).encode_png().unwrap_or_default();
-                (n, format!(r#"<image x="0" y="0" width="{w}" height="{h}" href="data:image/png;base64,{}"/>"#, base64::engine::general_purpose::STANDARD.encode(png)))
+                (
+                    n,
+                    format!(
+                        r#"<image x="0" y="0" width="{w}" height="{h}" href="data:image/png;base64,{}"/>"#,
+                        base64::engine::general_purpose::STANDARD.encode(png)
+                    ),
+                )
             }
         };
         format!("<g id=\"{}\" inkscape:groupmode=\"layer\" inkscape:label=\"{}\" data-name=\"{}\">\n{body}\n</g>", lid(n), x(n), x(n))
     }
     let tree = lyr_tree(p, ci, keys, grp);
-    let body: Vec<String> = tree.iter().rev().map(|l| lay(p, ci, l, w, h, &mut lid)).collect();
+    let body: Vec<String> = tree
+        .iter()
+        .rev()
+        .map(|l| lay(p, ci, l, w, h, &mut lid))
+        .collect();
     format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" width=\"{w}\" height=\"{h}\" viewBox=\"0 0 {w} {h}\">\n<title>TileSmith pixel map</title>\n{}\n</svg>\n",
         body.join("\n")
@@ -189,7 +243,13 @@ pub fn lyr_psd(p: &Project, ci: usize, keys: &[&'static str], grp: &str) -> Vec<
     let mut comp = Pixmap::new(w as u32, h as u32).unwrap();
     // records: name, folder section (0 none, 1 open folder, 3 divider), picture
     let mut recs: Vec<(String, u32, Option<Pixmap>)> = vec![];
-    fn walk(p: &Project, ci: usize, ls: &[L], comp: &mut Pixmap, recs: &mut Vec<(String, u32, Option<Pixmap>)>) {
+    fn walk(
+        p: &Project,
+        ci: usize,
+        ls: &[L],
+        comp: &mut Pixmap,
+        recs: &mut Vec<(String, u32, Option<Pixmap>)>,
+    ) {
         for l in ls.iter().rev() {
             match l {
                 L::Folder(n, kids) => {
@@ -199,7 +259,14 @@ pub fn lyr_psd(p: &Project, ci: usize, keys: &[&'static str], grp: &str) -> Vec<
                 }
                 L::Leaf(n, k, wi) => {
                     let pm = draw(p, ci, k, *wi);
-                    comp.draw_pixmap(0, 0, pm.as_ref(), &PixmapPaint::default(), Transform::identity(), None);
+                    comp.draw_pixmap(
+                        0,
+                        0,
+                        pm.as_ref(),
+                        &PixmapPaint::default(),
+                        Transform::identity(),
+                        None,
+                    );
                     recs.push((n.clone(), 0, Some(pm)));
                 }
             }
@@ -233,7 +300,12 @@ pub fn lyr_psd(p: &Project, ci: usize, keys: &[&'static str], grp: &str) -> Vec<
             if x1 >= 0 {
                 (t, lf, bo, ri) = (y0 as u32, x0 as u32, y1 as u32 + 1, x1 as u32 + 1);
                 let (cw, chh) = ((ri - lf) as usize, (bo - t) as usize);
-                let mut pl = [vec![0u8; cw * chh], vec![0u8; cw * chh], vec![0u8; cw * chh], vec![0u8; cw * chh]];
+                let mut pl = [
+                    vec![0u8; cw * chh],
+                    vec![0u8; cw * chh],
+                    vec![0u8; cw * chh],
+                    vec![0u8; cw * chh],
+                ];
                 for y in 0..chh {
                     for xx in 0..cw {
                         let q = px[(y + t as usize) * w + xx + lf as usize].demultiply();
@@ -244,13 +316,21 @@ pub fn lyr_psd(p: &Project, ci: usize, keys: &[&'static str], grp: &str) -> Vec<
                         pl[3][i] = q.alpha();
                     }
                 }
-                ch = Some(vec![(-1, rle(&pl[3], cw, chh)), (0, rle(&pl[0], cw, chh)), (1, rle(&pl[1], cw, chh)), (2, rle(&pl[2], cw, chh))]);
+                ch = Some(vec![
+                    (-1, rle(&pl[3], cw, chh)),
+                    (0, rle(&pl[0], cw, chh)),
+                    (1, rle(&pl[1], cw, chh)),
+                    (2, rle(&pl[2], cw, chh)),
+                ]);
             }
         }
         let ch = ch.unwrap_or_else(|| [-1, 0, 1, 2].map(|i| (i, vec![0u8, 0])).to_vec());
         // names: a Pascal string in plain ASCII, and the full name in Unicode
         let nm: String = name.chars().take(200).collect();
-        let asc: String = nm.chars().map(|c| if (' '..='~').contains(&c) { c } else { fold(c) }).collect();
+        let asc: String = nm
+            .chars()
+            .map(|c| if (' '..='~').contains(&c) { c } else { fold(c) })
+            .collect();
         let mut ex: Vec<u8> = vec![0; 8];
         ex.push(asc.len() as u8);
         ex.extend(asc.bytes());
@@ -341,17 +421,47 @@ pub fn lyr_psd(p: &Project, ci: usize, keys: &[&'static str], grp: &str) -> Vec<
 
 /// a letter with its accent removed, or ? (the ASCII layer name)
 fn fold(c: char) -> char {
-    const A: [(&str, char); 12] = [("àáâãäå", 'a'), ("ÀÁÂÃÄÅ", 'A'), ("èéêë", 'e'), ("ÈÉÊË", 'E'), ("ìíîï", 'i'), ("ÌÍÎÏ", 'I'), ("òóôõö", 'o'), ("ÒÓÔÕÖ", 'O'), ("ùúûü", 'u'), ("ÙÚÛÜ", 'U'), ("ñ", 'n'), ("ç", 'c')];
-    A.iter().find(|(s, _)| s.contains(c)).map(|x| x.1).unwrap_or('?')
+    const A: [(&str, char); 12] = [
+        ("àáâãäå", 'a'),
+        ("ÀÁÂÃÄÅ", 'A'),
+        ("èéêë", 'e'),
+        ("ÈÉÊË", 'E'),
+        ("ìíîï", 'i'),
+        ("ÌÍÎÏ", 'I'),
+        ("òóôõö", 'o'),
+        ("ÒÓÔÕÖ", 'O'),
+        ("ùúûü", 'u'),
+        ("ÙÚÛÜ", 'U'),
+        ("ñ", 'n'),
+        ("ç", 'c'),
+    ];
+    A.iter()
+        .find(|(s, _)| s.contains(c))
+        .map(|x| x.1)
+        .unwrap_or('?')
 }
 
 /// the chosen layers (available ones not switched off in S.lyrOff), in LYRS order
 pub fn lyr_keys(p: &Project) -> Vec<&'static str> {
-    let off: Vec<String> = p.s.get("lyrOff").and_then(|v| v.as_array()).map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default();
-    lyr_avail(p).into_iter().filter(|k| !off.iter().any(|o| o == k)).collect()
+    let off: Vec<String> =
+        p.s.get("lyrOff")
+            .and_then(|v| v.as_array())
+            .map(|a| {
+                a.iter()
+                    .filter_map(|x| x.as_str().map(String::from))
+                    .collect()
+            })
+            .unwrap_or_default();
+    lyr_avail(p)
+        .into_iter()
+        .filter(|k| !off.iter().any(|o| o == k))
+        .collect()
 }
 
 /// the file name for canvas ci
 pub fn lyr_name_file(p: &Project, ci: usize, fmt: &str) -> String {
-    format!("tilesmith-layers{}.{fmt}", tilesmith_core::export::cv_tag(p, ci))
+    format!(
+        "tilesmith-layers{}.{fmt}",
+        tilesmith_core::export::cv_tag(p, ci)
+    )
 }

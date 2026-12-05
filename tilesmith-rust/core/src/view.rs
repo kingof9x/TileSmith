@@ -29,7 +29,11 @@ thread_local! {
 
 /// pcIdx(): the circuit of wall m that tiles drawn now go onto (index into pman)
 pub fn pc_idx(m: &Map<String, Value>) -> Option<usize> {
-    let n = m.get("pman").and_then(|v| v.as_array()).map(|a| a.len()).unwrap_or(0);
+    let n = m
+        .get("pman")
+        .and_then(|v| v.as_array())
+        .map(|a| a.len())
+        .unwrap_or(0);
     match PC_SEL.with(|c| c.get()) {
         Some(i) if i < n => Some(i),
         _ => n.checked_sub(1),
@@ -50,7 +54,8 @@ pub fn piece_at(m: &Map<String, Value>, pc: &Pieces, x: f64, y: f64) -> Option<(
     }
     if pc.lay {
         let g = pc.g.as_ref()?;
-        let k = ((y + pc.y0 as f64) / g.uh as f64).floor() as i64 * g.uc + ((x + pc.x0 as f64) / g.uw as f64).floor() as i64;
+        let k = ((y + pc.y0 as f64) / g.uh as f64).floor() as i64 * g.uc
+            + ((x + pc.x0 as f64) / g.uw as f64).floor() as i64;
         let i = *pc.um.get(&k)?;
         let p = &pc.list[i];
         return Some(((p.u, p.v), i));
@@ -62,7 +67,11 @@ pub fn piece_at(m: &Map<String, Value>, pc: &Pieces, x: f64, y: f64) -> Option<(
 
 /// a wiring entry as saved: [c, r] on a plain grid, "u,v" on a half-tile layout
 fn el_json(e: El, lay: bool) -> Value {
-    if lay { json!(format!("{},{}", e.0, e.1)) } else { json!([e.0, e.1]) }
+    if lay {
+        json!(format!("{},{}", e.0, e.1))
+    } else {
+        json!([e.0, e.1])
+    }
 }
 
 fn el_key(v: &Value) -> Option<El> {
@@ -81,7 +90,14 @@ fn steps(d: &TileDrag, m: &Map<String, Value>, x: f64, y: f64) -> Vec<(f64, f64)
     let (x0, y0) = d.last.unwrap_or((x, y));
     let q = (ni(m, "tw").min(ni(m, "th")).max(1) as f64) / 4.0;
     let n = (((x - x0).hypot(y - y0)) / q).ceil().max(1.0) as usize;
-    (1..=n).map(|k| (x0 + (x - x0) * k as f64 / n as f64, y0 + (y - y0) * k as f64 / n as f64)).collect()
+    (1..=n)
+        .map(|k| {
+            (
+                x0 + (x - x0) * k as f64 / n as f64,
+                y0 + (y - y0) * k as f64 / n as f64,
+            )
+        })
+        .collect()
 }
 
 impl Project {
@@ -93,7 +109,15 @@ impl Project {
         let c = self.canvas();
         let pl = crate::power::power_plan(&self.s, &c.walls, self.ac);
         let lay = pieces(&W::of(self.wall())).lay;
-        let man: Vec<Value> = pl.walls.get(c.cur).map(|v| v.iter().map(|x| Value::Array(x.tiles.iter().map(|e| el_json(*e, lay)).collect())).collect()).unwrap_or_default();
+        let man: Vec<Value> = pl
+            .walls
+            .get(c.cur)
+            .map(|v| {
+                v.iter()
+                    .map(|x| Value::Array(x.tiles.iter().map(|e| el_json(*e, lay)).collect()))
+                    .collect()
+            })
+            .unwrap_or_default();
         let w = self.wall_mut();
         w.insert("pman".into(), Value::Array(man));
         w.insert("pmode".into(), json!("Manual"));
@@ -181,14 +205,29 @@ impl Project {
             let hit = c.walls.iter().enumerate().find_map(|(j, o)| {
                 let (ow, oh) = wall_size(o);
                 let (ox, oy) = (ni(o, "ox"), ni(o, "oy"));
-                (j != i && x < ox + ow + GAP && ox < x + ww + GAP && y < oy + oh + GAP && oy < y + wh + GAP).then_some((ox, oy, ow, oh))
+                (j != i
+                    && x < ox + ow + GAP
+                    && ox < x + ww + GAP
+                    && y < oy + oh + GAP
+                    && oy < y + wh + GAP)
+                    .then_some((ox, oy, ow, oh))
             });
             let Some((ox, oy, ow, oh)) = hit else { break };
             let (cw, ch) = (c.cw, c.ch);
-            let mut moves: Vec<((i64, i64), i64)> = [(ox - GAP - ww - x, 0), (ox + ow + GAP - x, 0), (0, oy - GAP - wh - y), (0, oy + oh + GAP - y)]
-                .into_iter()
-                .map(|m| (m, i64::from(x + m.0 < 0 || y + m.1 < 0 || x + m.0 + ww > cw || y + m.1 + wh > ch)))
-                .collect();
+            let mut moves: Vec<((i64, i64), i64)> = [
+                (ox - GAP - ww - x, 0),
+                (ox + ow + GAP - x, 0),
+                (0, oy - GAP - wh - y),
+                (0, oy + oh + GAP - y),
+            ]
+            .into_iter()
+            .map(|m| {
+                (
+                    m,
+                    i64::from(x + m.0 < 0 || y + m.1 < 0 || x + m.0 + ww > cw || y + m.1 + wh > ch),
+                )
+            })
+            .collect();
             // JS sorts by |dx + dy| (one of them is always 0)
             moves.sort_by_key(|(m, off)| (*off, (m.0 + m.1).abs()));
             let m = moves[0].0;
@@ -204,12 +243,20 @@ impl Project {
         if pc.lay {
             return self.gone_drag_lay(d, x, y, down);
         }
-        let (ox, oy, tw, th) = (ni(&w, "ox") as f64, ni(&w, "oy") as f64, ni(&w, "tw").max(1) as f64, ni(&w, "th").max(1) as f64);
+        let (ox, oy, tw, th) = (
+            ni(&w, "ox") as f64,
+            ni(&w, "oy") as f64,
+            ni(&w, "tw").max(1) as f64,
+            ni(&w, "th").max(1) as f64,
+        );
         let (cols, rows) = (ni(&w, "cols"), ni(&w, "rows"));
         let mut first = down;
         let mut ch = false;
         for (px, py) in steps(d, &w, x, y) {
-            let (c, r) = (((px - ox) / tw).floor() as i64, ((py - oy) / th).floor() as i64);
+            let (c, r) = (
+                ((px - ox) / tw).floor() as i64,
+                ((py - oy) / th).floor() as i64,
+            );
             if c < 0 || r < 0 || c >= cols || r >= rows {
                 continue;
             }
@@ -232,15 +279,30 @@ impl Project {
     /// wireDrag(): hand wiring: tiles pressed or crossed join the current port (power: circuit) in order; dragging back
     /// over the previous tile takes the last one off. Returns whether anything changed, and a message when a tile
     /// cannot be added.
-    pub fn wire_drag(&mut self, d: &mut TileDrag, x: f64, y: f64, down: bool, power: bool) -> (bool, Option<String>) {
+    pub fn wire_drag(
+        &mut self,
+        d: &mut TileDrag,
+        x: f64,
+        y: f64,
+        down: bool,
+        power: bool,
+    ) -> (bool, Option<String>) {
         let w = self.wall().clone();
         let pc = pieces(&W::of(&w));
-        let (ox, oy, tw, th) = (ni(&w, "ox") as f64, ni(&w, "oy") as f64, ni(&w, "tw").max(1) as f64, ni(&w, "th").max(1) as f64);
+        let (ox, oy, tw, th) = (
+            ni(&w, "ox") as f64,
+            ni(&w, "oy") as f64,
+            ni(&w, "tw").max(1) as f64,
+            ni(&w, "th").max(1) as f64,
+        );
         let (cols, rows) = (ni(&w, "cols"), ni(&w, "rows"));
         let mut how = if down { "down" } else { "move" };
         let (mut ch, mut msg) = (false, None);
         for (px, py) in steps(d, &w, x, y) {
-            let (c, r) = (((px - ox) / tw).floor() as i64, ((py - oy) / th).floor() as i64);
+            let (c, r) = (
+                ((px - ox) / tw).floor() as i64,
+                ((py - oy) / th).floor() as i64,
+            );
             if c < 0 || r < 0 || c >= cols || r >= rows {
                 continue;
             }
@@ -271,18 +333,31 @@ impl Project {
         let wl = W::of(&w);
         let pc = pieces(&wl);
         let key = if power { "pman" } else { "wman" };
-        let mut m: Vec<Value> = w.get(key).and_then(|v| v.as_array()).cloned().unwrap_or_default();
-        let Some((e, i)) = hit else { return (how != "move").then(|| "There is no tile there.".into()) };
+        let mut m: Vec<Value> = w
+            .get(key)
+            .and_then(|v| v.as_array())
+            .cloned()
+            .unwrap_or_default();
+        let Some((e, i)) = hit else {
+            return (how != "move").then(|| "There is no tile there.".into());
+        };
         let put = |p: &mut Project, m: Vec<Value>| {
             p.wall_mut().insert(key.into(), Value::Array(m));
         };
         // power: the circuit a chip picked, else the last
-        let at = if power { pc_idx(&w).unwrap_or(0) } else { m.len().saturating_sub(1) };
+        let at = if power {
+            pc_idx(&w).unwrap_or(0)
+        } else {
+            m.len().saturating_sub(1)
+        };
         if man_chains(&w, &pc, key).iter().any(|ch| ch.contains(&e)) {
             // manWired(): passing over the previous tile while dragging takes the last one off
             let l = m.get_mut(at).and_then(|l| l.as_array_mut());
             let (last, prev) = match &l {
-                Some(l) => (l.last().and_then(el_key), l.len().checked_sub(2).and_then(|k| el_key(&l[k]))),
+                Some(l) => (
+                    l.last().and_then(el_key),
+                    l.len().checked_sub(2).and_then(|k| el_key(&l[k])),
+                ),
                 None => (None, None),
             };
             if how == "move" {
@@ -294,36 +369,77 @@ impl Project {
                 }
                 return None;
             }
-            return (last != Some(e)).then(|| if power { "That tile already has power." } else { "That tile is already wired." }.into());
+            return (last != Some(e)).then(|| {
+                if power {
+                    "That tile already has power."
+                } else {
+                    "That tile is already wired."
+                }
+                .into()
+            });
         }
         let t = if power { tpc_w(&s, &w) } else { tpp(&s, &wl) };
         if t < 1 {
-            return Some(if power { "One tile draws more than a circuit can supply at these settings." } else { "One tile has more pixels than a port can drive at these settings." }.into());
+            return Some(
+                if power {
+                    "One tile draws more than a circuit can supply at these settings."
+                } else {
+                    "One tile has more pixels than a port can drive at these settings."
+                }
+                .into(),
+            );
         }
         if m.is_empty() {
             m.push(json!([]));
         }
         let at = at.min(m.len() - 1);
-        let last: Vec<El> = m.get(at).and_then(|l| l.as_array()).map(|l| l.iter().filter_map(el_key).collect()).unwrap_or_default();
+        let last: Vec<El> = m
+            .get(at)
+            .and_then(|l| l.as_array())
+            .map(|l| l.iter().filter_map(el_key).collect())
+            .unwrap_or_default();
         let p = &pc.list[i];
         if pc.lay || pc.nh > 0 {
             if power {
                 let cw = pw_c(&s, &w).cw;
                 let plink = ni(&w, "plink");
-                let sum: f64 = last.iter().filter_map(|q| pc.of(*q)).map(|x| x.watts).sum::<f64>() + p.watts;
+                let sum: f64 = last
+                    .iter()
+                    .filter_map(|q| pc.of(*q))
+                    .map(|x| x.watts)
+                    .sum::<f64>()
+                    + p.watts;
                 if sum > cw + 1e-6 || (plink > 0 && last.len() as i64 >= plink) {
-                    let lim = if plink > 0 { format!(" or {plink} tiles") } else { String::new() };
+                    let lim = if plink > 0 {
+                        format!(" or {plink} tiles")
+                    } else {
+                        String::new()
+                    };
                     return Some(format!("This circuit is full ({} W{lim}). Click New circuit to start the next one.", crate::fmt::sep(cw.round() as i64)));
                 }
             } else {
                 let ppx = s.get("ppx").and_then(|v| v.as_f64()).unwrap_or(0.0);
-                let sum: i64 = last.iter().filter_map(|q| pc.of(*q)).map(|x| x.w * x.h).sum::<i64>() + p.w * p.h;
+                let sum: i64 = last
+                    .iter()
+                    .filter_map(|q| pc.of(*q))
+                    .map(|x| x.w * x.h)
+                    .sum::<i64>()
+                    + p.w * p.h;
                 if sum as f64 > ppx {
-                    return Some(format!("This port is full ({} px). Click New port to start the next one.", crate::fmt::sep(ppx as i64)));
+                    return Some(format!(
+                        "This port is full ({} px). Click New port to start the next one.",
+                        crate::fmt::sep(ppx as i64)
+                    ));
                 }
             }
         } else if last.len() as i64 >= t {
-            return Some(if power { format!("This circuit is full ({t} tiles). Click New circuit to start the next one.") } else { format!("This port is full ({t} tiles). Click New port to start the next one.") });
+            return Some(if power {
+                format!(
+                    "This circuit is full ({t} tiles). Click New circuit to start the next one."
+                )
+            } else {
+                format!("This port is full ({t} tiles). Click New port to start the next one.")
+            });
         }
         if let Some(l) = m.get_mut(at).and_then(|l| l.as_array_mut()) {
             l.push(el_json(e, pc.lay));
@@ -346,14 +462,23 @@ mod tests {
         // near the right edge it snaps flush to it
         let (x, y, g) = p.snap_pos(0, 1920.0 - 1152.0 - 4.0, 3.0, 1.0);
         assert_eq!((x, y), (768, 0));
-        assert_eq!(g, Guides { v: Some(1920.0), h: Some(0.0) });
+        assert_eq!(
+            g,
+            Guides {
+                v: Some(1920.0),
+                h: Some(0.0)
+            }
+        );
         // a second wall dropped over the first is pushed clear with a 2 px gap
         p.add_wall(false);
         p.res("4K UHD");
         p.move_wall(1, 100, 0);
         p.keep_gap(1);
         // the smallest move that stays on the canvas: down below it
-        assert_eq!((p.wall()["ox"].clone(), p.wall()["oy"].clone()), (json!(100), json!(770)));
+        assert_eq!(
+            (p.wall()["ox"].clone(), p.wall()["oy"].clone()),
+            (json!(100), json!(770))
+        );
         // removing tiles: press on a tile, drag across the row
         p.select_wall(0);
         let mut d = TileDrag::default();

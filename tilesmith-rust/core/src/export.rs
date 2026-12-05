@@ -5,7 +5,10 @@ use crate::project::Project;
 
 /// esc(): text safe inside XML/HTML
 pub fn esc(v: &str) -> String {
-    v.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
+    v.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
 }
 
 /// cvTag(): "-<canvas name>" for file names when the project has more than one canvas
@@ -47,8 +50,14 @@ fn f4(v: f64) -> String {
 /// slices (today's app starts from the clock).
 pub fn resolume_xml(p: &Project, ci: usize, per_tile: bool, mut id: u64) -> String {
     let cv = &p.cvs[ci];
-    let pr = |n: &str, t: &str, v: &str| format!(r#"<Param name="{n}" T="{t}" value="{}"/>"#, esc(v));
-    let vx = |x: f64, y: f64, w: f64, h: f64| [(x, y), (x + w, y), (x + w, y + h), (x, y + h)].iter().map(|(a, b)| format!(r#"<v x="{}" y="{}"/>"#, js(*a), js(*b))).collect::<String>();
+    let pr =
+        |n: &str, t: &str, v: &str| format!(r#"<Param name="{n}" T="{t}" value="{}"/>"#, esc(v));
+    let vx = |x: f64, y: f64, w: f64, h: f64| {
+        [(x, y), (x + w, y), (x + w, y + h), (x, y + h)]
+            .iter()
+            .map(|(a, b)| format!(r#"<v x="{}" y="{}"/>"#, js(*a), js(*b)))
+            .collect::<String>()
+    };
     let mut rects: Vec<(String, f64, f64, f64, f64)> = vec![];
     for (i, m) in cv.walls.iter().enumerate() {
         let w = W::of(m);
@@ -63,7 +72,13 @@ pub fn resolume_xml(p: &Project, ci: usize, per_tile: bool, mut id: u64) -> Stri
             let mut l: Vec<_> = pc.list.iter().collect();
             l.sort_by_key(|r| r.id);
             for r in l {
-                rects.push((format!("{nm} T{:02}{}", r.id, if r.half { " half" } else { "" }), ox + r.x as f64, oy + r.y as f64, r.w as f64, r.h as f64));
+                rects.push((
+                    format!("{nm} T{:02}{}", r.id, if r.half { " half" } else { "" }),
+                    ox + r.x as f64,
+                    oy + r.y as f64,
+                    r.w as f64,
+                    r.h as f64,
+                ));
             }
         } else {
             rects.push((nm, ox, oy, pc.bw as f64, pc.bh as f64));

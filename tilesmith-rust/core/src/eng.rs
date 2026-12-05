@@ -34,7 +34,21 @@ impl<'a> W<'a> {
     pub fn of(m: &'a Map<String, Value>) -> W<'a> {
         // JavaScript's |0 and Math.floor on the stored numbers
         let i = |k: &str| n(m, k) as i64;
-        W { m, cols: i("cols"), rows: i("rows"), tw: i("tw"), th: i("th"), wmm: n(m, "wmm"), hmm: n(m, "hmm"), kg: n(m, "kg"), wmax: n(m, "wmax"), preset: s(m, "preset"), dir: s(m, "dir"), corner: s(m, "corner"), bmode: s(m, "bmode") }
+        W {
+            m,
+            cols: i("cols"),
+            rows: i("rows"),
+            tw: i("tw"),
+            th: i("th"),
+            wmm: n(m, "wmm"),
+            hmm: n(m, "hmm"),
+            kg: n(m, "kg"),
+            wmax: n(m, "wmax"),
+            preset: s(m, "preset"),
+            dir: s(m, "dir"),
+            corner: s(m, "corner"),
+            bmode: s(m, "bmode"),
+        }
     }
     fn is_fly(&self) -> bool {
         self.bmode.starts_with("Flown")
@@ -62,7 +76,11 @@ pub fn seq_rc(w: &W, k: i64) -> (i64, i64) {
         }
         return (c, r);
     }
-    let (mut c, mut r) = if w.dir == "Vertical" { (k / rr, k % rr) } else { (k % cc, k / cc) };
+    let (mut c, mut r) = if w.dir == "Vertical" {
+        (k / rr, k % rr)
+    } else {
+        (k % cc, k / cc)
+    };
     if right {
         c = cc - 1 - c;
     }
@@ -114,15 +132,26 @@ pub fn unit_g(w: &W) -> Option<UnitG> {
         uw: if v { w.tw } else { w.tw / 2 },
         uh: if v { w.th / 2 } else { w.th },
         full: if v { (1, 2) } else { (2, 1) },
-        side: if w.is_roe() { Some(if v { (2, 1) } else { (1, 2) }) } else { None },
+        side: if w.is_roe() {
+            Some(if v { (2, 1) } else { (1, 2) })
+        } else {
+            None
+        },
     })
 }
 
 /// layOn: the wall uses a half-tile layout saved for this model's split direction
 pub fn lay_on(w: &W) -> bool {
     let Some(g) = unit_g(w) else { return false };
-    let Some(l) = w.m.get("lay").and_then(|v| v.as_object()) else { return false };
-    l.get("p").is_some_and(|p| p.is_array()) && l.get("s").and_then(|v| v.as_str()).and_then(|v| v.chars().next()) == Some(g.sp) && l.get("s").and_then(|v| v.as_str()).map(|v| v.len()) == Some(1)
+    let Some(l) = w.m.get("lay").and_then(|v| v.as_object()) else {
+        return false;
+    };
+    l.get("p").is_some_and(|p| p.is_array())
+        && l.get("s")
+            .and_then(|v| v.as_str())
+            .and_then(|v| v.chars().next())
+            == Some(g.sp)
+        && l.get("s").and_then(|v| v.as_str()).map(|v| v.len()) == Some(1)
 }
 
 /// layPieces: the layout's pieces fitted to the current grid ([u, v, a, b] in units)
@@ -163,7 +192,12 @@ pub fn lay_pieces(w: &W, g: &UnitG) -> Vec<[i64; 4]> {
             }
         }
     }
-    let gi = |k: &str| l.get(k).and_then(|v| v.as_f64()).map(|f| f as i64).filter(|&x| x != 0);
+    let gi = |k: &str| {
+        l.get(k)
+            .and_then(|v| v.as_f64())
+            .map(|f| f as i64)
+            .filter(|&x| x != 0)
+    };
     let (oc, orr) = (gi("uc").unwrap_or(g.uc), gi("ur").unwrap_or(g.ur));
     for r in 0..w.rows {
         for c in 0..w.cols {
@@ -252,17 +286,72 @@ pub fn pieces(w: &W) -> Pieces {
             let (c, r) = (u / g.ux, v / g.uy);
             let half = a * b == 1;
             let rot = !half && a != g.full.0;
-            let side = if half { if g.sp == 'h' { if v % 2 != 0 { "bottom" } else { "top" } } else if u % 2 != 0 { "right" } else { "left" } } else if rot { "on its side" } else { "" };
+            let side = if half {
+                if g.sp == 'h' {
+                    if v % 2 != 0 {
+                        "bottom"
+                    } else {
+                        "top"
+                    }
+                } else if u % 2 != 0 {
+                    "right"
+                } else {
+                    "left"
+                }
+            } else if rot {
+                "on its side"
+            } else {
+                ""
+            };
             let (kg, watts, m2, mm) = if half {
                 match hq {
                     Some(q) => (q.kg, q.wmax, q.wmm * q.hmm / 1e6, (q.wmm, q.hmm)),
-                    None => (w.kg / 2.0, w.wmax / 2.0, w.wmm * w.hmm / 2e6, if g.sp == 'h' { (w.wmm, w.hmm / 2.0) } else { (w.wmm / 2.0, w.hmm) }),
+                    None => (
+                        w.kg / 2.0,
+                        w.wmax / 2.0,
+                        w.wmm * w.hmm / 2e6,
+                        if g.sp == 'h' {
+                            (w.wmm, w.hmm / 2.0)
+                        } else {
+                            (w.wmm / 2.0, w.hmm)
+                        },
+                    ),
                 }
             } else {
-                (w.kg, w.wmax, w.wmm * w.hmm / 1e6, if rot { (w.hmm, w.wmm) } else { (w.wmm, w.hmm) })
+                (
+                    w.kg,
+                    w.wmax,
+                    w.wmm * w.hmm / 1e6,
+                    if rot { (w.hmm, w.wmm) } else { (w.wmm, w.hmm) },
+                )
             };
-            o.push(ord.get(&(r * w.cols + c)).copied().unwrap_or(0) * 4 + (v - r * g.uy) * 2 + (u - c * g.ux));
-            list.push(Piece { key: format!("{u},{v}"), x: u * g.uw, y: v * g.uh, w: a * g.uw, h: b * g.uh, c, r, u, v, a, b2: b, half, rot, side, id: 0, b: 0, kg, watts, m2, mm });
+            o.push(
+                ord.get(&(r * w.cols + c)).copied().unwrap_or(0) * 4
+                    + (v - r * g.uy) * 2
+                    + (u - c * g.ux),
+            );
+            list.push(Piece {
+                key: format!("{u},{v}"),
+                x: u * g.uw,
+                y: v * g.uh,
+                w: a * g.uw,
+                h: b * g.uh,
+                c,
+                r,
+                u,
+                v,
+                a,
+                b2: b,
+                half,
+                rot,
+                side,
+                id: 0,
+                b: 0,
+                kg,
+                watts,
+                m2,
+                mm,
+            });
         }
         // tile numbers run top to bottom, then left to right
         let mut idx: Vec<usize> = (0..list.len()).collect();
@@ -279,7 +368,28 @@ pub fn pieces(w: &W) -> Pieces {
                     continue;
                 }
                 o.push(ord.get(&i).copied().unwrap_or(0) * 4);
-                list.push(Piece { key: format!("{c},{r}"), x: c * w.tw, y: r * w.th, w: w.tw, h: w.th, c, r, u: c, v: r, a: 1, b2: 1, half: false, rot: false, side: "", id: (i + 1) as usize, b: 0, kg: w.kg, watts: w.wmax, m2: w.wmm * w.hmm / 1e6, mm: (w.wmm, w.hmm) });
+                list.push(Piece {
+                    key: format!("{c},{r}"),
+                    x: c * w.tw,
+                    y: r * w.th,
+                    w: w.tw,
+                    h: w.th,
+                    c,
+                    r,
+                    u: c,
+                    v: r,
+                    a: 1,
+                    b2: 1,
+                    half: false,
+                    rot: false,
+                    side: "",
+                    id: (i + 1) as usize,
+                    b: 0,
+                    kg: w.kg,
+                    watts: w.wmax,
+                    m2: w.wmm * w.hmm / 1e6,
+                    mm: (w.wmm, w.hmm),
+                });
             }
         }
     }
@@ -289,7 +399,11 @@ pub fn pieces(w: &W) -> Pieces {
     for (k, &i) in seq.iter().enumerate() {
         list[i].b = k;
     }
-    let by = list.iter().enumerate().map(|(i, p)| ((p.u, p.v), i)).collect();
+    let by = list
+        .iter()
+        .enumerate()
+        .map(|(i, p)| ((p.u, p.v), i))
+        .collect();
     let mut um = HashMap::new();
     if let (true, Some(g)) = (lay, &g) {
         for (k, p) in list.iter().enumerate() {
@@ -313,7 +427,20 @@ pub fn pieces(w: &W) -> Pieces {
     }
     let nh = list.iter().filter(|p| p.half).count();
     let ng = if lay { 0 } else { gone_set(w).len() };
-    Pieces { list, lay, g, x0, y0, bw, bh, nh, ng, by, um, seq }
+    Pieces {
+        list,
+        lay,
+        g,
+        x0,
+        y0,
+        bw,
+        bh,
+        nh,
+        ng,
+        by,
+        um,
+        seq,
+    }
 }
 
 /// wst(): a wall's totals
@@ -339,7 +466,11 @@ pub struct Totals {
 
 pub fn totals(w: &W) -> Totals {
     let p = pieces(w);
-    let (pw, ph) = if p.lay { (p.bw, p.bh) } else { (w.cols * w.tw, w.rows * w.th) };
+    let (pw, ph) = if p.lay {
+        (p.bw, p.bh)
+    } else {
+        (w.cols * w.tw, w.rows * w.th)
+    };
     let mw = pw as f64 / w.tw as f64 * w.wmm / 1000.0;
     let mh = ph as f64 / w.th as f64 * w.hmm / 1000.0;
     let (mut px, mut a, mut kg, mut watts) = (0, 0.0, 0.0, 0.0);
@@ -349,7 +480,19 @@ pub fn totals(w: &W) -> Totals {
         kg += q.kg;
         watts += q.watts;
     }
-    Totals { n: p.list.len(), nh: p.nh, ng: p.ng, pw, ph, px, mw, mh, area: a, kg, pk: watts / 1000.0 }
+    Totals {
+        n: p.list.len(),
+        nh: p.nh,
+        ng: p.ng,
+        pw,
+        ph,
+        px,
+        mw,
+        mh,
+        area: a,
+        kg,
+        pk: watts / 1000.0,
+    }
 }
 
 #[cfg(test)]
@@ -362,7 +505,11 @@ mod tests {
         let p = Project::default();
         let t = totals(&W::of(p.wall()));
         assert_eq!((t.n, t.pw, t.ph, t.px), (24, 1152, 768, 884_736));
-        assert!((t.area - 6.0).abs() < 1e-9 && (t.kg - 151.2).abs() < 1e-9 && (t.pk - 2.88).abs() < 1e-9);
+        assert!(
+            (t.area - 6.0).abs() < 1e-9
+                && (t.kg - 151.2).abs() < 1e-9
+                && (t.pk - 2.88).abs() < 1e-9
+        );
     }
 
     #[test]

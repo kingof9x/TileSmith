@@ -10,5 +10,9 @@ pub fn sep(n: i64) -> String {
         }
         o.push(ch);
     }
-    if n < 0 { format!("-{o}") } else { o }
+    if n < 0 {
+        format!("-{o}")
+    } else {
+        o
+    }
 }

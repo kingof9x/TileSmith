@@ -10,7 +10,13 @@ use std::sync::{Arc, Mutex, OnceLock};
 use tiny_skia::{Color, FilterQuality, Paint, Pattern, Pixmap, Rect, SpreadMode, Transform};
 
 /// image fit choices, in the order of PFIT
-const PFIT: [&str; 5] = ["Stretch to wall", "Fit inside wall", "Fill wall (crops edges)", "Original size on canvas", "Original size on wall"];
+const PFIT: [&str; 5] = [
+    "Stretch to wall",
+    "Fit inside wall",
+    "Fill wall (crops edges)",
+    "Original size on canvas",
+    "Original size on wall",
+];
 
 /// black centre box of the branded patterns, in image pixels [x, y, width, height] (PATIMG_BOX)
 fn pat_box(p: &str) -> Option<[f64; 4]> {
@@ -66,7 +72,9 @@ pub fn pat(c: &mut Pixmap, ctx: &Ctx, m: &Map<String, Value>, p: &str, w: f64, h
     if !scrolls(m) {
         return pattern_at(c, m, p, w, h, t);
     }
-    let Some(mut q) = Pixmap::new(w.ceil().max(1.0) as u32, h.ceil().max(1.0) as u32) else { return };
+    let Some(mut q) = Pixmap::new(w.ceil().max(1.0) as u32, h.ceil().max(1.0) as u32) else {
+        return;
+    };
     pattern_at(&mut q, m, p, w, h, t);
     blit_wrap(c, &q, w, h, scroll_off(m, w, h, t));
 }
@@ -83,11 +91,25 @@ fn blit_wrap(c: &mut Pixmap, cv: &Pixmap, w: f64, h: f64, o: (f64, f64)) {
 /// drawImage(im, x, y, w, h): the picture scaled into the rectangle, smoothed or with hard pixels
 fn draw_image(c: &mut Pixmap, im: &Pixmap, x: f64, y: f64, w: f64, h: f64, smooth: bool) {
     let (iw, ih) = (im.width() as f64, im.height() as f64);
-    let Some(r) = Rect::from_xywh(x as f32, y as f32, w as f32, h as f32) else { return };
-    let tr = Transform::from_row((w / iw) as f32, 0.0, 0.0, (h / ih) as f32, x as f32, y as f32);
+    let Some(r) = Rect::from_xywh(x as f32, y as f32, w as f32, h as f32) else {
+        return;
+    };
+    let tr = Transform::from_row(
+        (w / iw) as f32,
+        0.0,
+        0.0,
+        (h / ih) as f32,
+        x as f32,
+        y as f32,
+    );
     // the same size at a whole-pixel position needs no filtering
-    let same = (w - iw).abs() < 1e-9 && (h - ih).abs() < 1e-9 && x.fract() == 0.0 && y.fract() == 0.0;
-    let q = if !smooth || same { FilterQuality::Nearest } else { FilterQuality::Bicubic };
+    let same =
+        (w - iw).abs() < 1e-9 && (h - ih).abs() < 1e-9 && x.fract() == 0.0 && y.fract() == 0.0;
+    let q = if !smooth || same {
+        FilterQuality::Nearest
+    } else {
+        FilterQuality::Bicubic
+    };
     let mut pt = Paint::default();
     pt.shader = Pattern::new(im.as_ref(), SpreadMode::Pad, q, 1.0, tr);
     pt.anti_alias = true;
@@ -111,12 +133,29 @@ impl Src {
 
 /// the four built-in test cards
 fn builtin(p: &str) -> Option<&'static Pixmap> {
-    static I: [OnceLock<Pixmap>; 4] = [OnceLock::new(), OnceLock::new(), OnceLock::new(), OnceLock::new()];
+    static I: [OnceLock<Pixmap>; 4] = [
+        OnceLock::new(),
+        OnceLock::new(),
+        OnceLock::new(),
+        OnceLock::new(),
+    ];
     let (i, png): (usize, &[u8]) = match p {
-        "disguise test pattern 16:9" => (0, include_bytes!("../../data/patterns/disguise_test_pattern_16x9.png")),
-        "disguise test pattern 4:3" => (1, include_bytes!("../../data/patterns/disguise_test_pattern_4x3.png")),
-        "branded test pattern 16:9" => (2, include_bytes!("../../data/patterns/branded_test_pattern_16x9.png")),
-        "branded test pattern 4:3" => (3, include_bytes!("../../data/patterns/branded_test_pattern_4x3.png")),
+        "disguise test pattern 16:9" => (
+            0,
+            include_bytes!("../../data/patterns/disguise_test_pattern_16x9.png"),
+        ),
+        "disguise test pattern 4:3" => (
+            1,
+            include_bytes!("../../data/patterns/disguise_test_pattern_4x3.png"),
+        ),
+        "branded test pattern 16:9" => (
+            2,
+            include_bytes!("../../data/patterns/branded_test_pattern_16x9.png"),
+        ),
+        "branded test pattern 4:3" => (
+            3,
+            include_bytes!("../../data/patterns/branded_test_pattern_4x3.png"),
+        ),
         _ => return None,
     };
     Some(I[i].get_or_init(|| Pixmap::decode_png(png).expect("built-in test pattern")))
@@ -137,7 +176,9 @@ pub fn data_url(u: &str) -> Option<Arc<Pixmap>> {
     }
     let bytes = if head.ends_with(";base64") {
         use base64::Engine;
-        base64::engine::general_purpose::STANDARD.decode(body.trim()).ok()?
+        base64::engine::general_purpose::STANDARD
+            .decode(body.trim())
+            .ok()?
     } else {
         body.as_bytes().to_vec()
     };
@@ -167,7 +208,14 @@ fn source(m: &Map<String, Value>, p: &str) -> Option<Src> {
 
 /// the SMPTE colour bars (672 x 504) drawn into the rectangle
 fn smpte(c: &mut Pixmap, x: f64, y: f64, w: f64, h: f64) {
-    let t = Transform::from_row((w / 672.0) as f32, 0.0, 0.0, (h / 504.0) as f32, x as f32, y as f32);
+    let t = Transform::from_row(
+        (w / 672.0) as f32,
+        0.0,
+        0.0,
+        (h / 504.0) as f32,
+        x as f32,
+        y as f32,
+    );
     let bars: [(&str, f64, f64, f64, f64); 17] = [
         ("#131313", 0.0, 0.0, 672.0, 504.0),
         ("#c0c0c0", 0.0, 0.0, 96.0, 336.0),
@@ -196,9 +244,23 @@ fn smpte(c: &mut Pixmap, x: f64, y: f64, w: f64, h: f64) {
 fn draw_img_pat(c: &mut Pixmap, m: &Map<String, Value>, p: &str, w: f64, h: f64, t: f64) {
     let Some(im) = source(m, p) else {
         fill_rect(c, 0.0, 0.0, w, h, rgb("#161c22"), Transform::identity());
-        let msg = if p == "custom" { "Upload a test pattern image" } else { "Loading…" };
+        let msg = if p == "custom" {
+            "Upload a test pattern image"
+        } else {
+            "Loading…"
+        };
         // weight 600 of sans-serif: Arial has no 600, so the browser uses its bold
-        text::draw_in(c, Face::Bold, msg, w / 2.0, h / 2.0, 14f64.max(h / 30.0), rgb("#8a9aa8"), Align::Center, None);
+        text::draw_in(
+            c,
+            Face::Bold,
+            msg,
+            w / 2.0,
+            h / 2.0,
+            14f64.max(h / 30.0),
+            rgb("#8a9aa8"),
+            Align::Center,
+            None,
+        );
         return;
     };
     let fit = s(m, "pfit");
@@ -210,12 +272,18 @@ fn draw_img_pat(c: &mut Pixmap, m: &Map<String, Value>, p: &str, w: f64, h: f64,
     // very big walls draw the picture smaller, then stretch it (at most 25 million pixels)
     let cs = 1f64.min((2.5e7 / (w * h)).sqrt());
     let (cw, ch) = ((w * cs).ceil(), (h * cs).ceil());
-    let Some(mut cv) = Pixmap::new(cw.max(1.0) as u32, ch.max(1.0) as u32) else { return };
+    let Some(mut cv) = Pixmap::new(cw.max(1.0) as u32, ch.max(1.0) as u32) else {
+        return;
+    };
     cv.fill(Color::BLACK);
     let (iw, ih) = im.size();
     let (mut dw, mut dh, mut dx, mut dy) = (cw, ch, 0.0, 0.0);
     if fi == 1 || fi == 2 {
-        let k = if fi == 2 { (cw / iw).max(ch / ih) } else { (cw / iw).min(ch / ih) };
+        let k = if fi == 2 {
+            (cw / iw).max(ch / ih)
+        } else {
+            (cw / iw).min(ch / ih)
+        };
         dw = iw * k;
         dh = ih * k;
         dx = (cw - dw) / 2.0;
@@ -243,7 +311,17 @@ fn draw_img_pat(c: &mut Pixmap, m: &Map<String, Value>, p: &str, w: f64, h: f64,
 /// drawPatBox(): the wall's text or logo in the black centre box of the branded patterns. The box is scaled with the
 /// picture; logos keep their shape and text is never stretched.
 #[allow(clippy::too_many_arguments)]
-fn pat_box_draw(q: &mut Pixmap, m: &Map<String, Value>, p: &str, dx: f64, dy: f64, dw: f64, dh: f64, iw: f64, ih: f64) {
+fn pat_box_draw(
+    q: &mut Pixmap,
+    m: &Map<String, Value>,
+    p: &str,
+    dx: f64,
+    dy: f64,
+    dw: f64,
+    dh: f64,
+    iw: f64,
+    ih: f64,
+) {
     let Some(b) = pat_box(p) else { return };
     let mode = s(m, "boxMode");
     if mode == "Nothing" {
@@ -258,12 +336,32 @@ fn pat_box_draw(q: &mut Pixmap, m: &Map<String, Value>, p: &str, dx: f64, dy: f6
             let (lw, lh) = (nw * k, nh * k);
             // clipped to the box
             if let Some(mut tmp) = Pixmap::new(q.width(), q.height()) {
-                draw_image(&mut tmp, &im, x + (w - lw) / 2.0, y + (h - lh) / 2.0, lw, lh, true);
+                draw_image(
+                    &mut tmp,
+                    &im,
+                    x + (w - lw) / 2.0,
+                    y + (h - lh) / 2.0,
+                    lw,
+                    lh,
+                    true,
+                );
                 let mut mask = tiny_skia::Mask::new(q.width(), q.height()).unwrap();
                 if let Some(r) = Rect::from_xywh(x as f32, y as f32, w as f32, h as f32) {
-                    mask.fill_path(&tiny_skia::PathBuilder::from_rect(r), tiny_skia::FillRule::Winding, true, Transform::identity());
+                    mask.fill_path(
+                        &tiny_skia::PathBuilder::from_rect(r),
+                        tiny_skia::FillRule::Winding,
+                        true,
+                        Transform::identity(),
+                    );
                 }
-                q.draw_pixmap(0, 0, tmp.as_ref(), &tiny_skia::PixmapPaint::default(), Transform::identity(), Some(&mask));
+                q.draw_pixmap(
+                    0,
+                    0,
+                    tmp.as_ref(),
+                    &tiny_skia::PixmapPaint::default(),
+                    Transform::identity(),
+                    Some(&mask),
+                );
             }
         }
         return;
@@ -281,15 +379,34 @@ fn pat_box_draw(q: &mut Pixmap, m: &Map<String, Value>, p: &str, dx: f64, dy: f6
         "" => "#fff",
         c => c,
     };
-    text::draw_in(q, Face::Box, t, x + w / 2.0, y + h / 2.0, fs, rgb(col), Align::Center, Some((x, y, w, h)));
+    text::draw_in(
+        q,
+        Face::Box,
+        t,
+        x + w / 2.0,
+        y + h / 2.0,
+        fs,
+        rgb(col),
+        Align::Center,
+        Some((x, y, w, h)),
+    );
 }
 
 /// loadImgFile(): a picture file as a PNG data: URL, scaled down to fit inside max × max pixels
 pub fn file_data_url(bytes: &[u8], max: u32) -> Result<String, String> {
     use base64::Engine;
-    let im = image::load_from_memory(bytes).map_err(|e| format!("not a picture TileSmith can read ({e})"))?;
-    let im = if im.width() > max || im.height() > max { im.resize(max, max, image::imageops::FilterType::Triangle) } else { im };
+    let im = image::load_from_memory(bytes)
+        .map_err(|e| format!("not a picture TileSmith can read ({e})"))?;
+    let im = if im.width() > max || im.height() > max {
+        im.resize(max, max, image::imageops::FilterType::Triangle)
+    } else {
+        im
+    };
     let mut out = std::io::Cursor::new(Vec::new());
-    im.write_to(&mut out, image::ImageFormat::Png).map_err(|e| e.to_string())?;
-    Ok(format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(out.into_inner())))
+    im.write_to(&mut out, image::ImageFormat::Png)
+        .map_err(|e| e.to_string())?;
+    Ok(format!(
+        "data:image/png;base64,{}",
+        base64::engine::general_purpose::STANDARD.encode(out.into_inner())
+    ))
 }

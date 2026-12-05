@@ -30,7 +30,10 @@ impl Tables {
     }
     /// keys every wall has its own copy of (WK)
     pub fn wall_keys(&self) -> Vec<&str> {
-        self.get("WK").as_array().map(|a| a.iter().filter_map(|v| v.as_str()).collect()).unwrap_or_default()
+        self.get("WK")
+            .as_array()
+            .map(|a| a.iter().filter_map(|v| v.as_str()).collect())
+            .unwrap_or_default()
     }
     /// number limits [min, max] (LIM)
     pub fn limit(&self, k: &str) -> Option<(f64, f64)> {
@@ -40,18 +43,36 @@ impl Tables {
     pub fn model(&self, name: &str) -> Option<Model> {
         let a = self.get("P").get(name)?.as_array()?;
         let f = |i: usize| a.get(i).and_then(|v| v.as_f64()).unwrap_or(0.0);
-        Some(Model { wmm: f(0), hmm: f(1), pxw: f(2), pxh: f(3), pitch: f(4), kg: f(5), wmax: f(6), dmm: f(7) })
+        Some(Model {
+            wmm: f(0),
+            hmm: f(1),
+            pxw: f(2),
+            pxh: f(3),
+            pitch: f(4),
+            kg: f(5),
+            wmax: f(6),
+            dmm: f(7),
+        })
     }
     /// tile model names in catalogue order
     pub fn model_names(&self) -> Vec<&str> {
-        self.get("P").as_object().map(|o| o.keys().map(|k| k.as_str()).collect()).unwrap_or_default()
+        self.get("P")
+            .as_object()
+            .map(|o| o.keys().map(|k| k.as_str()).collect())
+            .unwrap_or_default()
     }
     pub fn patterns(&self) -> Vec<&str> {
-        self.get("PAT_LIST").as_array().map(|a| a.iter().filter_map(|v| v.as_str()).collect()).unwrap_or_default()
+        self.get("PAT_LIST")
+            .as_array()
+            .map(|a| a.iter().filter_map(|v| v.as_str()).collect())
+            .unwrap_or_default()
     }
 }
 
 pub fn tables() -> &'static Tables {
     static T: OnceLock<Tables> = OnceLock::new();
-    T.get_or_init(|| Tables { all: serde_json::from_str(include_str!("../../data/tables.json")).expect("data/tables.json") })
+    T.get_or_init(|| Tables {
+        all: serde_json::from_str(include_str!("../../data/tables.json"))
+            .expect("data/tables.json"),
+    })
 }

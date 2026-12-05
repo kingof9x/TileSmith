@@ -16,23 +16,44 @@ fn is_hex(t: &str) -> bool {
 }
 
 fn zcol() -> Vec<String> {
-    tables().get("ZCOL").as_array().map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect()).unwrap_or_default()
+    tables()
+        .get("ZCOL")
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .filter_map(|v| v.as_str().map(String::from))
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 fn clean_name(t: &str) -> String {
-    t.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(30).collect()
+    t.split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .take(30)
+        .collect()
 }
 
 /// the locations as zSan leaves them: at most 20, unique ids above 0, a name and a colour each
 pub fn zones(p: &Project) -> Vec<Zone> {
     let cols = zcol();
     let mut seen: Vec<i64> = vec![];
-    let list = p.s.get("zones").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+    let list =
+        p.s.get("zones")
+            .and_then(|v| v.as_array())
+            .cloned()
+            .unwrap_or_default();
     list.iter()
         .take(20)
         .enumerate()
         .map(|(i, z)| {
-            let mut id = z.get("id").and_then(|v| v.as_f64()).map(|f| f.round() as i64).unwrap_or(0);
+            let mut id = z
+                .get("id")
+                .and_then(|v| v.as_f64())
+                .map(|f| f.round() as i64)
+                .unwrap_or(0);
             if id <= 0 || seen.contains(&id) {
                 id = 1;
             }
@@ -45,14 +66,34 @@ pub fn zones(p: &Project) -> Vec<Zone> {
                 Some(Value::String(s)) => clean_name(s),
                 Some(v) => clean_name(&v.to_string()),
             };
-            let c = z.get("c").and_then(|v| v.as_str()).filter(|c| is_hex(c)).map(String::from).unwrap_or_else(|| cols[i % cols.len()].clone());
-            Zone { id, name: if name.is_empty() { "Location".into() } else { name }, c }
+            let c = z
+                .get("c")
+                .and_then(|v| v.as_str())
+                .filter(|c| is_hex(c))
+                .map(String::from)
+                .unwrap_or_else(|| cols[i % cols.len()].clone());
+            Zone {
+                id,
+                name: if name.is_empty() {
+                    "Location".into()
+                } else {
+                    name
+                },
+                c,
+            }
         })
         .collect()
 }
 
 fn put_zones(p: &mut Project, zs: &[Zone]) {
-    p.s.insert("zones".into(), Value::Array(zs.iter().map(|z| json!({"id": z.id, "name": z.name, "c": z.c})).collect()));
+    p.s.insert(
+        "zones".into(),
+        Value::Array(
+            zs.iter()
+                .map(|z| json!({"id": z.id, "name": z.name, "c": z.c}))
+                .collect(),
+        ),
+    );
 }
 
 /// zSan(): cleans the list and drops hidden ids, the processor's and distros' locations that no longer exist
@@ -60,14 +101,25 @@ pub fn zsan(p: &mut Project) {
     let zs = zones(p);
     let ids: Vec<i64> = zs.iter().map(|z| z.id).collect();
     put_zones(p, &zs);
-    let hide: Vec<Value> = p.s.get("zHide").and_then(|v| v.as_array()).cloned().unwrap_or_default().into_iter().filter(|v| v.as_i64().is_some_and(|i| ids.contains(&i))).collect();
+    let hide: Vec<Value> =
+        p.s.get("zHide")
+            .and_then(|v| v.as_array())
+            .cloned()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|v| v.as_i64().is_some_and(|i| ids.contains(&i)))
+            .collect();
     p.s.insert("zHide".into(), Value::Array(hide));
     if !ids.contains(&(p.get_f("zProc") as i64)) {
         p.s.insert("zProc".into(), json!(0));
     }
     if let Some(ds) = p.s.get_mut("dists").and_then(|v| v.as_array_mut()) {
         for d in ds.iter_mut().filter_map(|d| d.as_object_mut()) {
-            if !d.get("zone").and_then(|v| v.as_i64()).is_some_and(|i| ids.contains(&i)) {
+            if !d
+                .get("zone")
+                .and_then(|v| v.as_i64())
+                .is_some_and(|i| ids.contains(&i))
+            {
                 d.insert("zone".into(), json!(0));
             }
         }
@@ -75,7 +127,10 @@ pub fn zsan(p: &mut Project) {
 }
 
 pub fn hidden(p: &Project) -> Vec<i64> {
-    p.s.get("zHide").and_then(|v| v.as_array()).map(|a| a.iter().filter_map(|v| v.as_i64()).collect()).unwrap_or_default()
+    p.s.get("zHide")
+        .and_then(|v| v.as_array())
+        .map(|a| a.iter().filter_map(|v| v.as_i64()).collect())
+        .unwrap_or_default()
 }
 
 /// the location a wall is in, or 0
@@ -104,8 +159,16 @@ pub fn zact(p: &mut Project, a: &str, id: i64) {
                 k += 1;
             }
             let cols = zcol();
-            let c = cols.iter().find(|c| !zs.iter().any(|z| &z.c == *c)).cloned().unwrap_or_else(|| cols[n % cols.len()].clone());
-            zs.push(Zone { id: nid, name: format!("Location {k}"), c });
+            let c = cols
+                .iter()
+                .find(|c| !zs.iter().any(|z| &z.c == *c))
+                .cloned()
+                .unwrap_or_else(|| cols[n % cols.len()].clone());
+            zs.push(Zone {
+                id: nid,
+                name: format!("Location {k}"),
+                c,
+            });
             put_zones(p, &zs);
         }
         "del" => {
@@ -163,7 +226,10 @@ pub fn zinput(p: &mut Project, what: &str, arg: &str, t: &str) {
         }
         "zw" => {
             if let Some((ci, wi)) = arg.split_once(':') {
-                let (ci, wi) = (ci.parse::<usize>().unwrap_or(usize::MAX), wi.parse::<usize>().unwrap_or(usize::MAX));
+                let (ci, wi) = (
+                    ci.parse::<usize>().unwrap_or(usize::MAX),
+                    wi.parse::<usize>().unwrap_or(usize::MAX),
+                );
                 if let Some(w) = p.cvs.get_mut(ci).and_then(|c| c.walls.get_mut(wi)) {
                     w.insert("zone".into(), json!(v));
                 }
@@ -174,7 +240,12 @@ pub fn zinput(p: &mut Project, what: &str, arg: &str, t: &str) {
         }
         "zg" => {
             let i: usize = arg.parse().unwrap_or(usize::MAX);
-            if let Some(d) = p.s.get_mut("dists").and_then(|v| v.as_array_mut()).and_then(|a| a.get_mut(i)).and_then(|d| d.as_object_mut()) {
+            if let Some(d) =
+                p.s.get_mut("dists")
+                    .and_then(|v| v.as_array_mut())
+                    .and_then(|a| a.get_mut(i))
+                    .and_then(|d| d.as_object_mut())
+            {
                 d.insert("zone".into(), json!(v));
             }
         }
@@ -196,8 +267,22 @@ pub struct Part {
 
 /// rigParts(model): the parts listed for that tile model, cleaned
 pub fn rig_parts(p: &Project, model: &str) -> Vec<Part> {
-    let a = p.s.get("rparts").and_then(|v| v.as_object()).and_then(|o| o.get(model)).and_then(|v| v.as_array()).cloned().unwrap_or_default();
-    let n = |v: Option<&Value>| v.and_then(|v| v.as_f64().or_else(|| v.as_str().and_then(|s| s.trim().parse().ok()))).filter(|f| f.is_finite()).unwrap_or(0.0).max(0.0);
+    let a =
+        p.s.get("rparts")
+            .and_then(|v| v.as_object())
+            .and_then(|o| o.get(model))
+            .and_then(|v| v.as_array())
+            .cloned()
+            .unwrap_or_default();
+    let n = |v: Option<&Value>| {
+        v.and_then(|v| {
+            v.as_f64()
+                .or_else(|| v.as_str().and_then(|s| s.trim().parse().ok()))
+        })
+        .filter(|f| f.is_finite())
+        .unwrap_or(0.0)
+        .max(0.0)
+    };
     a.iter()
         .filter_map(|r| r.as_array())
         .take(40)
@@ -208,7 +293,12 @@ pub fn rig_parts(p: &Project, model: &str) -> Vec<Part> {
                 Some(v) => v.to_string().chars().take(60).collect(),
             },
             q: n(r.get(1)),
-            per: r.get(2).and_then(|v| v.as_str()).filter(|s| RPER.contains(s)).unwrap_or("tile").to_string(),
+            per: r
+                .get(2)
+                .and_then(|v| v.as_str())
+                .filter(|s| RPER.contains(s))
+                .unwrap_or("tile")
+                .to_string(),
             kg: n(r.get(3)),
         })
         .collect()
@@ -219,11 +309,21 @@ pub fn rig_set(p: &mut Project, model: &str, a: &[Part]) {
     if !p.s.get("rparts").is_some_and(|v| v.is_object()) {
         p.s.insert("rparts".into(), json!({}));
     }
-    let o = p.s.get_mut("rparts").and_then(|v| v.as_object_mut()).unwrap();
+    let o =
+        p.s.get_mut("rparts")
+            .and_then(|v| v.as_object_mut())
+            .unwrap();
     if a.is_empty() {
         o.remove(model);
     } else {
-        o.insert(model.into(), Value::Array(a.iter().map(|r| json!([r.name, num(r.q), r.per, num(r.kg)])).collect()));
+        o.insert(
+            model.into(),
+            Value::Array(
+                a.iter()
+                    .map(|r| json!([r.name, num(r.q), r.per, num(r.kg)]))
+                    .collect(),
+            ),
+        );
     }
 }
 
@@ -232,13 +332,24 @@ pub fn rig_edit(p: &mut Project, op: &str, i: usize, f: usize, t: &str) {
     let model = p.get_s("preset");
     let mut a = rig_parts(p, &model);
     match op {
-        "add" if a.len() < 40 => a.push(Part { name: "Part".into(), q: 1.0, per: "tile".into(), kg: 0.0 }),
+        "add" if a.len() < 40 => a.push(Part {
+            name: "Part".into(),
+            q: 1.0,
+            per: "tile".into(),
+            kg: 0.0,
+        }),
         "del" if i < a.len() => {
             a.remove(i);
         }
         "set" if i < a.len() => {
             let r = &mut a[i];
-            let n = t.trim().parse::<f64>().ok().filter(|f| f.is_finite()).unwrap_or(0.0).max(0.0);
+            let n = t
+                .trim()
+                .parse::<f64>()
+                .ok()
+                .filter(|f| f.is_finite())
+                .unwrap_or(0.0)
+                .max(0.0);
             match f {
                 0 => r.name = t.chars().take(60).collect(),
                 1 => r.q = n,
@@ -259,12 +370,29 @@ pub fn rig_edit(p: &mut Project, op: &str, i: usize, f: usize, t: &str) {
 // ---------- cable units
 
 const FTM: f64 = 3.28084;
-const CLDEF_M: [&str; 5] = ["1, 3, 5, 10, 15, 20, 30, 50", "1, 3, 5, 10, 15, 25", "90", "50, 100, 150, 300", "1, 3, 5, 10"];
-const CLDEF_FT: [&str; 5] = ["3, 10, 15, 25, 50, 75, 100, 150", "5, 10, 25, 50, 75, 100", "295", "150, 300, 500, 1000", "3, 10, 15, 30"];
+const CLDEF_M: [&str; 5] = [
+    "1, 3, 5, 10, 15, 20, 30, 50",
+    "1, 3, 5, 10, 15, 25",
+    "90",
+    "50, 100, 150, 300",
+    "1, 3, 5, 10",
+];
+const CLDEF_FT: [&str; 5] = [
+    "3, 10, 15, 25, 50, 75, 100, 150",
+    "5, 10, 25, 50, 75, 100",
+    "295",
+    "150, 300, 500, 1000",
+    "3, 10, 15, 30",
+];
 
 /// cLens(): a typed list of lengths as sorted unique positive numbers (at most 30)
 pub fn c_lens(t: &str) -> Vec<f64> {
-    let mut v: Vec<f64> = t.split(|c: char| c.is_whitespace() || c == ',' || c == ';').filter(|s| !s.is_empty()).filter_map(|s| s.parse::<f64>().ok()).filter(|x| *x > 0.0 && *x < 1e5).collect();
+    let mut v: Vec<f64> = t
+        .split(|c: char| c.is_whitespace() || c == ',' || c == ';')
+        .filter(|s| !s.is_empty())
+        .filter_map(|s| s.parse::<f64>().ok())
+        .filter(|x| *x > 0.0 && *x < 1e5)
+        .collect();
     v.sort_by(|a, b| a.partial_cmp(b).unwrap());
     v.dedup();
     v.truncate(30);
@@ -282,7 +410,13 @@ pub fn cunit_swap(p: &mut Project, a: &str, b: &str) {
         return;
     }
     let f = if b == "ft" { FTM } else { 1.0 / FTM };
-    let cv = |t: &str| c_lens(t).iter().map(|x| js_num((x * f * 2.0).round() / 2.0)).collect::<Vec<_>>().join(", ");
+    let cv = |t: &str| {
+        c_lens(t)
+            .iter()
+            .map(|x| js_num((x * f * 2.0).round() / 2.0))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
     for c in p.cvs.iter_mut() {
         for w in c.walls.iter_mut() {
             for k in ["cdD", "cdP"] {
@@ -291,14 +425,26 @@ pub fn cunit_swap(p: &mut Project, a: &str, b: &str) {
             }
         }
     }
-    let (d, e) = if a == "ft" { (CLDEF_FT, CLDEF_M) } else { (CLDEF_M, CLDEF_FT) };
+    let (d, e) = if a == "ft" {
+        (CLDEF_FT, CLDEF_M)
+    } else {
+        (CLDEF_M, CLDEF_FT)
+    };
     for (i, k) in [(0, "clenD"), (1, "clenP"), (3, "fibLen"), (4, "fibTail")] {
         let cur = p.get_s(k);
-        let nv = if cur == d[i] { e[i].to_string() } else { cv(&cur) };
+        let nv = if cur == d[i] {
+            e[i].to_string()
+        } else {
+            cv(&cur)
+        };
         p.s.insert(k.into(), json!(nv));
     }
     let lim = p.get_f("fibLim");
-    let nl = if js_num(lim) == d[2] { e[2].parse::<f64>().unwrap() } else { (lim * f).round().max(1.0) };
+    let nl = if js_num(lim) == d[2] {
+        e[2].parse::<f64>().unwrap()
+    } else {
+        (lim * f).round().max(1.0)
+    };
     p.s.insert("fibLim".into(), num(nl));
 }
 
@@ -311,7 +457,12 @@ mod t {
         zact(&mut p, "add", 0);
         zact(&mut p, "add", 0);
         let z = zones(&p);
-        assert_eq!(z.iter().map(|z| (z.id, z.name.as_str())).collect::<Vec<_>>(), vec![(1, "Location 1"), (2, "Location 2")]);
+        assert_eq!(
+            z.iter()
+                .map(|z| (z.id, z.name.as_str()))
+                .collect::<Vec<_>>(),
+            vec![(1, "Location 1"), (2, "Location 2")]
+        );
         assert_ne!(z[0].c, z[1].c);
         zinput(&mut p, "zw", "0:0", "2");
         assert_eq!(zone_of(&p, p.wall()), 2);
@@ -323,7 +474,15 @@ mod t {
         rig_edit(&mut p, "set", 0, 1, "2.5");
         rig_edit(&mut p, "set", 0, 2, "column");
         let m = p.get_s("preset");
-        assert_eq!(rig_parts(&p, &m), vec![Part { name: "Part".into(), q: 2.5, per: "column".into(), kg: 0.0 }]);
+        assert_eq!(
+            rig_parts(&p, &m),
+            vec![Part {
+                name: "Part".into(),
+                q: 2.5,
+                per: "column".into(),
+                kg: 0.0
+            }]
+        );
         rig_edit(&mut p, "del", 0, 0, "");
         assert!(rig_parts(&p, &m).is_empty());
         let d = p.get_s("clenD");

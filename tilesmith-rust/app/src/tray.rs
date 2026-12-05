@@ -42,10 +42,19 @@ fn chip(s: &Map<String, Value>, x: &DsState, plans: &[Plan], c: &DsCable) -> TCh
         v if v != 0.0 => v,
         _ => 1.0,
     };
-    let amp = |r: &tilesmith_core::ds::DsRun| r.dw / ((if r.v != 0.0 { r.v } else { nf(s, "pvolt") }) * pf);
+    let amp = |r: &tilesmith_core::ds::DsRun| {
+        r.dw / ((if r.v != 0.0 { r.v } else { nf(s, "pvolt") }) * pf)
+    };
     let p = patch_of(s, &c.key);
-    let ds: Vec<Map<String, Value>> = s.get("dists").and_then(|v| v.as_array()).map(|a| a.iter().filter_map(|d| d.as_object().cloned()).collect()).unwrap_or_default();
-    let d = p.as_ref().filter(|p| !p.d.is_empty()).and_then(|p| ds.iter().find(|d| sn(d, "id") == p.d));
+    let ds: Vec<Map<String, Value>> = s
+        .get("dists")
+        .and_then(|v| v.as_array())
+        .map(|a| a.iter().filter_map(|d| d.as_object().cloned()).collect())
+        .unwrap_or_default();
+    let d = p
+        .as_ref()
+        .filter(|p| !p.d.is_empty())
+        .and_then(|p| ds.iter().find(|d| sn(d, "id") == p.d));
     let amps: f64 = c.runs.iter().map(amp).sum::<f64>() + 0.0;
     let mut seen = vec![];
     let mut circs = vec![];
@@ -56,26 +65,72 @@ fn chip(s: &Map<String, Value>, x: &DsState, plans: &[Plan], c: &DsCable) -> TCh
         seen.push(r.k);
         let ph = d.map(|d| ds_phase(d, c.kind, r.leg, p.as_ref().map(|p| p.r).unwrap_or(0)));
         let i: f64 = c.runs.iter().filter(|q| q.k == r.k).map(amp).sum::<f64>() + 0.0;
-        let lbl = plans.get(c.cv).map(|pl| pl.c_label(r.k)).unwrap_or_default();
-        let pht = ph.as_ref().map(|ph| format!(" {}", ph.iter().map(|&i| PHN[i]).collect::<String>())).unwrap_or_default();
-        circs.push(TCirc { label: format!("{lbl}{pht} {:.1}", i).into(), col: ph.as_ref().map(|ph| crate::panel::hex(PHC[ph[0]])).unwrap_or_default(), has_col: ph.is_some() });
+        let lbl = plans
+            .get(c.cv)
+            .map(|pl| pl.c_label(r.k))
+            .unwrap_or_default();
+        let pht = ph
+            .as_ref()
+            .map(|ph| format!(" {}", ph.iter().map(|&i| PHN[i]).collect::<String>()))
+            .unwrap_or_default();
+        circs.push(TCirc {
+            label: format!("{lbl}{pht} {:.1}", i).into(),
+            col: ph
+                .as_ref()
+                .map(|ph| crate::panel::hex(PHC[ph[0]]))
+                .unwrap_or_default(),
+            has_col: ph.is_some(),
+        });
     }
     let _ = x;
-    let rest = if circs.len() > 3 { circs.split_off(3) } else { vec![] };
-    TChip { key: c.key.clone().into(), name: c.name.clone().into(), sub: format!("→ {} · {:.1} A", c.walls, amps).into(), circs: model(circs), circs2: model(rest) }
+    let rest = if circs.len() > 3 {
+        circs.split_off(3)
+    } else {
+        vec![]
+    };
+    TChip {
+        key: c.key.clone().into(),
+        name: c.name.clone().into(),
+        sub: format!("→ {} · {:.1} A", c.walls, amps).into(),
+        circs: model(circs),
+        circs2: model(rest),
+    }
 }
 
 /// builds the tray; `pick` is the cable picked (or dragged), whose effect on each output is previewed
 pub fn tray(p: &Project, pick: &str) -> Tray {
     let s0 = &p.s;
     if !pd_on(s0) {
-        return Tray { on: false, open: false, flag: String::new(), flag_kind: 2, hint: String::new(), cards: vec![], un: vec![] };
+        return Tray {
+            on: false,
+            open: false,
+            flag: String::new(),
+            flag_kind: 2,
+            hint: String::new(),
+            cards: vec![],
+            un: vec![],
+        };
     }
-    let Some(x) = ds_state(p) else { return Tray { on: false, open: false, flag: String::new(), flag_kind: 2, hint: String::new(), cards: vec![], un: vec![] } };
+    let Some(x) = ds_state(p) else {
+        return Tray {
+            on: false,
+            open: false,
+            flag: String::new(),
+            flag_kind: 2,
+            hint: String::new(),
+            cards: vec![],
+            un: vec![],
+        };
+    };
     // the settings with the patch dsState() works out
     let mut s = s0.clone();
     s.insert("pcab".into(), Value::Object(x.pcab.clone()));
-    let plans: Vec<Plan> = p.cvs.iter().enumerate().map(|(i, c)| power_plan(&s, &c.walls, i)).collect();
+    let plans: Vec<Plan> = p
+        .cvs
+        .iter()
+        .enumerate()
+        .map(|(i, c)| power_plan(&s, &c.walls, i))
+        .collect();
     let open = p.get_b("trayOpen");
     let patched = |c: &DsCable| patch_of(&s, &c.key).is_some_and(|q| !q.d.is_empty());
     let un: Vec<&DsCable> = x.cables.iter().filter(|c| !patched(c)).collect();
@@ -85,7 +140,11 @@ pub fn tray(p: &Project, pick: &str) -> Tray {
     for l in &x.load {
         let d = &l.d;
         let house = sn(d, "type") == "house";
-        let mut sub = if house { format!("House power · {} V", js(nf(d, "cv"))) } else { format!("{} A · {}", js(nf(d, "amps")), sn(d, "sys")) };
+        let mut sub = if house {
+            format!("House power · {} V", js(nf(d, "cv")))
+        } else {
+            format!("{} A · {}", js(nf(d, "amps")), sn(d, "sys"))
+        };
         if house {
             for (g, a) in &l.groups {
                 sub += &format!(" · house circuit {g} {:.1} A", a);
@@ -100,17 +159,27 @@ pub fn tray(p: &Project, pick: &str) -> Tray {
             .into_iter()
             .filter(|o| kinds.contains(&o.kind))
             .map(|o| {
-                let on = x.cables.iter().find(|c| patch_of(&s, &c.key).is_some_and(|q| q.d == id && q.o == o.key));
+                let on = x
+                    .cables
+                    .iter()
+                    .find(|c| patch_of(&s, &c.key).is_some_and(|q| q.d == id && q.o == o.key));
                 TSlot {
                     id: format!("{id}|{}", o.key).into(),
                     name: o.name.clone().into(),
-                    prev: picked.map(|c| tray_preview(&s, c, d, &o)).unwrap_or_default().into(),
+                    prev: picked
+                        .map(|c| tray_preview(&s, c, d, &o))
+                        .unwrap_or_default()
+                        .into(),
                     has: on.is_some(),
                     chip: on.map(|c| chip(&s, &x, &plans, c)).unwrap_or_default(),
                 }
             })
             .collect();
-        let oth: Vec<String> = OUTK.iter().filter(|k| !kinds.contains(&k.0) && nf(d, k.0) > 0.0).map(|k| format!("{} × {}", js(nf(d, k.0)), k.1)).collect();
+        let oth: Vec<String> = OUTK
+            .iter()
+            .filter(|k| !kinds.contains(&k.0) && nf(d, k.0) > 0.0)
+            .map(|k| format!("{} × {}", js(nf(d, k.0)), k.1))
+            .collect();
         let note = if !slots.is_empty() {
             String::new()
         } else if x.cables.is_empty() {
@@ -123,12 +192,19 @@ pub fn tray(p: &Project, pick: &str) -> Tray {
             sub: sub.into(),
             slots: model(slots),
             note: note.into(),
-            other: if oth.is_empty() { "".into() } else { format!("Also {} (for other cable types)", oth.join(", ")).into() },
+            other: if oth.is_empty() {
+                "".into()
+            } else {
+                format!("Also {} (for other cable types)", oth.join(", ")).into()
+            },
         });
     }
     let n = un.len();
     let (flag, flag_kind) = if n > 0 {
-        (format!("{n} cable{} not patched", if n > 1 { "s" } else { "" }), 1)
+        (
+            format!("{n} cable{} not patched", if n > 1 { "s" } else { "" }),
+            1,
+        )
     } else if !x.cables.is_empty() {
         ("✓ every cable patched".into(), 0)
     } else {
@@ -138,13 +214,26 @@ pub fn tray(p: &Project, pick: &str) -> Tray {
         Some(c) => format!("Now click an output for {}", c.name),
         None => "Drag a cable onto an output (or click the cable, then the output).".into(),
     };
-    Tray { on: true, open, flag, flag_kind, hint, cards, un: un.into_iter().map(|c| chip(&s, &x, &plans, c)).collect() }
+    Tray {
+        on: true,
+        open,
+        flag,
+        flag_kind,
+        hint,
+        cards,
+        un: un.into_iter().map(|c| chip(&s, &x, &plans, c)).collect(),
+    }
 }
 
 /// the tiles of the picked cable on the selected canvas, as a path in canvas pixels (trayHi)
 pub fn hi_path(p: &Project, key: &str) -> String {
     let mut o = String::new();
-    let Some((cv, cab)) = key.split_once(':').and_then(|(a, b)| Some((a.parse::<usize>().ok()?, b.parse::<i64>().ok()?))) else { return o };
+    let Some((cv, cab)) = key
+        .split_once(':')
+        .and_then(|(a, b)| Some((a.parse::<usize>().ok()?, b.parse::<i64>().ok()?)))
+    else {
+        return o;
+    };
     if cv != p.ac || !pd_on(&p.s) {
         return o;
     }
@@ -162,7 +251,13 @@ pub fn hi_path(p: &Project, key: &str) -> String {
             for e in &ci.tiles {
                 if let Some(q) = pc.of(*e) {
                     let (x, y, ww, hh) = (ox + q.x as f64, oy + q.y as f64, q.w as f64, q.h as f64);
-                    o += &format!("M {x} {y} L {} {y} L {} {} L {x} {} Z ", x + ww, x + ww, y + hh, y + hh);
+                    o += &format!(
+                        "M {x} {y} L {} {y} L {} {} L {x} {} Z ",
+                        x + ww,
+                        x + ww,
+                        y + hh,
+                        y + hh
+                    );
                 }
             }
         }

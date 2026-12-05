@@ -7,10 +7,15 @@ use serde_json::{Map, Value};
 use tilesmith_core::eng::{Pieces, W};
 use tilesmith_core::power::{ds_run_phase, Plan};
 use tilesmith_core::wiring::{El, Port};
-use tiny_skia::{Color, FillRule, LineCap, LineJoin, Paint, PathBuilder, Pixmap, Rect, Stroke, StrokeDash, Transform};
+use tiny_skia::{
+    Color, FillRule, LineCap, LineJoin, Paint, PathBuilder, Pixmap, Rect, Stroke, StrokeDash,
+    Transform,
+};
 
 /// data port colours (PC)
-const PC: [&str; 8] = ["#ff4d4d", "#4dff88", "#4da6ff", "#ffd24d", "#d24dff", "#4dfff0", "#ff944d", "#b0ff4d"];
+const PC: [&str; 8] = [
+    "#ff4d4d", "#4dff88", "#4da6ff", "#ffd24d", "#d24dff", "#4dfff0", "#ff944d", "#b0ff4d",
+];
 // the layers drawn (layered export): bits of crate::L_*; everything by default
 thread_local! {
     pub static LYR: std::cell::Cell<u8> = const { std::cell::Cell::new(0xff) };
@@ -20,7 +25,9 @@ fn lyr(b: u8) -> bool {
 }
 
 /// power circuit colours (POWC)
-const POWC: [&str; 6] = ["#ff9f1c", "#ffd166", "#06d6a0", "#4cc9f0", "#ef476f", "#c77dff"];
+const POWC: [&str; 6] = [
+    "#ff9f1c", "#ffd166", "#06d6a0", "#4cc9f0", "#ef476f", "#c77dff",
+];
 /// phase colours (PHC)
 const PHC: [&str; 3] = ["#ffffff", "#f59e0b", "#3b82f6"];
 const RED: &str = "#ff3b3b";
@@ -38,13 +45,29 @@ fn paint(c: Color) -> Paint<'static> {
 
 pub(crate) fn fill(c: &mut Pixmap, pb: PathBuilder, col: Color) {
     if let Some(p) = pb.finish() {
-        c.fill_path(&p, &paint(col), FillRule::Winding, Transform::identity(), None);
+        c.fill_path(
+            &p,
+            &paint(col),
+            FillRule::Winding,
+            Transform::identity(),
+            None,
+        );
     }
 }
 
-pub(crate) fn stroke(c: &mut Pixmap, pb: PathBuilder, width: f64, col: Color, dash: &[f64], round: bool) {
+pub(crate) fn stroke(
+    c: &mut Pixmap,
+    pb: PathBuilder,
+    width: f64,
+    col: Color,
+    dash: &[f64],
+    round: bool,
+) {
     let Some(p) = pb.finish() else { return };
-    let mut st = Stroke { width: width as f32, ..Default::default() };
+    let mut st = Stroke {
+        width: width as f32,
+        ..Default::default()
+    };
     if round {
         st.line_cap = LineCap::Round;
         st.line_join = LineJoin::Round;
@@ -98,7 +121,11 @@ fn is_shade(p: &str) -> bool {
 
 /// a number as JavaScript prints it (500, 337.5)
 fn js(v: f64) -> String {
-    if v.fract() == 0.0 && v.abs() < 1e15 { format!("{}", v as i64) } else { format!("{v}") }
+    if v.fract() == 0.0 && v.abs() < 1e15 {
+        format!("{}", v as i64)
+    } else {
+        format!("{v}")
+    }
 }
 
 /// posLabel(): the tile-shade patterns' position label on the top-left corner of the wall's first tile
@@ -117,11 +144,29 @@ fn pos_label(m: &Map<String, Value>, pc: &Pieces) -> Option<PosLabel> {
     if !is_shade(pat) || pat == "tileshade-clean" || pc.list.is_empty() {
         return None;
     }
-    let (i, p) = pc.list.iter().enumerate().reduce(|a, q| if q.1.y < a.1.y || (q.1.y == a.1.y && q.1.x < a.1.x) { q } else { a })?;
+    let (i, p) = pc.list.iter().enumerate().reduce(|a, q| {
+        if q.1.y < a.1.y || (q.1.y == a.1.y && q.1.x < a.1.x) {
+            q
+        } else {
+            a
+        }
+    })?;
     let f = 12f64.max((pc.bh as f64 / 22.0).min(pc.bw as f64 / 30.0)) * 0.8;
-    let t = format!("X {},Y {}", nf(m, "ox") as i64 + p.x, nf(m, "oy") as i64 + p.y);
+    let t = format!(
+        "X {},Y {}",
+        nf(m, "ox") as i64 + p.x,
+        nf(m, "oy") as i64 + p.y
+    );
     let tw = text::width(&t, f) + f * 0.5;
-    Some(PosLabel { p: i, t, f, x: p.x as f64 + 4.0, y: p.y as f64 + 4.0, w: tw.min(p.w as f64 - 8.0), h: f * 1.2 })
+    Some(PosLabel {
+        p: i,
+        t,
+        f,
+        x: p.x as f64 + 4.0,
+        y: p.y as f64 + 4.0,
+        w: tw.min(p.w as f64 - 8.0),
+        h: f * 1.2,
+    })
 }
 
 /// tposSize(): the tile position marker (up arrow and row from the bottom, right arrow and column)
@@ -136,12 +181,27 @@ fn tpos_size(tw: f64, th: f64, row: i64, col: i64) -> TposZ {
     let f = 8f64.max(tw.min(th) * 0.11);
     let w1 = text::width_in(Face::Bold, &row.to_string(), f);
     let w2 = text::width_in(Face::Bold, &col.to_string(), f);
-    TposZ { f, w1, w: f * (0.35 * 2.0 + 0.75 + 0.22 + 0.6 + 0.75 + 0.22) + w1 + w2, h: f * 1.35 }
+    TposZ {
+        f,
+        w1,
+        w: f * (0.35 * 2.0 + 0.75 + 0.22 + 0.6 + 0.75 + 0.22) + w1 + w2,
+        h: f * 1.35,
+    }
 }
 
 /// tposTop(): the marker's top (tile-local) clear of the tile labels, the wall's text boxes and the footer band
 #[allow(clippy::too_many_arguments)]
-fn tpos_top(tx: f64, ty: f64, tw: f64, th: f64, z: &TposZ, lab: Option<(f64, f64)>, boxes: &[(f64, f64, f64, f64)], foot: f64, bottom: bool) -> f64 {
+fn tpos_top(
+    tx: f64,
+    ty: f64,
+    tw: f64,
+    th: f64,
+    z: &TposZ,
+    lab: Option<(f64, f64)>,
+    boxes: &[(f64, f64, f64, f64)],
+    foot: f64,
+    bottom: bool,
+) -> f64 {
     let m = 4f64.max(th * 0.04);
     let gap = th * 0.03;
     let px = 4f64.max(tw * 0.06);
@@ -160,7 +220,9 @@ fn tpos_top(tx: f64, ty: f64, tw: f64, th: f64, z: &TposZ, lab: Option<(f64, f64
             return true;
         }
         let (ax, ay) = (tx + px, ty + t);
-        boxes.iter().any(|b| ax < b.0 + b.2 && ax + z.w > b.0 && ay < b.1 + b.3 && ay + z.h > b.1)
+        boxes
+            .iter()
+            .any(|b| ax < b.0 + b.2 && ax + z.w > b.0 && ay < b.1 + b.3 && ay + z.h > b.1)
     };
     if !hit(t0) {
         return t0;
@@ -200,7 +262,17 @@ fn tpos_draw(c: &mut Pixmap, x: f64, y: f64, tw: f64, row: i64, col: i64, top: f
     pb.line_to((ax + hd) as f32, (cy - ah / 2.0 + hd) as f32);
     stroke(c, pb, lw, Color::WHITE, &[], true);
     cx += aw + g;
-    text::draw_in(c, Face::Bold, &row.to_string(), cx, cy + f * 0.05, f, Color::WHITE, Align::Left, None);
+    text::draw_in(
+        c,
+        Face::Bold,
+        &row.to_string(),
+        cx,
+        cy + f * 0.05,
+        f,
+        Color::WHITE,
+        Align::Left,
+        None,
+    );
     cx += z.w1 + sp;
     let mut pb = PathBuilder::new();
     pb.move_to(cx as f32, cy as f32);
@@ -210,12 +282,31 @@ fn tpos_draw(c: &mut Pixmap, x: f64, y: f64, tw: f64, row: i64, col: i64, top: f
     pb.line_to((cx + aw - hd) as f32, (cy + hd) as f32);
     stroke(c, pb, lw, Color::WHITE, &[], true);
     cx += aw + g;
-    text::draw_in(c, Face::Bold, &col.to_string(), cx, cy + f * 0.05, f, Color::WHITE, Align::Left, None);
+    text::draw_in(
+        c,
+        Face::Bold,
+        &col.to_string(),
+        cx,
+        cy + f * 0.05,
+        f,
+        Color::WHITE,
+        Align::Left,
+        None,
+    );
 }
 
 /// group A of a wall: tile borders and corner marks, labels, position markers, position label and the shade footer
 #[allow(clippy::too_many_arguments)]
-pub fn borders_labels(c: &mut Pixmap, s: &Map<String, Value>, m: &Map<String, Value>, pc: &Pieces, wi: usize, multi: bool, mask: &tiny_skia::Mask, scrolling: bool) {
+pub fn borders_labels(
+    c: &mut Pixmap,
+    s: &Map<String, Value>,
+    m: &Map<String, Value>,
+    pc: &Pieces,
+    wi: usize,
+    multi: bool,
+    mask: &tiny_skia::Mask,
+    scrolling: bool,
+) {
     let w = W::of(m);
     let (ox, oy) = (nf(m, "ox"), nf(m, "oy"));
     let (ww, wh) = (pc.bw as f64, pc.bh as f64);
@@ -226,11 +317,22 @@ pub fn borders_labels(c: &mut Pixmap, s: &Map<String, Value>, m: &Map<String, Va
     let tp = if on(s, "tpos") && !cid {
         let nl = ids as usize + addr as usize + mm as usize;
         let sh = is_shade(pat);
-        let mut boxes: Vec<(f64, f64, f64, f64)> = if sh && pat != "tileshade-clean" { shade_boxes(m, ww, wh).into_iter().map(|b| (b.x, b.y, b.w, b.h)).collect() } else { vec![] };
+        let mut boxes: Vec<(f64, f64, f64, f64)> = if sh && pat != "tileshade-clean" {
+            shade_boxes(m, ww, wh)
+                .into_iter()
+                .map(|b| (b.x, b.y, b.w, b.h))
+                .collect()
+        } else {
+            vec![]
+        };
         if let Some(p) = &pl {
             boxes.push((p.x, p.y, p.w, p.h));
         }
-        let foot = if sh { foot_fs(m, wh) * 1.2 + foot_pad(m, wh) + 2.0 } else { 0.0 };
+        let foot = if sh {
+            foot_fs(m, wh) * 1.2 + foot_pad(m, wh) + 2.0
+        } else {
+            0.0
+        };
         Some((nl, boxes, foot))
     } else {
         None
@@ -246,8 +348,21 @@ pub fn borders_labels(c: &mut Pixmap, s: &Map<String, Value>, m: &Map<String, Va
         let pn = 4f64.max(bt * 2.0);
         if lyr(crate::L_GRID) {
             stroke_rect(c, x + bt / 2.0, y + bt / 2.0, tw - bt, th - bt, bt, bc);
-            stroke_rect(c, x + bt + 0.5, y + bt + 0.5, tw - 2.0 * bt - 1.0, th - 2.0 * bt - 1.0, 1.0, rgba(255, 255, 255, 0.25));
-            for (qx, qy) in [(x, y), (x + tw - pn, y), (x, y + th - pn), (x + tw - pn, y + th - pn)] {
+            stroke_rect(
+                c,
+                x + bt + 0.5,
+                y + bt + 0.5,
+                tw - 2.0 * bt - 1.0,
+                th - 2.0 * bt - 1.0,
+                1.0,
+                rgba(255, 255, 255, 0.25),
+            );
+            for (qx, qy) in [
+                (x, y),
+                (x + tw - pn, y),
+                (x, y + th - pn),
+                (x + tw - pn, y + th - pn),
+            ] {
                 fill_rect(c, qx, qy, pn, pn, bc, Transform::identity());
             }
         }
@@ -257,28 +372,84 @@ pub fn borders_labels(c: &mut Pixmap, s: &Map<String, Value>, m: &Map<String, Va
         if (ids || addr || mm) && !cid {
             let lab = |c: &mut Pixmap, t: &str, dy: f64, col: Color| {
                 let lw = text::width_in(Face::Bold, t, fs) + 8.0;
-                fill_rect(c, x + tw / 2.0 - lw / 2.0, y + th / 2.0 + dy - fs / 2.0, lw, fs, rgba(0, 0, 0, 0.65), Transform::identity());
-                text::draw_in(c, Face::Bold, t, x + tw / 2.0, y + th / 2.0 + dy, fs, col, Align::Center, None);
+                fill_rect(
+                    c,
+                    x + tw / 2.0 - lw / 2.0,
+                    y + th / 2.0 + dy - fs / 2.0,
+                    lw,
+                    fs,
+                    rgba(0, 0, 0, 0.65),
+                    Transform::identity(),
+                );
+                text::draw_in(
+                    c,
+                    Face::Bold,
+                    t,
+                    x + tw / 2.0,
+                    y + th / 2.0 + dy,
+                    fs,
+                    col,
+                    Align::Center,
+                    None,
+                );
             };
             let mut dy = -fs * 1.1;
             if ids {
-                let t = format!("{}T{:02} [C{}:R{}]{}", if multi { format!("W{} ", wi + 1) } else { String::new() }, r.id, r.c + 1, r.r + 1, if r.half { " ½" } else { "" });
+                let t = format!(
+                    "{}T{:02} [C{}:R{}]{}",
+                    if multi {
+                        format!("W{} ", wi + 1)
+                    } else {
+                        String::new()
+                    },
+                    r.id,
+                    r.c + 1,
+                    r.r + 1,
+                    if r.half { " ½" } else { "" }
+                );
                 lab(c, &t, dy, Color::WHITE);
                 dy += fs * 1.1;
             }
             if addr {
-                lab(c, &format!("X: {}-{}, Y: {}-{}", r.x, r.x + r.w, r.y, r.y + r.h), dy, rgb("#ffe066"));
+                lab(
+                    c,
+                    &format!("X: {}-{}, Y: {}-{}", r.x, r.x + r.w, r.y, r.y + r.h),
+                    dy,
+                    rgb("#ffe066"),
+                );
                 dy += fs * 1.1;
             }
             if mm {
-                lab(c, &format!("{}×{}mm", js(r.mm.0), js(r.mm.1)), dy, rgb("#9fe"));
+                lab(
+                    c,
+                    &format!("{}×{}mm", js(r.mm.0), js(r.mm.1)),
+                    dy,
+                    rgb("#9fe"),
+                );
             }
         }
         if let Some((nl, boxes, foot)) = &tp {
-            let lab = if *nl > 0 { Some((th / 2.0 - 1.1 * fs - fs / 2.0, th / 2.0 - 1.1 * fs + 1.1 * fs * (*nl as f64 - 1.0) + fs / 2.0)) } else { None };
+            let lab = if *nl > 0 {
+                Some((
+                    th / 2.0 - 1.1 * fs - fs / 2.0,
+                    th / 2.0 - 1.1 * fs + 1.1 * fs * (*nl as f64 - 1.0) + fs / 2.0,
+                ))
+            } else {
+                None
+            };
             let (row, col) = (w.rows - r.r, r.c + 1);
             let z = tpos_size(tw, th, row, col);
-            let top = tpos_top(r.x as f64, r.y as f64, tw, th, &z, lab, boxes, *foot, r.y as f64 + th >= wh - 0.5);
+            let top = tpos_top(
+                r.x as f64,
+                r.y as f64,
+                tw,
+                th,
+                &z,
+                lab,
+                boxes,
+                *foot,
+                r.y as f64 + th >= wh - 0.5,
+            );
             tpos_draw(c, x, y, tw, row, col, top, &z);
         }
     }
@@ -287,16 +458,48 @@ pub fn borders_labels(c: &mut Pixmap, s: &Map<String, Value>, m: &Map<String, Va
     }
     if let Some(p) = &pl {
         let _ = p.p;
-        fill_rect(c, ox + p.x, oy + p.y, p.w, p.h, rgba(0, 0, 0, 0.62), Transform::identity());
-        text::draw_max(c, Face::Sans, &p.t, ox + p.x + p.f * 0.25, oy + p.y + p.h / 2.0, p.f, Color::WHITE, Align::Left, None, Some(p.w - p.f * 0.4));
+        fill_rect(
+            c,
+            ox + p.x,
+            oy + p.y,
+            p.w,
+            p.h,
+            rgba(0, 0, 0, 0.62),
+            Transform::identity(),
+        );
+        text::draw_max(
+            c,
+            Face::Sans,
+            &p.t,
+            ox + p.x + p.f * 0.25,
+            oy + p.y + p.h / 2.0,
+            p.f,
+            Color::WHITE,
+            Align::Left,
+            None,
+            Some(p.w - p.f * 0.4),
+        );
     }
     // the footer again over the tile borders, clipped to the tiles
     if is_shade(pat) && !scrolling {
         if let Some(mut q) = Pixmap::new(pc.bw.max(1) as u32, pc.bh.max(1) as u32) {
             let name = sv(m, "name");
-            footer(&mut q, m, if name.is_empty() { "LED Wall" } else { name }, ww, wh);
+            footer(
+                &mut q,
+                m,
+                if name.is_empty() { "LED Wall" } else { name },
+                ww,
+                wh,
+            );
             q.apply_mask(mask);
-            c.draw_pixmap(ox as i32, oy as i32, q.as_ref(), &tiny_skia::PixmapPaint::default(), Transform::identity(), None);
+            c.draw_pixmap(
+                ox as i32,
+                oy as i32,
+                q.as_ref(),
+                &tiny_skia::PixmapPaint::default(),
+                Transform::identity(),
+                None,
+            );
         }
     }
 }
@@ -305,10 +508,21 @@ pub fn borders_labels(c: &mut Pixmap, s: &Map<String, Value>, m: &Map<String, Va
 fn bolt(c: &mut Pixmap, x: f64, y: f64, h: f64, col: Color) {
     let s = h / 10.0;
     let mut pb = PathBuilder::new();
-    let pts = [(1.6, -5.0), (-3.2, 1.0), (-0.2, 1.0), (-1.6, 5.0), (3.2, -1.2), (0.2, -1.2)];
+    let pts = [
+        (1.6, -5.0),
+        (-3.2, 1.0),
+        (-0.2, 1.0),
+        (-1.6, 5.0),
+        (3.2, -1.2),
+        (0.2, -1.2),
+    ];
     for (i, (a, b)) in pts.iter().enumerate() {
         let (px, py) = ((x + a * s) as f32, (y + b * s) as f32);
-        if i == 0 { pb.move_to(px, py) } else { pb.line_to(px, py) }
+        if i == 0 {
+            pb.move_to(px, py)
+        } else {
+            pb.line_to(px, py)
+        }
     }
     pb.close();
     fill(c, pb, col);
@@ -317,35 +531,83 @@ fn bolt(c: &mut Pixmap, x: f64, y: f64, h: f64, col: Color) {
 /// group B of a wall: the data paths (a line per port through its tiles, arrows, P and R badges) and the power paths
 /// (a dashed line per circuit, a numbered badge with a bolt at the feed end, a square at the last tile)
 #[allow(clippy::too_many_arguments)]
-pub fn paths(c: &mut Pixmap, s: &Map<String, Value>, m: &Map<String, Value>, pc: &Pieces, ports: &[Port], pplan: Option<&Plan>, wi: usize, cc: usize) {
+pub fn paths(
+    c: &mut Pixmap,
+    s: &Map<String, Value>,
+    m: &Map<String, Value>,
+    pc: &Pieces,
+    ports: &[Port],
+    pplan: Option<&Plan>,
+    wi: usize,
+    cc: usize,
+) {
     let (ox, oy) = (nf(m, "ox"), nf(m, "oy"));
     let w = W::of(m);
     let (tw, th) = (w.tw as f64, w.th as f64);
-    let circs = pplan.and_then(|p| p.walls.get(wi)).map(|v| v.as_slice()).unwrap_or(&[]);
+    let circs = pplan
+        .and_then(|p| p.walls.get(wi))
+        .map(|v| v.as_slice())
+        .unwrap_or(&[]);
     let both = !ports.is_empty() && !circs.is_empty();
-    let cc_ = |e: El| pc.of(e).map(|p| (ox + p.x as f64 + p.w as f64 / 2.0, oy + p.y as f64 + p.h as f64 / 2.0, p.w as f64, p.h as f64));
+    let cc_ = |e: El| {
+        pc.of(e).map(|p| {
+            (
+                ox + p.x as f64 + p.w as f64 / 2.0,
+                oy + p.y as f64 + p.h as f64 / 2.0,
+                p.w as f64,
+                p.h as f64,
+            )
+        })
+    };
     let dp = |e: El| cc_(e).map(|(x, y, w, _)| (x - if both { w * 0.2 } else { 0.0 }, y));
-    let pp = |e: El| cc_(e).map(|(x, y, w, h)| if both { (x + w * 0.2, y + h * 0.2) } else { (x, y) });
+    let pp = |e: El| {
+        cc_(e).map(|(x, y, w, h)| {
+            if both {
+                (x + w * 0.2, y + h * 0.2)
+            } else {
+                (x, y)
+            }
+        })
+    };
     let mn = tw.min(th);
     // data paths
     let r0 = 7f64.max(mn / 7.0);
     let lw = 2f64.max(mn / 30.0);
     for pt in ports.iter().filter(|_| lyr(crate::L_DATA)) {
-        let col = rgb(if pt.over { RED } else { PC[(pt.p - 1) % PC.len()] });
+        let col = rgb(if pt.over {
+            RED
+        } else {
+            PC[(pt.p - 1) % PC.len()]
+        });
         let t = &pt.tiles;
         for k in 1..t.len() {
-            let (Some((px, py)), Some((x, y))) = (dp(t[k - 1]), dp(t[k])) else { continue };
+            let (Some((px, py)), Some((x, y))) = (dp(t[k - 1]), dp(t[k])) else {
+                continue;
+            };
             let mut pb = PathBuilder::new();
             pb.move_to(px as f32, py as f32);
             pb.line_to(x as f32, y as f32);
-            stroke(c, pb, lw, col, if pt.over { &[10.0, 6.0] } else { &[] }, false);
+            stroke(
+                c,
+                pb,
+                lw,
+                col,
+                if pt.over { &[10.0, 6.0] } else { &[] },
+                false,
+            );
             let a = (y - py).atan2(x - px);
             let (mx, my) = ((x + px) / 2.0, (y + py) / 2.0);
             let q = 6f64.max(mn / 9.0);
             let mut pb = PathBuilder::new();
             pb.move_to((mx + a.cos() * q) as f32, (my + a.sin() * q) as f32);
-            pb.line_to((mx + (a + 2.5).cos() * q) as f32, (my + (a + 2.5).sin() * q) as f32);
-            pb.line_to((mx + (a - 2.5).cos() * q) as f32, (my + (a - 2.5).sin() * q) as f32);
+            pb.line_to(
+                (mx + (a + 2.5).cos() * q) as f32,
+                (my + (a + 2.5).sin() * q) as f32,
+            );
+            pb.line_to(
+                (mx + (a - 2.5).cos() * q) as f32,
+                (my + (a - 2.5).sin() * q) as f32,
+            );
             fill(c, pb, col);
         }
         let badge = |c: &mut Pixmap, e: El, lab: &str, ret: bool, dx: f64| {
@@ -362,7 +624,18 @@ pub fn paths(c: &mut Pixmap, s: &Map<String, Value>, m: &Map<String, Value>, pc:
             if ret {
                 stroke(c, path, 2f64.max(r0 / 5.0), col, &[], false);
             }
-            text::draw_max(c, Face::Bold, lab, x, y + r0 * 0.05, r0 * 0.95, if ret { col } else { Color::BLACK }, Align::Center, None, Some(r0 * 1.8));
+            text::draw_max(
+                c,
+                Face::Bold,
+                lab,
+                x,
+                y + r0 * 0.05,
+                r0 * 0.95,
+                if ret { col } else { Color::BLACK },
+                Align::Center,
+                None,
+                Some(r0 * 1.8),
+            );
         };
         if let (Some(&a), Some(&b)) = (t.first(), t.last()) {
             let d = if t.len() == 1 { r0 * 1.15 } else { 0.0 };
@@ -378,7 +651,11 @@ pub fn paths(c: &mut Pixmap, s: &Map<String, Value>, m: &Map<String, Value>, pc:
     let r1 = 7f64.max(mn / 8.0);
     let lw2 = 2f64.max(mn / 36.0);
     for ci in circs {
-        let ph = if on(s, "phaseView") { ds_run_phase(s, plan, cc, ci.k) } else { None };
+        let ph = if on(s, "phaseView") {
+            ds_run_phase(s, plan, cc, ci.k)
+        } else {
+            None
+        };
         let col = rgb(if ci.over {
             RED
         } else if let Some(p) = &ph {
@@ -391,7 +668,9 @@ pub fn paths(c: &mut Pixmap, s: &Map<String, Value>, m: &Map<String, Value>, pc:
         let t = &ci.tiles;
         let seg = |c: &mut Pixmap, dash: &[f64], lw: f64, st: Color| {
             for j in 1..t.len() {
-                let (Some((x1, y1)), Some((x2, y2))) = (pp(t[j - 1]), pp(t[j])) else { continue };
+                let (Some((x1, y1)), Some((x2, y2))) = (pp(t[j - 1]), pp(t[j])) else {
+                    continue;
+                };
                 let mut pb = PathBuilder::new();
                 pb.move_to(x1 as f32, y1 as f32);
                 pb.line_to(x2 as f32, y2 as f32);
@@ -405,15 +684,43 @@ pub fn paths(c: &mut Pixmap, s: &Map<String, Value>, m: &Map<String, Value>, pc:
         if t.len() > 1 {
             if let Some((x, y)) = t.last().and_then(|&e| pp(e)) {
                 if both {
-                    fill_rect(c, x - r1 * 0.5, y - r1 * 0.5, r1, r1, Color::BLACK, Transform::identity());
+                    fill_rect(
+                        c,
+                        x - r1 * 0.5,
+                        y - r1 * 0.5,
+                        r1,
+                        r1,
+                        Color::BLACK,
+                        Transform::identity(),
+                    );
                 }
-                fill_rect(c, x - r1 * 0.35, y - r1 * 0.35, r1 * 0.7, r1 * 0.7, col, Transform::identity());
+                fill_rect(
+                    c,
+                    x - r1 * 0.35,
+                    y - r1 * 0.35,
+                    r1 * 0.7,
+                    r1 * 0.7,
+                    col,
+                    Transform::identity(),
+                );
             }
         }
         if let Some((x, y)) = t.first().and_then(|&e| pp(e)) {
             let lab = match &ph {
-                Some(p) => format!("{} {}", plan.c_label(ci.k), p.iter().map(|&i| ["A", "B", "C"][i]).collect::<String>()),
-                None => format!("{}{}", ci.k, if ci.share > 0 { &"abc"[ci.sidx..ci.sidx + 1] } else { "" }),
+                Some(p) => format!(
+                    "{} {}",
+                    plan.c_label(ci.k),
+                    p.iter().map(|&i| ["A", "B", "C"][i]).collect::<String>()
+                ),
+                None => format!(
+                    "{}{}",
+                    ci.k,
+                    if ci.share > 0 {
+                        &"abc"[ci.sidx..ci.sidx + 1]
+                    } else {
+                        ""
+                    }
+                ),
             };
             let (pad, bw_, gap) = (r1 * 0.35, r1 * 0.7, r1 * 0.12);
             let tw_ = text::width_in(Face::Bold, &lab, r1 * 0.95);
@@ -425,7 +732,17 @@ pub fn paths(c: &mut Pixmap, s: &Map<String, Value>, m: &Map<String, Value>, pc:
             fill(c, pb, rgb("#111"));
             stroke(c, path, 2f64.max(r1 / 5.0), col, &[], false);
             bolt(c, x0 + pad + bw_ / 2.0, y, r1 * 1.05, col);
-            text::draw_in(c, Face::Bold, &lab, x0 + pad + bw_ + gap, y + r1 * 0.05, r1 * 0.95, col, Align::Left, None);
+            text::draw_in(
+                c,
+                Face::Bold,
+                &lab,
+                x0 + pad + bw_ + gap,
+                y + r1 * 0.05,
+                r1 * 0.95,
+                col,
+                Align::Left,
+                None,
+            );
         }
     }
 }

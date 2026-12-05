@@ -11,7 +11,11 @@ fn main() {
         Some(f @ ("svg" | "psd")) => {
             let k = tilesmith_render::layers::lyr_keys(&p);
             let g = a.get(4).map(|s| s.as_str()).unwrap_or("A");
-            let b = if f == "svg" { tilesmith_render::layers::lyr_svg(&p, 0, &k, g) } else { tilesmith_render::layers::lyr_psd(&p, 0, &k, g) };
+            let b = if f == "svg" {
+                tilesmith_render::layers::lyr_svg(&p, 0, &k, g)
+            } else {
+                tilesmith_render::layers::lyr_psd(&p, 0, &k, g)
+            };
             (b, k.len())
         }
         _ => tilesmith_render::pdf::export_pdf(&p, true, st).unwrap(),

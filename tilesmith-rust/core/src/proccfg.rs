@@ -3,10 +3,10 @@
 //! stored .zip. The .scr layout follows the open-source decoder in sarakusha/novastar (MIT, read from NovaLCT): "DSCI"
 //! header, DVI info, screen info (Standard screens of cabinet regions: sending card, port, order on the cable,
 //! position, size) and screen adjust info, each with a 16-bit byte-sum checksum.
+use crate::catalog::tables;
 use crate::eng::{pieces, W};
 use crate::export::cv_tag;
 use crate::info::{js, red_plan};
-use crate::catalog::tables;
 use crate::project::Project;
 use crate::wiring::{port_plan, proc_on};
 use serde_json::{json, Map, Value};
@@ -17,7 +17,12 @@ pub fn cfg_nova(p: &Project) -> bool {
 }
 
 fn brand(p: &Project) -> Option<String> {
-    tables().get("PROC").get(p.s.get("proc").and_then(|v| v.as_str()).unwrap_or("")).and_then(|m| m.get("brand")).and_then(|v| v.as_str()).map(|s| s.to_string())
+    tables()
+        .get("PROC")
+        .get(p.s.get("proc").and_then(|v| v.as_str()).unwrap_or(""))
+        .and_then(|m| m.get("brand"))
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_string())
 }
 
 /// SB(n): a tiny little-endian binary writer over an n-byte buffer
@@ -42,7 +47,9 @@ impl Sb {
     }
     fn sum(&self, a: usize, e: Option<usize>) -> i64 {
         let e = e.unwrap_or(self.0.len());
-        self.0[a..e].iter().fold(0i64, |x, b| (x + *b as i64) & 65535)
+        self.0[a..e]
+            .iter()
+            .fold(0i64, |x, b| (x + *b as i64) & 65535)
     }
 }
 
@@ -76,7 +83,15 @@ pub fn scr_bytes(cw: i64, ch: i64, screens: &[Screen]) -> Vec<u8> {
     d.u16(8, ch);
     let s = d.sum(4, None);
     d.u16(2, s);
-    let ext = format!("[{}]", (0..screens.len()).map(|i| format!(r#"{{"si":{i},"x1":0,"y1":0,"x2":0,"y2":0,"x3":0,"y3":0,"x4":0,"y4":0}}"#)).collect::<Vec<_>>().join(","));
+    let ext = format!(
+        "[{}]",
+        (0..screens.len())
+            .map(|i| format!(
+                r#"{{"si":{i},"x1":0,"y1":0,"x2":0,"y2":0,"x3":0,"y3":0,"x4":0,"y4":0}}"#
+            ))
+            .collect::<Vec<_>>()
+            .join(",")
+    );
     let ext = ext.as_bytes();
     let lens: Vec<usize> = screens.iter().map(|s| 10 + 17 * s.regions.len()).collect();
     let hd = 133 + 4 * screens.len();
@@ -199,7 +214,11 @@ pub fn cfg_rows(p: &Project, ci: usize) -> Vec<Row> {
                     w: r.w,
                     h: r.h,
                     half: r.half,
-                    model: m.get("preset").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+                    model: m
+                        .get("preset")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .to_string(),
                 });
             }
         }
@@ -252,7 +271,11 @@ fn crc32(b: &[u8]) -> u32 {
     for x in b {
         c ^= *x as u32;
         for _ in 0..8 {
-            c = if c & 1 != 0 { 0xedb8_8320 ^ (c >> 1) } else { c >> 1 };
+            c = if c & 1 != 0 {
+                0xedb8_8320 ^ (c >> 1)
+            } else {
+                c >> 1
+            };
         }
     }
     c ^ 0xffff_ffff
@@ -315,7 +338,9 @@ fn csv_cell(v: &str) -> String {
 /// whole floats as integers, like JSON.stringify
 fn norm(v: Value) -> Value {
     match v {
-        Value::Number(n) if !n.is_i64() && !n.is_u64() => crate::project::num(n.as_f64().unwrap_or(0.0)),
+        Value::Number(n) if !n.is_i64() && !n.is_u64() => {
+            crate::project::num(n.as_f64().unwrap_or(0.0))
+        }
         Value::Array(a) => Value::Array(a.into_iter().map(norm).collect()),
         Value::Object(o) => Value::Object(o.into_iter().map(|(k, v)| (k, norm(v))).collect()),
         v => v,
@@ -347,7 +372,11 @@ pub fn config_files(p: &Project) -> Result<Cfg, &'static str> {
     let nova = cfg_nova(p);
     let (mut files, mut sum): (Vec<(String, Vec<u8>)>, Vec<String>) = (vec![], vec![]);
     let mut none = true;
-    let pname = p.s.get("proc").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let pname =
+        p.s.get("proc")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
     for (ci, c) in p.cvs.iter().enumerate() {
         let rows = cfg_rows(p, ci);
         let tag = cv_tag(p, ci);
@@ -385,7 +414,10 @@ pub fn config_files(p: &Project) -> Result<Cfg, &'static str> {
             if let Some(n) = m.get("name") {
                 o.insert("wall".into(), n.clone());
             }
-            o.insert("redundancy".into(), rp.got.get(i).map(|s| json!(s)).unwrap_or(Value::Null));
+            o.insert(
+                "redundancy".into(),
+                rp.got.get(i).map(|s| json!(s)).unwrap_or(Value::Null),
+            );
             ret.push(Value::Object(o));
         }
         let walls: Vec<Value> = c
@@ -393,7 +425,13 @@ pub fn config_files(p: &Project) -> Result<Cfg, &'static str> {
             .iter()
             .map(|m| {
                 let mut o = Map::new();
-                for (k, f) in [("name", "name"), ("x", "ox"), ("y", "oy"), ("cols", "cols"), ("rows", "rows")] {
+                for (k, f) in [
+                    ("name", "name"),
+                    ("x", "ox"),
+                    ("y", "oy"),
+                    ("cols", "cols"),
+                    ("rows", "rows"),
+                ] {
                     if let Some(v) = m.get(f) {
                         o.insert(k.into(), v.clone());
                     }
@@ -423,24 +461,57 @@ pub fn config_files(p: &Project) -> Result<Cfg, &'static str> {
         files.push((format!("wiring{tag}.json"), json1(&norm(j)).into_bytes()));
         if nova {
             let sc = cfg_screens(p, ci, &rows);
-            let big = sc.iter().any(|s| s.regions.iter().any(|r| r.s > 255 || r.p > 255));
+            let big = sc
+                .iter()
+                .any(|s| s.regions.iter().any(|r| r.s > 255 || r.p > 255));
             if !big && sc.len() <= 255 {
-                files.push((format!("novastar-screen{tag}.scr"), scr_bytes(c.cw, c.ch, &sc)));
-                sum.push(format!("{}: {} screen{}, {} cabinets", c.name, sc.len(), if sc.len() == 1 { "" } else { "s" }, rows.len()));
+                files.push((
+                    format!("novastar-screen{tag}.scr"),
+                    scr_bytes(c.cw, c.ch, &sc),
+                ));
+                sum.push(format!(
+                    "{}: {} screen{}, {} cabinets",
+                    c.name,
+                    sc.len(),
+                    if sc.len() == 1 { "" } else { "s" },
+                    rows.len()
+                ));
             }
         }
     }
     // receiving card files the walls use (carried in the project file)
-    let rc = p.keep.get("rc").and_then(|v| v.as_object()).cloned().unwrap_or_default();
+    let rc = p
+        .keep
+        .get("rc")
+        .and_then(|v| v.as_object())
+        .cloned()
+        .unwrap_or_default();
     let mut used: Vec<(String, Vec<String>)> = vec![];
     for c in &p.cvs {
         for w in &c.walls {
             let id = w.get("rcfg").and_then(|v| v.as_str()).unwrap_or("");
-            if id.is_empty() || !rc.get(id).is_some_and(|x| x.get("data").is_some_and(|d| d.is_string())) {
+            if id.is_empty()
+                || !rc
+                    .get(id)
+                    .is_some_and(|x| x.get("data").is_some_and(|d| d.is_string()))
+            {
                 continue;
             }
-            let wn = w.get("name").and_then(|v| v.as_str()).filter(|s| !s.is_empty()).unwrap_or("wall");
-            let s = format!("{}{} ({})", if p.cvs.len() > 1 { format!("{} / ", c.name) } else { String::new() }, wn, w.get("preset").and_then(|v| v.as_str()).unwrap_or(""));
+            let wn = w
+                .get("name")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.is_empty())
+                .unwrap_or("wall");
+            let s = format!(
+                "{}{} ({})",
+                if p.cvs.len() > 1 {
+                    format!("{} / ", c.name)
+                } else {
+                    String::new()
+                },
+                wn,
+                w.get("preset").and_then(|v| v.as_str()).unwrap_or("")
+            );
             match used.iter_mut().find(|u| u.0 == id) {
                 Some(u) => u.1.push(s),
                 None => used.push((id.to_string(), vec![s])),
@@ -448,30 +519,71 @@ pub fn config_files(p: &Project) -> Result<Cfg, &'static str> {
         }
     }
     let mut seen: Vec<String> = vec![];
-    let mut readme = vec!["NovaStar receiving card files used in this project".to_string(), String::new()];
+    let mut readme = vec![
+        "NovaStar receiving card files used in this project".to_string(),
+        String::new(),
+    ];
     let mut n_used = 0;
     for (id, ws) in &used {
         let r = &rc[id];
-        let Some(data) = r.get("data").and_then(|v| v.as_str()).and_then(crate::rc::b64d) else { continue };
+        let Some(data) = r
+            .get("data")
+            .and_then(|v| v.as_str())
+            .and_then(crate::rc::b64d)
+        else {
+            continue;
+        };
         n_used += 1;
-        let ext = if r.get("ext").and_then(|v| v.as_str()) == Some("rcfg") { "rcfg" } else { "rcfgx" };
-        let rname: String = r.get("name").and_then(|v| v.as_str()).map(|s| s.to_string()).unwrap_or(format!("receiving-card.{ext}")).chars().take(120).collect();
+        let ext = if r.get("ext").and_then(|v| v.as_str()) == Some("rcfg") {
+            "rcfg"
+        } else {
+            "rcfgx"
+        };
+        let rname: String = r
+            .get("name")
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string())
+            .unwrap_or(format!("receiving-card.{ext}"))
+            .chars()
+            .take(120)
+            .collect();
         let mut nm = format!("receiving-card-files/{rname}");
         while seen.contains(&nm) {
             let suf = format!("-{}", id.chars().take(6).collect::<String>());
             let low = nm.to_ascii_lowercase();
-            let cut = if low.ends_with(".rcfgx") { nm.len() - 6 } else if low.ends_with(".rcfg") { nm.len() - 5 } else { nm.len() };
+            let cut = if low.ends_with(".rcfgx") {
+                nm.len() - 6
+            } else if low.ends_with(".rcfg") {
+                nm.len() - 5
+            } else {
+                nm.len()
+            };
             nm = format!("{}{suf}{}", &nm[..cut], &nm[cut..]);
         }
         seen.push(nm.clone());
         files.push((nm, data));
         sum.push(format!("{rname}: {}", ws.join(", ")));
-        let s = |k: &str, n: usize| r.get(k).and_then(|v| v.as_str()).unwrap_or("").chars().take(n).collect::<String>();
+        let s = |k: &str, n: usize| {
+            r.get(k)
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .chars()
+                .take(n)
+                .collect::<String>()
+        };
         let (vd, rv) = (s("vendor", 60), s("revision", 40));
         readme.push(format!(
             "{rname}{}{}\r\n  used on: {}",
-            if vd.is_empty() { String::new() } else { format!(" | vendor/source: {vd}") },
-            if rv.is_empty() { String::new() } else { format!(" | revision: {rv}") },
+            if vd.is_empty() {
+                String::new()
+            } else {
+                format!(" | vendor/source: {vd}")
+            },
+            if rv.is_empty() {
+                String::new()
+            } else {
+                format!(" | revision: {rv}")
+            },
             ws.join(", ")
         ));
     }
@@ -479,7 +591,10 @@ pub fn config_files(p: &Project) -> Result<Cfg, &'static str> {
         none = false;
         readme.push(String::new());
         readme.push("Send them to the receiving cards in NovaLCT (Screen Configuration > Receiving Card > Load from File, then Send and Save) only on cabinets that match the file.".into());
-        files.push(("receiving-card-files/README.txt".into(), readme.join("\r\n").into_bytes()));
+        files.push((
+            "receiving-card-files/README.txt".into(),
+            readme.join("\r\n").into_bytes(),
+        ));
     }
     if none {
         return Err("Wire some data first (Data wiring), then download the config file.");
@@ -501,7 +616,15 @@ pub fn config_files(p: &Project) -> Result<Cfg, &'static str> {
         "Made by TileSmith. Verify everything on the processor before use.".into(),
     ];
     files.push(("README.txt".into(), rd.join("\r\n").into_bytes()));
-    let name = format!("tilesmith-{}{}.zip", if nova { "novastar-config" } else { "wiring" }, if p.cvs.len() > 1 { String::new() } else { cv_tag(p, p.ac) });
+    let name = format!(
+        "tilesmith-{}{}.zip",
+        if nova { "novastar-config" } else { "wiring" },
+        if p.cvs.len() > 1 {
+            String::new()
+        } else {
+            cv_tag(p, p.ac)
+        }
+    );
     Ok(Cfg { files, name, sum })
 }
 

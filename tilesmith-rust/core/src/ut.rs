@@ -5,7 +5,17 @@ use crate::project::{num, Project};
 use serde_json::{json, Map, Value};
 
 /// the brands of the built-in catalogue (PBR); a name starting with one of them is a built-in model
-pub const PBR: [&str; 9] = ["ROE", "Absen", "Unilumin", "INFiLED", "AOTO", "Gloshine", "YES TECH", "Owl Vision", "Aluvision"];
+pub const PBR: [&str; 9] = [
+    "ROE",
+    "Absen",
+    "Unilumin",
+    "INFiLED",
+    "AOTO",
+    "Gloshine",
+    "YES TECH",
+    "Owl Vision",
+    "Aluvision",
+];
 /// the wall keys of the eight figures
 pub const KEYS: [&str; 8] = ["wmm", "hmm", "tw", "th", "pitch", "kg", "wmax", "dmm"];
 
@@ -33,7 +43,9 @@ fn put(ut: &mut Ut, n: &str, a: Fig) {
     }
 }
 fn builtin(n: &str) -> Option<Fig> {
-    tables().model(n).map(|m| [m.wmm, m.hmm, m.pxw, m.pxh, m.pitch, m.kg, m.wmax, m.dmm])
+    tables()
+        .model(n)
+        .map(|m| [m.wmm, m.hmm, m.pxw, m.pxh, m.pitch, m.kg, m.wmax, m.dmm])
 }
 /// Object.hasOwn(P, n): a built-in or own model of that name
 fn known(ut: &Ut, n: &str) -> Option<Fig> {
@@ -53,13 +65,25 @@ pub fn apply(p: &mut Project, a: &Fig) {
 
 /// the stored form (tiles.json and a project's `ut`)
 pub fn to_json(ut: &Ut) -> Map<String, Value> {
-    ut.iter().map(|(n, a)| (n.clone(), json!(a.iter().map(|v| num(*v)).collect::<Vec<_>>()))).collect()
+    ut.iter()
+        .map(|(n, a)| {
+            (
+                n.clone(),
+                json!(a.iter().map(|v| num(*v)).collect::<Vec<_>>()),
+            )
+        })
+        .collect()
 }
 pub fn from_json(o: &Map<String, Value>) -> Ut {
     o.iter()
         .filter_map(|(n, v)| {
-            let a: Vec<f64> = v.as_array()?.iter().map(|x| x.as_f64().unwrap_or(f64::NAN)).collect();
-            (ok(&a) && !bad(n)).then(|| (n.clone(), [a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7]]))
+            let a: Vec<f64> = v
+                .as_array()?
+                .iter()
+                .map(|x| x.as_f64().unwrap_or(f64::NAN))
+                .collect();
+            (ok(&a) && !bad(n))
+                .then(|| (n.clone(), [a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7]]))
         })
         .collect()
 }
@@ -68,9 +92,18 @@ pub fn from_json(o: &Map<String, Value>) -> Ut {
 pub fn sync(p: &mut Project, ut: &Ut) {
     let mut o = Map::new();
     let cur = p.get_s("preset");
-    for n in p.cvs.iter().flat_map(|c| c.walls.iter()).filter_map(|w| w.get("preset").and_then(|v| v.as_str())).chain([cur.as_str()]) {
+    for n in p
+        .cvs
+        .iter()
+        .flat_map(|c| c.walls.iter())
+        .filter_map(|w| w.get("preset").and_then(|v| v.as_str()))
+        .chain([cur.as_str()])
+    {
         if let Some(a) = get(ut, n) {
-            o.insert(n.to_string(), json!(a.iter().map(|v| num(*v)).collect::<Vec<_>>()));
+            o.insert(
+                n.to_string(),
+                json!(a.iter().map(|v| num(*v)).collect::<Vec<_>>()),
+            );
         }
     }
     if o.is_empty() {
@@ -84,7 +117,9 @@ pub fn sync(p: &mut Project, ut: &Ut) {
 /// as "<name> (from project)" and the project's walls are pointed at it, so opening a project never changes its
 /// numbers. Returns whether the library changed.
 pub fn from_project(p: &mut Project, ut: &mut Ut) -> bool {
-    let Some(o) = p.keep.get("ut").and_then(|v| v.as_object()).cloned() else { return false };
+    let Some(o) = p.keep.get("ut").and_then(|v| v.as_object()).cloned() else {
+        return false;
+    };
     let mut map: Vec<(String, String)> = vec![];
     let mut changed = false;
     for (n, a) in from_json(&o) {
@@ -106,7 +141,11 @@ pub fn from_project(p: &mut Project, ut: &mut Ut) -> bool {
     if !map.is_empty() {
         for c in p.cvs.iter_mut() {
             for w in c.walls.iter_mut() {
-                let pr = w.get("preset").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                let pr = w
+                    .get("preset")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
                 if let Some((_, m)) = map.iter().find(|x| x.0 == pr) {
                     w.insert("preset".into(), json!(m));
                 }
@@ -128,7 +167,10 @@ pub fn auto(p: &mut Project, ut: &mut Ut) -> Option<String> {
     let mut msg = None;
     if get(ut, &n).is_none() {
         let base = if !n.is_empty() && n != "Custom" {
-            PBR.iter().find_map(|b| n.strip_prefix(&format!("{b} "))).unwrap_or(&n).to_string()
+            PBR.iter()
+                .find_map(|b| n.strip_prefix(&format!("{b} ")))
+                .unwrap_or(&n)
+                .to_string()
         } else {
             "Custom tile".to_string()
         };
@@ -149,8 +191,19 @@ pub fn auto(p: &mut Project, ut: &mut Ut) -> Option<String> {
 
 /// utSaveCur(): Save name. Names (or renames) the selected own tile, or saves the current figures under that name.
 /// Also returns the receiving card files whose model links changed (to store).
-pub fn save_cur(p: &mut Project, ut: &mut Ut, rc: &mut [crate::rc::RcFile], name: &str) -> Result<(String, Vec<String>), String> {
-    let mut n: String = name.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(40).collect();
+pub fn save_cur(
+    p: &mut Project,
+    ut: &mut Ut,
+    rc: &mut [crate::rc::RcFile],
+    name: &str,
+) -> Result<(String, Vec<String>), String> {
+    let mut n: String = name
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .take(40)
+        .collect();
     if n.is_empty() {
         return Err("Type a name for your tile preset first.".into());
     }
@@ -189,7 +242,13 @@ pub fn save_cur(p: &mut Project, ut: &mut Ut, rc: &mut [crate::rc::RcFile], name
     put(ut, &n, a);
     p.wall_mut().insert("preset".into(), json!(n));
     sync(p, ut);
-    Ok((format!("{} \"{n}\" in your tiles. It is stored in this app and in every project that uses it.", if had { "Updated" } else { "Saved" }), touched))
+    Ok((
+        format!(
+            "{} \"{n}\" in your tiles. It is stored in this app and in every project that uses it.",
+            if had { "Updated" } else { "Saved" }
+        ),
+        touched,
+    ))
 }
 
 /// utDelCur(): deletes the selected own tile; walls that used it keep their figures as Custom
@@ -205,7 +264,9 @@ pub fn del_cur(p: &mut Project, ut: &mut Ut) -> Option<String> {
         }
     }
     sync(p, ut);
-    Some(format!("Deleted \"{n}\". Walls using it keep their values as Custom."))
+    Some(format!(
+        "Deleted \"{n}\". Walls using it keep their values as Custom."
+    ))
 }
 
 /// Find a tile: the models whose name contains the text (case does not matter), own tiles after built-in ones, with
@@ -216,7 +277,12 @@ pub fn find(ut: &Ut, q: &str, max: usize) -> Vec<(String, String)> {
         return vec![];
     }
     let tser = tables().get("TSER");
-    let brand = |k: &str| PBR.iter().find(|b| k.starts_with(&format!("{b} "))).copied().unwrap_or("Custom");
+    let brand = |k: &str| {
+        PBR.iter()
+            .find(|b| k.starts_with(&format!("{b} ")))
+            .copied()
+            .unwrap_or("Custom")
+    };
     let js = crate::info::js;
     tables()
         .model_names()
@@ -224,9 +290,21 @@ pub fn find(ut: &Ut, q: &str, max: usize) -> Vec<(String, String)> {
         .filter(|k| *k != "Custom" && get(ut, k).is_none())
         .map(|k| {
             let m = tables().model(k).unwrap_or_default();
-            (k.to_string(), format!("{} · {} mm · {}×{}", tser.get(k).and_then(|v| v.as_str()).unwrap_or(brand(k)), js(m.pitch), js(m.wmm), js(m.hmm)))
+            (
+                k.to_string(),
+                format!(
+                    "{} · {} mm · {}×{}",
+                    tser.get(k).and_then(|v| v.as_str()).unwrap_or(brand(k)),
+                    js(m.pitch),
+                    js(m.wmm),
+                    js(m.hmm)
+                ),
+            )
         })
-        .chain(ut.iter().map(|(n, _)| (n.clone(), "Custom · your tile".to_string())))
+        .chain(
+            ut.iter()
+                .map(|(n, _)| (n.clone(), "Custom · your tile".to_string())),
+        )
         .filter(|(k, _)| k.to_lowercase().contains(&q))
         .take(max)
         .collect()
@@ -241,7 +319,10 @@ mod t {
         let mut ut: Ut = vec![];
         p.set("preset", "ROE Black Pearl BP2V2");
         p.set("pitch", "3");
-        assert_eq!(auto(&mut p, &mut ut).as_deref(), Some("Saved as your own tile \"Black Pearl BP2V2 (custom)\" under Custom."));
+        assert_eq!(
+            auto(&mut p, &mut ut).as_deref(),
+            Some("Saved as your own tile \"Black Pearl BP2V2 (custom)\" under Custom.")
+        );
         assert_eq!(p.get_s("preset"), "Black Pearl BP2V2 (custom)");
         assert_eq!(get(&ut, "Black Pearl BP2V2 (custom)").unwrap()[4], 3.0);
         // a second edit updates the same tile
@@ -249,23 +330,42 @@ mod t {
         assert_eq!(auto(&mut p, &mut ut), None);
         assert_eq!(ut.len(), 1);
         // rename
-        let mut rc = vec![crate::rc::RcFile { id: "x".into(), models: vec!["Black Pearl BP2V2 (custom)".into()], ..Default::default() }];
+        let mut rc = vec![crate::rc::RcFile {
+            id: "x".into(),
+            models: vec!["Black Pearl BP2V2 (custom)".into()],
+            ..Default::default()
+        }];
         let (m, touched) = save_cur(&mut p, &mut ut, &mut rc, "  Venue   panel ").unwrap();
         assert!(m.starts_with("Saved \"Venue panel\""));
         assert_eq!(touched, vec!["x".to_string()]);
         assert_eq!(rc[0].models[0], "Venue panel");
         assert_eq!(p.get_s("preset"), "Venue panel");
-        assert!(save_cur(&mut p, &mut ut, &mut rc, "ROE Black Pearl BP2V2").unwrap().0.contains("My ROE Black Pearl BP2V2"));
-        assert_eq!(p.keep.get("ut").and_then(|v| v.as_object()).map(|o| o.len()), Some(1));
+        assert!(save_cur(&mut p, &mut ut, &mut rc, "ROE Black Pearl BP2V2")
+            .unwrap()
+            .0
+            .contains("My ROE Black Pearl BP2V2"));
+        assert_eq!(
+            p.keep
+                .get("ut")
+                .and_then(|v| v.as_object())
+                .map(|o| o.len()),
+            Some(1)
+        );
         // a project with a same-named tile of other figures comes in renamed
         let mut q = p.clone();
-        let mut other: Ut = vec![("My ROE Black Pearl BP2V2".into(), [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0])];
+        let mut other: Ut = vec![(
+            "My ROE Black Pearl BP2V2".into(),
+            [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0],
+        )];
         assert!(from_project(&mut q, &mut other));
         assert_eq!(q.get_s("preset"), "My ROE Black Pearl BP2V2 (from project)");
         // delete: walls keep their figures as Custom
         assert!(del_cur(&mut p, &mut ut).is_some());
         assert_eq!(p.get_s("preset"), "Custom");
         assert!(ut.is_empty() || get(&ut, "My ROE Black Pearl BP2V2").is_none());
-        assert_eq!(find(&ut, "bp2v2", 3).first().map(|x| x.0.as_str()), Some("ROE Black Pearl BP2V2"));
+        assert_eq!(
+            find(&ut, "bp2v2", 3).first().map(|x| x.0.as_str()),
+            Some("ROE Black Pearl BP2V2")
+        );
     }
 }

@@ -27,7 +27,9 @@ impl Lens {
     fn items(&self, nm: &str, unit: &str, sc: i64) -> Vec<Item> {
         let mut v: Vec<_> = self.0.iter().collect();
         v.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap());
-        v.into_iter().map(|(k, _, n)| (format!("{nm} {k} {unit}"), *n, sc)).collect()
+        v.into_iter()
+            .map(|(k, _, n)| (format!("{nm} {k} {unit}"), *n, sc))
+            .collect()
     }
 }
 
@@ -51,11 +53,19 @@ pub fn pull_items(p: &Project, zid: Option<i64>) -> Vec<(String, Vec<Item>)> {
     let s = &p.s;
     let zs = zones(p);
     let in_z = |w: &Map<String, Value>| zid.is_none_or(|z| zone_of(p, w) == z);
-    let g_here = |id: i64| zid.is_none_or(|z| (if zs.iter().any(|x| x.id == id) { id } else { 0 }) == z);
+    let g_here =
+        |id: i64| zid.is_none_or(|z| (if zs.iter().any(|x| x.id == id) { id } else { 0 }) == z);
     let (st, sc) = (p.get_f("spT"), p.get_f("spC") as i64);
-    let sp = |n: i64| if n > 0 { (n as f64 * st / 100.0 - 1e-9).ceil() as i64 } else { 0 };
+    let sp = |n: i64| {
+        if n > 0 {
+            (n as f64 * st / 100.0 - 1e-9).ceil() as i64
+        } else {
+            0
+        }
+    };
     let mut v: Vec<(String, i64)> = vec![];
-    let add = |v: &mut Vec<(String, i64)>, k: String, n: i64| match v.iter_mut().find(|x| x.0 == k) {
+    let add = |v: &mut Vec<(String, i64)>, k: String, n: i64| match v.iter_mut().find(|x| x.0 == k)
+    {
         Some(x) => x.1 += n,
         None => v.push((k, n)),
     };
@@ -63,7 +73,8 @@ pub fn pull_items(p: &Project, zid: Option<i64>) -> Vec<(String, Vec<Item>)> {
     let mut cp: Vec<(&'static str, Lens)> = vec![];
     let (mut fbox, mut fconv) = (0i64, 0i64);
     let mut ftr = Lens::default();
-    let (mut proc, mut bproc, mut sproc, mut lnk, mut jd, mut jp, mut dhome, mut lbl) = (0i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0usize);
+    let (mut proc, mut bproc, mut sproc, mut lnk, mut jd, mut jp, mut dhome, mut lbl) =
+        (0i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0usize);
     let mut by_len = false;
     let mut rg: Vec<(String, i64, bool)> = vec![];
     let mut brk: Vec<(&'static str, i64)> = vec![];
@@ -86,15 +97,29 @@ pub fn pull_items(p: &Project, zid: Option<i64>) -> Vec<(String, Vec<Item>)> {
                 add(&mut v, format!("{pre} (half tile)"), h);
             }
         }
-        let plan: Vec<Vec<Port>> = if pon { port_plan(s, walls) } else { walls.iter().map(|_| vec![]).collect() };
+        let plan: Vec<Vec<Port>> = if pon {
+            port_plan(s, walls)
+        } else {
+            walls.iter().map(|_| vec![]).collect()
+        };
         let pl = don.then(|| power_plan(s, walls, ci));
         let pplan: Vec<Vec<crate::power::Circuit>> = match &pl {
             Some(pl) => pl.walls.clone(),
             None => walls.iter().map(|_| vec![]).collect(),
         };
         let zin: Vec<bool> = walls.iter().map(|w| in_z(w)).collect();
-        let all: Vec<&Port> = plan.iter().enumerate().filter(|(i, _)| zin[*i]).flat_map(|(_, x)| x).collect();
-        let pp: Vec<&crate::power::Circuit> = pplan.iter().enumerate().filter(|(i, _)| zin.get(*i).copied().unwrap_or(false)).flat_map(|(_, x)| x).collect();
+        let all: Vec<&Port> = plan
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| zin[*i])
+            .flat_map(|(_, x)| x)
+            .collect();
+        let pp: Vec<&crate::power::Circuit> = pplan
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| zin.get(*i).copied().unwrap_or(false))
+            .flat_map(|(_, x)| x)
+            .collect();
         let full = plan.iter().any(|x| !x.is_empty());
         let rp = red_plan(s, walls, &plan);
         if full && g_here(zproc) {
@@ -152,7 +177,15 @@ pub fn pull_items(p: &Project, zid: Option<i64>) -> Vec<(String, Vec<Item>)> {
                 if zid.is_none() {
                     (rp.loops + rp.backs) as i64
                 } else {
-                    plan.iter().enumerate().filter(|(i, x)| zin[*i] && !x.is_empty() && has_r(rp.got.get(*i).map(|g| g.as_str()).unwrap_or(""))).map(|(_, x)| x.len() as i64).sum()
+                    plan.iter()
+                        .enumerate()
+                        .filter(|(i, x)| {
+                            zin[*i]
+                                && !x.is_empty()
+                                && has_r(rp.got.get(*i).map(|g| g.as_str()).unwrap_or(""))
+                        })
+                        .map(|(_, x)| x.len() as i64)
+                        .sum()
                 }
             } else {
                 0
@@ -211,7 +244,10 @@ pub fn pull_items(p: &Project, zid: Option<i64>) -> Vec<(String, Vec<Item>)> {
         }
     }
     let pname = p.get_s("proc");
-    let mut vid: Vec<Item> = v.into_iter().map(|(k, n)| (format!("{k} tile"), n, sp(n))).collect();
+    let mut vid: Vec<Item> = v
+        .into_iter()
+        .map(|(k, n)| (format!("{k} tile"), n, sp(n)))
+        .collect();
     if proc > 0 {
         vid.push((pname.clone(), proc, 0));
     }
@@ -229,14 +265,22 @@ pub fn pull_items(p: &Project, zid: Option<i64>) -> Vec<(String, Vec<Item>)> {
     if by_len {
         data.extend(cd.items("Data cable (etherCON)", unit, sc));
     } else if dhome > 0 {
-        data.push(("Data home-run cable (etherCON), length not set".into(), dhome, sc));
+        data.push((
+            "Data home-run cable (etherCON), length not set".into(),
+            dhome,
+            sc,
+        ));
     }
     let fb_n = js(p.get_f("fibBox"));
     if fbox > 0 {
         data.push((format!("Fibre breakout box, {fb_n} ports"), fbox, 0));
     }
     if fconv > 0 {
-        data.push((format!("Fibre converter at the processor, {fb_n} ports"), fconv, 0));
+        data.push((
+            format!("Fibre converter at the processor, {fb_n} ports"),
+            fconv,
+            0,
+        ));
     }
     data.extend(ftr.items(&format!("{} fibre", p.get_s("fibTr")), unit, sc));
     data.extend(ct.items("etherCON tail", unit, sc));
@@ -245,7 +289,11 @@ pub fn pull_items(p: &Project, zid: Option<i64>) -> Vec<(String, Vec<Item>)> {
     }
     let mut pow: Vec<Item> = vec![];
     for (k, short, _) in OUTK.iter() {
-        let pn = if *k == "edison" { "powerCON to Edison" } else { short };
+        let pn = if *k == "edison" {
+            "powerCON to Edison"
+        } else {
+            short
+        };
         if by_len {
             if let Some((_, l)) = cp.iter().find(|y| y.0 == *k) {
                 pow.extend(l.items(&format!("{pn} cable"), unit, sc));
@@ -260,20 +308,61 @@ pub fn pull_items(p: &Project, zid: Option<i64>) -> Vec<(String, Vec<Item>)> {
     if jp > 0 {
         pow.push(("Power jumper, tile to tile".into(), jp, sc.max(sp(jp))));
     }
-    for d in s.get("dists").and_then(|v| v.as_array()).into_iter().flatten().filter_map(|d| d.as_object()) {
-        if sn(d, "type") != "house" && g_here(d.get("zone").and_then(|v| v.as_f64()).unwrap_or(0.0) as i64) {
+    for d in s
+        .get("dists")
+        .and_then(|v| v.as_array())
+        .into_iter()
+        .flatten()
+        .filter_map(|d| d.as_object())
+    {
+        if sn(d, "type") != "house"
+            && g_here(d.get("zone").and_then(|v| v.as_f64()).unwrap_or(0.0) as i64)
+        {
             let n = sn(d, "name");
-            pow.push((format!("Distro: {} ({})", if n.is_empty() { "Distro" } else { n }, sn(d, "sys")), 1, 0));
+            pow.push((
+                format!(
+                    "Distro: {} ({})",
+                    if n.is_empty() { "Distro" } else { n },
+                    sn(d, "sys")
+                ),
+                1,
+                0,
+            ));
         }
     }
-    let rig: Vec<Item> = rg.into_iter().map(|(n, q, t)| (n, q, if t { sp(q) } else { 0 })).collect();
-    let lbls: Vec<Item> = if lbl > 0 { vec![(format!("Cable label sheets, {}", p.get_s("lblSize")), lbl as i64, 0)] } else { vec![] };
-    [("Video", vid), ("Rigging", rig), ("Data", data), ("Power", pow), ("Labels", lbls)].into_iter().filter(|d| !d.1.is_empty()).map(|(a, b)| (a.to_string(), b)).collect()
+    let rig: Vec<Item> = rg
+        .into_iter()
+        .map(|(n, q, t)| (n, q, if t { sp(q) } else { 0 }))
+        .collect();
+    let lbls: Vec<Item> = if lbl > 0 {
+        vec![(
+            format!("Cable label sheets, {}", p.get_s("lblSize")),
+            lbl as i64,
+            0,
+        )]
+    } else {
+        vec![]
+    };
+    [
+        ("Video", vid),
+        ("Rigging", rig),
+        ("Data", data),
+        ("Power", pow),
+        ("Labels", lbls),
+    ]
+    .into_iter()
+    .filter(|d| !d.1.is_empty())
+    .map(|(a, b)| (a.to_string(), b))
+    .collect()
 }
 
 /// pullWalls(id): LED walls in a location, over every canvas
 pub fn pull_walls(p: &Project, id: i64) -> usize {
-    p.cvs.iter().flat_map(|c| &c.walls).filter(|w| zone_of(p, w) == id).count()
+    p.cvs
+        .iter()
+        .flat_map(|c| &c.walls)
+        .filter(|w| zone_of(p, w) == id)
+        .count()
 }
 
 /// bSub(): the line under the binder's page titles: venue, load-in, walls and tiles
