@@ -44,6 +44,11 @@ export global S {
     callback save-project();
     callback export-png();
     callback next-pattern();
+    // undo steps, newest first, and what Redo would redo ("" = nothing)
+    in property <[string]> undo-labels;
+    in property <string> redo-label;
+    callback undo(int);
+    callback redo();
 }
 
 component AccentSlider inherits Rectangle {
@@ -91,7 +96,8 @@ component Btn inherits Rectangle {
         color: !enabled ? C.off : on ? C.ac : C.tx;
         font-size: 13px;
     }
-    ta := TouchArea { enabled: root.enabled; clicked => { root.clicked(); } }
+    // a click also takes focus from a text box (which applies what was typed), so Ctrl+Z then undoes the design
+    ta := TouchArea { enabled: root.enabled; clicked => { V.keys-req += 1; root.clicked(); } }
 }
 
 component Section inherits VerticalLayout {
@@ -342,6 +348,8 @@ export global V {
     callback up(float, float, bool, bool);
     callback hover(float, float) -> int;
     callback zoomed(float);
+    // a press in the viewport takes keyboard focus away from the text boxes, so Ctrl+Z undoes the design
+    in-out property <int> keys-req;
     property <length> pad: min(60px, vw * 0.1, vh * 0.1);
     // fitZ(): the zoom at which the canvas fits with a margin
     out property <float> fz: max(0.001, min((vw - pad) / (S.cw * 1px), (vh - pad) / (S.ch * 1px)));
@@ -388,12 +396,42 @@ component ZoomSlider inherits Rectangle {
     }
 }
 
+component MenuRow inherits Rectangle {
+    in property <string> text;
+    in property <bool> enabled: true;
+    callback clicked;
+    height: 28px;
+    border-radius: 4px;
+    background: ta.has-hover && enabled ? C.btn-on : transparent;
+    Text { x: 8px; text: root.text; color: enabled ? C.tx : C.off; font-size: 13px; overflow: elide; width: parent.width - 16px; }
+    ta := TouchArea { enabled: root.enabled; clicked => { root.clicked(); } }
+}
+
 component Toolbar inherits FlexboxLayout {
     spacing: 6px;
     padding: 6px;
     Btn { text: "New Project"; clicked => { S.new-project(); } }
     Btn { text: "Save"; clicked => { S.save-project(); } }
     Btn { text: "Open"; clicked => { S.open-project(); } }
+    undo-btn := Btn {
+        text: S.undo-labels.length > 0 ? "Undo (" + S.undo-labels.length + ") ▾" : "Undo ▾";
+        clicked => { undo-menu.show(); }
+        undo-menu := PopupWindow {
+            x: 0; y: parent.height + 2px;
+            width: 300px;
+            Rectangle {
+                background: C.pn; border-width: 1px; border-color: C.ln; border-radius: 6px;
+                drop-shadow-blur: 12px; drop-shadow-color: #00000060;
+                VerticalLayout {
+                    padding: 4px; spacing: 0;
+                    if S.redo-label != "": MenuRow { text: "Redo: " + S.redo-label; clicked => { S.redo(); } }
+                    if S.undo-labels.length > 0: Text { text: "Click a change to go back to just before it"; color: C.mu; font-size: 11px; }
+                    for l[i] in S.undo-labels: MenuRow { text: (i + 1) + ". " + l; clicked => { S.undo(i + 1); } }
+                    if S.undo-labels.length == 0: MenuRow { text: "Nothing to undo yet"; enabled: false; }
+                }
+            }
+        }
+    }
     Btn { text: "Next pattern"; clicked => { S.next-pattern(); } }
     Btn { text: "Export PNG"; clicked => { S.export-png(); } }
     Btn { text: "Fit"; clicked => { V.fit(); } }
@@ -448,6 +486,7 @@ component Wall inherits Rectangle {
         function cy() -> float { return (self.mouse-y - V.y) / 1px / V.z; }
         pointer-event(e) => {
             if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
+                V.keys-req += 1;
                 mode = V.down(cx(), cy(), e.modifiers.alt);
                 lx = self.mouse-x; ly = self.mouse-y; x0 = lx; y0 = ly; went = false;
             } else if e.kind == PointerEventKind.up && mode != "" {
@@ -494,6 +533,23 @@ export component AppWindow inherits Window {
     // for screenshots only: MOCK_SCHEME=dark or light overrides the system setting (1 = dark, 2 = light)
     in property <int> force-scheme;
     changed force-scheme => { Palette.color-scheme = force-scheme == 1 ? ColorScheme.dark : ColorScheme.light; }
+    // Ctrl+Z undoes, Ctrl+Y or Ctrl+Shift+Z redoes (Cmd on a Mac). A text box being typed in keeps its own undo.
+    keys := FocusScope {
+        width: 0; height: 0;
+        init => { self.focus(); }
+        key-pressed(e) => {
+            if (e.modifiers.control || e.modifiers.meta) && !e.modifiers.alt {
+                if e.text == "z" || e.text == "Z" {
+                    if e.modifiers.shift { S.redo(); } else { S.undo(1); }
+                    return accept;
+                }
+                if e.text == "y" || e.text == "Y" { S.redo(); return accept; }
+            }
+            reject
+        }
+    }
+    property <int> keys-req: V.keys-req;
+    changed keys-req => { keys.focus(); }
     default-font-size: 13px;
     if root.width >= 900px: HorizontalLayout {
         Rectangle {

@@ -2,6 +2,7 @@
 slint::include_modules!();
 
 use panel::Edit;
+use tilesmith_core::undo::Undo;
 use tilesmith_core::view::{Guides, TileDrag};
 use serde_json::json;
 use slint::Model;
@@ -24,6 +25,7 @@ struct App {
     z: f64,
     drag: Option<Drag>,
     guides: Guides,
+    un: Undo,
 }
 
 /// what a press in the viewport started
@@ -196,20 +198,54 @@ fn vp_drag(a: &mut App, x: f64, y: f64, alt: bool) {
 }
 
 /// the press ended: a moved wall is pushed clear of the others; a click on a wall selects it
-fn vp_up(a: &mut App, x: f64, y: f64, alt: bool, moved: bool) {
-    match a.drag.take() {
-        Some(Drag::Wall { .. }) if moved && !alt => {
-            let cur = a.p.canvas().cur;
-            a.p.keep_gap(cur);
-        }
-        None if !moved => {
-            if let Some(i) = a.p.hit_wall(x, y) {
-                a.p.select_wall(i);
+fn vp_up(a: &mut App, x: f64, y: f64, alt: bool, moved: bool) -> String {
+    let name = a.p.get_s("name");
+    let l = match a.drag.take() {
+        Some(Drag::Wall { .. }) => {
+            if moved && !alt {
+                let cur = a.p.canvas().cur;
+                a.p.keep_gap(cur);
             }
+            if moved { format!("Moved {}", if name.is_empty() { "wall" } else { &name }) } else { "Select wall".into() }
         }
+        Some(Drag::Gone(_)) => "Removed or restored tiles".into(),
+        Some(Drag::Wire(_, pw)) => if pw { "Wired power" } else { "Wired data" }.into(),
+        None => {
+            if !moved {
+                if let Some(i) = a.p.hit_wall(x, y) {
+                    a.p.select_wall(i);
+                }
+            }
+            "Select wall".into()
+        }
+    };
+    a.guides = Guides::default();
+    l
+}
+
+/// unLabel(): "Columns → 8": the setting's label and its new value as the control shows it
+fn set_label(a: &App, k: &str, t: &str) -> String {
+    let f = a.items.iter().flat_map(|i| [i.fa, i.fb]).find(|f| f.key == k);
+    let Some(f) = f else { return "Change".into() };
+    let v: String = match f.kind {
+        1 => f.vals.iter().position(|v| v == t).and_then(|i| f.opts.row_data(i)).map(|s| s.to_string()).unwrap_or(t.into()),
+        2 => if t == "true" { "on" } else { "off" }.into(),
+        _ => t.into(),
+    };
+    let v = if v.chars().count() > 28 { format!("{}…", v.chars().take(27).collect::<String>()) } else { v };
+    format!("{} → {v}", f.label.chars().take(40).collect::<String>())
+}
+
+/// the button's own text ("Add wall"), or what a picture button does
+fn act_label(a: &App, k: &str, v: &str) -> String {
+    match k {
+        "wsel" | "cvsel" => return if k == "wsel" { "Select wall" } else { "Select canvas" }.into(),
+        "wpat" => return "Data pattern".into(),
+        "ppat" => return "Power pattern".into(),
+        "sw" => return format!("Border color → {v}"),
         _ => {}
     }
-    a.guides = Guides::default();
+    a.items.iter().flat_map(|i| i.acts.iter().collect::<Vec<_>>()).find(|x| x.a == k && x.v == v).map(|x| x.label.trim().chars().take(44).collect()).unwrap_or_else(|| "Change".into())
 }
 
 /// 2073600 -> "2,073,600"
@@ -295,6 +331,9 @@ fn show(ui: &AppWindow, a: &App) {
     show_canvas(ui, a);
     s.set_data(Rc::new(slint::VecModel::from(data(&a.p))).into());
     put_items(&a.items, panel::items(&a.p, &a.ui, &a.icons));
+    let l: Vec<slint::SharedString> = a.un.labels().into_iter().map(Into::into).collect();
+    s.set_undo_labels(Rc::new(slint::VecModel::from(l)).into());
+    s.set_redo_label(a.un.redo_label().unwrap_or("").into());
 }
 
 /// updates the panel rows in place, so a box being typed in keeps its focus
@@ -449,7 +488,7 @@ fn do_act(a: &mut App, act: &str, v: &str) -> Option<String> {
 pub fn run() -> Result<(), slint::PlatformError> {
     let ui = AppWindow::new()?;
     let items = Rc::new(slint::VecModel::<Item>::default());
-    let a = Rc::new(RefCell::new(App { p: Project::default(), ui: panel::Ui::default(), icons: panel::Icons::new(), items: items.clone(), z: 1.0, drag: None, guides: Guides::default() }));
+    let a = Rc::new(RefCell::new(App { p: Project::default(), ui: panel::Ui::default(), icons: panel::Icons::new(), items: items.clone(), z: 1.0, drag: None, guides: Guides::default(), un: Undo::new(&Project::default()) }));
     // for screenshots only: MOCK_SCHEME=dark or light overrides the system setting
     match std::env::var("MOCK_SCHEME").as_deref() {
         Ok("dark") => ui.set_force_scheme(1),
@@ -460,15 +499,20 @@ pub fn run() -> Result<(), slint::PlatformError> {
     s.set_version(format!("Rust {}", env!("CARGO_PKG_VERSION")).into());
     ui.global::<P>().set_items(items.into());
     if let Some(p) = files::autoload() {
-        a.borrow_mut().p = p;
+        let mut a = a.borrow_mut();
+        a.un.base(&p);
+        a.p = p;
     }
     show(&ui, &a.borrow());
     // every change: redraw, then save the session
+    // every change: an undo step when the design changed, redraw, then save the session
     let refresh = {
         let (wk, ab) = (ui.as_weak(), a.clone());
-        move || {
+        move |label: String| {
             let ui = wk.unwrap();
-            let a = ab.borrow();
+            let mut a = ab.borrow_mut();
+            let App { un, p, .. } = &mut *a;
+            un.check(p, &label);
             show(&ui, &a);
             files::autosave(&a.p);
         }
@@ -476,13 +520,15 @@ pub fn run() -> Result<(), slint::PlatformError> {
     let pg = ui.global::<P>();
     let (ab, r) = (a.clone(), refresh.clone());
     pg.on_set(move |k, t| {
+        let l = set_label(&ab.borrow(), &k, &t);
         set_key(&mut ab.borrow_mut(), &k, &t);
-        r();
+        r(l);
     });
     let (ab, r, wk) = (a.clone(), refresh.clone(), ui.as_weak());
     pg.on_act(move |k, v| {
+        let l = act_label(&ab.borrow(), &k, &v);
         let msg = do_act(&mut ab.borrow_mut(), &k, &v);
-        r();
+        r(l);
         if let Some(m) = msg {
             wk.unwrap().global::<S>().set_status(m.into());
         }
@@ -516,8 +562,8 @@ pub fn run() -> Result<(), slint::PlatformError> {
     });
     let (ab, r) = (a.clone(), refresh.clone());
     vg.on_up(move |x, y, alt, moved| {
-        vp_up(&mut ab.borrow_mut(), x as f64, y as f64, alt, moved);
-        r();
+        let l = vp_up(&mut ab.borrow_mut(), x as f64, y as f64, alt, moved);
+        r(l);
     });
     let ab = a.clone();
     vg.on_hover(move |x, y| {
@@ -537,22 +583,22 @@ pub fn run() -> Result<(), slint::PlatformError> {
     let (ab, r) = (a.clone(), refresh.clone());
     s.on_next_pattern(move || {
         ab.borrow_mut().p.next_pattern();
-        r();
+        r("Next pattern".into());
     });
-    let (wk, ab) = (ui.as_weak(), a.clone());
+    // a new or opened project can be undone like any other change
+    let (wk, ab, r) = (ui.as_weak(), a.clone(), refresh.clone());
     s.on_new_project(move || {
-        let ui = wk.unwrap();
         ab.borrow_mut().p = Project::default();
-        show(&ui, &ab.borrow());
-        ui.global::<S>().set_status("New project".into());
+        r("New project".into());
+        wk.unwrap().global::<S>().set_status("New project".into());
     });
-    let (wk, ab) = (ui.as_weak(), a.clone());
+    let (wk, ab, r) = (ui.as_weak(), a.clone(), refresh.clone());
     s.on_open_project(move || {
         let ui = wk.unwrap();
         match files::open() {
             Some(Ok((p, name))) => {
                 ab.borrow_mut().p = p;
-                show(&ui, &ab.borrow());
+                r(format!("Open {name}"));
                 ui.global::<S>().set_status(format!("Opened {name}").into());
             }
             Some(Err(e)) => ui.global::<S>().set_status(e.into()),
@@ -573,6 +619,31 @@ pub fn run() -> Result<(), slint::PlatformError> {
             ui.global::<S>().set_status(r.unwrap_or_else(|e| e).into());
         }
     });
+    let (wk, ab) = (ui.as_weak(), a.clone());
+    s.on_undo(move |n| {
+        let ui = wk.unwrap();
+        let mut a = ab.borrow_mut();
+        let App { un, p, .. } = &mut *a;
+        if let Some(l) = un.undo(p, n.max(1) as usize) {
+            a.drag = None;
+            a.ui.edit = Edit::None;
+            show(&ui, &a);
+            files::autosave(&a.p);
+            ui.global::<S>().set_status(format!("Undone: {l}").into());
+        }
+    });
+    let (wk, ab) = (ui.as_weak(), a.clone());
+    s.on_redo(move || {
+        let ui = wk.unwrap();
+        let mut a = ab.borrow_mut();
+        let App { un, p, .. } = &mut *a;
+        if let Some(l) = un.redo(p) {
+            a.ui.edit = Edit::None;
+            show(&ui, &a);
+            files::autosave(&a.p);
+            ui.global::<S>().set_status(format!("Redone: {l}").into());
+        }
+    });
     accent::follow(&ui);
     ui.run()
 }
@@ -589,7 +660,7 @@ mod tests {
     use super::*;
 
     fn app() -> App {
-        App { p: Project::default(), ui: panel::Ui::default(), icons: panel::Icons::new(), items: Rc::new(slint::VecModel::default()), z: 1.0, drag: None, guides: Guides::default() }
+        App { p: Project::default(), ui: panel::Ui::default(), icons: panel::Icons::new(), items: Rc::new(slint::VecModel::default()), z: 1.0, drag: None, guides: Guides::default(), un: Undo::new(&Project::default()) }
     }
 
     #[test]

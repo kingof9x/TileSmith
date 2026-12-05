@@ -7,7 +7,7 @@
 use crate::catalog::tables;
 use serde_json::{json, Map, Value};
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Canvas {
     pub name: String,
     pub cw: i64,
@@ -16,7 +16,7 @@ pub struct Canvas {
     pub cur: usize,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Project {
     /// global settings (keys of S_DEF that are not per-wall keys)
     pub s: Map<String, Value>,

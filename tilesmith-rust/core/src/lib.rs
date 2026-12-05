@@ -9,6 +9,7 @@ pub mod eng;
 pub mod fmt;
 pub mod power;
 pub mod project;
+pub mod undo;
 pub mod view;
 pub mod wiring;
 
