@@ -1,0 +1,729 @@
+// TileSmith's window: left settings panel, toolbar, the canvas preview and the Engineering data panel.
+// Wide windows show three columns like today's app; under 900 px it stacks like the phone layout.
+// The canvas picture and every figure come from Rust (main.rs); this file only lays them out.
+import { ComboBox, LineEdit, ScrollView, Palette } from "std-widgets.slint";
+import "../../fonts/JetBrainsMono-Regular.ttf";
+import "../../fonts/JetBrainsMono-Bold.ttf";
+
+// Colours follow the system light/dark setting (Palette.color-scheme), with TileSmith's own light and dark colours.
+// The accent comes from Windows (Settings › Personalization › Colors); main.rs sets it, and it falls back to
+// TileSmith blue when the system has none.
+export global C {
+    in property <color> sys-accent: transparent;
+    out property <bool> dark: Palette.color-scheme == ColorScheme.dark;
+    out property <color> bg: dark ? #0d1217 : #f1f3f5;
+    out property <color> pn: dark ? #151c23 : #ffffff;
+    out property <color> ln: dark ? #27323c : #cfd5db;
+    out property <color> tx: dark ? #e6edf3 : #16202a;
+    out property <color> mu: dark ? #8a9aa8 : #5d6b78;
+    out property <color> ac: sys-accent.alpha > 0 ? sys-accent : dark ? #22d3ee : #0b8aa6;
+    out property <color> am: dark ? #ffb300 : #c47a00;
+    out property <color> btn: dark ? #1b242d : #f6f7f8;
+    out property <color> btn-on: ac.with-alpha(dark ? 0.16 : 0.10);
+    out property <color> off: dark ? #56636e : #a8b0b8;
+    out property <color> row: dark ? #1f2830 : #eceff2;
+    out property <color> view: dark ? #0d1217 : #e9ecef;
+    // text on an accent-filled box: black on light accents, white on dark ones
+    out property <color> on-ac: ac.to-oklch().lightness > 0.65 ? #000000 : #ffffff;
+}
+
+// an Engineering data row; kind 0 plain, 1 warning, 2 heading
+export struct KV { k: string, v: string, kind: int }
+// img: a diagram above the rows (ih = its height / width, 0 = none)
+export struct LyrItem { a: string, label: string, sub: string, on: bool, enabled: bool }
+export struct DataSection { key: string, title: string, open: bool, rows: [KV], img: image, txt: image, ih: float }
+
+export global S {
+    in property <image> canvas;
+    in property <int> cw: 1920;
+    in property <int> ch: 1080;
+    in property <[DataSection]> data;
+    // does the selected wall fit the canvas (kind 0 fine, 1 a problem)
+    in property <[KV]> fit;
+    callback data-toggle(string);
+    in property <string> wall-name: "LED Wall";
+    in property <string> canvas-name: "Canvas 1";
+    in property <string> status;
+    in property <string> version;
+    callback new-project();
+    callback open-project();
+    callback save-project();
+    callback export-png();
+    callback export-pdf();
+    callback export-resolume(string);
+    // Export layers: the layers (a = key, label = name, on = ticked, enabled = available, sub = why not) and format
+    in property <[LyrItem]> lyr-items;
+    in property <string> lyr-fmt: "svg";
+    callback lyr-open();
+    callback lyr-toggle(string);
+    callback lyr-set-fmt(string);
+    callback lyr-save();
+    callback next-pattern();
+    // toolbar toggles (Data, Power, Phase) and the hidden Engineering data column
+    in property <bool> tog-data;
+    in property <bool> tog-pow;
+    in property <bool> tog-phase;
+    in property <bool> hide-eng;
+    // undo steps, newest first, and what Redo would redo ("" = nothing)
+    in property <[string]> undo-labels;
+    in property <string> redo-label;
+    callback undo(int);
+    callback redo();
+}
+
+component AccentSlider inherits Rectangle {
+    in property <float> minimum: 0;
+    in property <float> maximum: 1;
+    in property <float> step: 0;
+    in-out property <float> value;
+    callback released(float);
+    height: 24px;
+    property <length> pos: (value - minimum) / (maximum - minimum) * (self.width - 16px);
+    Rectangle { x: 8px; width: parent.width - 16px; height: 4px; border-radius: 2px; background: C.ln; }
+    Rectangle { x: 8px; width: pos; height: 4px; border-radius: 2px; background: C.ac; }
+    Rectangle {
+        x: pos; width: 16px; height: 16px; border-radius: 8px;
+        background: C.ac; border-width: 3px; border-color: C.pn;
+        drop-shadow-blur: 2px; drop-shadow-color: #00000060;
+    }
+    TouchArea {
+        function set(x: length) {
+            value = clamp(minimum + (x - 8px) / (root.width - 16px) * (maximum - minimum), minimum, maximum);
+            if step > 0 { value = round(value / step) * step; }
+        }
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down { set(self.mouse-x); }
+            if e.kind == PointerEventKind.up { root.released(value); }
+        }
+        moved => { if self.pressed { set(self.mouse-x); } }
+    }
+}
+
+component Btn inherits Rectangle {
+    in property <string> text;
+    in property <bool> on: false;
+    in property <bool> enabled: true;
+    callback clicked;
+    height: max(31px, lbl.preferred-height + 14px);
+    min-width: lbl.preferred-width + 18px;
+    border-radius: 4px;
+    border-width: on ? 1.5px : 1px;
+    border-color: on ? C.ac : ta.has-hover && enabled ? C.ac : C.ln;
+    background: on || (ta.has-hover && enabled) ? C.btn-on : C.btn;
+    animate background, border-color { duration: 120ms; }
+    lbl := Text {
+        text: root.text;
+        color: !enabled ? C.off : on ? C.ac : C.tx;
+        font-size: 13px;
+        horizontal-alignment: center;
+    }
+    // a click also takes focus from a text box (which applies what was typed), so Ctrl+Z then undoes the design
+    ta := TouchArea { enabled: root.enabled; clicked => { V.keys-req += 1; root.clicked(); } }
+}
+
+component KVRow inherits Rectangle {
+    in property <KV> r;
+    min-height: max(27px, hl.min-height);
+    preferred-height: max(27px, hl.preferred-height);
+    background: r.kind == 1 ? C.am.with-alpha(0.12) : transparent;
+    hl := HorizontalLayout {
+        padding-top: 5px; padding-bottom: 5px; spacing: 10px;
+        if r.kind == 2: Text { text: r.k; color: C.tx; font-weight: 700; font-size: 13px; wrap: word-wrap; }
+        if r.kind == 3: Text { text: r.k; color: C.mu; font-size: 12px; wrap: word-wrap; }
+        if r.kind < 2: Text { text: r.k; color: r.kind == 1 ? C.am : C.tx; font-weight: r.kind == 1 ? 700 : 400; font-size: 13px; wrap: word-wrap; vertical-alignment: top; max-width: 150px; horizontal-stretch: 0; }
+        if r.kind < 2: Text { text: r.v; color: r.kind == 1 ? C.am : C.tx; font-size: 13px; wrap: word-wrap; horizontal-alignment: right; vertical-alignment: top; horizontal-stretch: 1; }
+    }
+    Rectangle { y: parent.height - 1px; height: 1px; background: C.row; }
+}
+
+component Head inherits VerticalLayout {
+    spacing: 4px;
+    HorizontalLayout {
+        spacing: 8px;
+        alignment: start;
+        Text { text: "TileSmith"; font-size: 20px; font-weight: 700; color: C.tx; }
+        Text { text: S.version; font-size: 11px; color: C.am; vertical-alignment: center; }
+    }
+    Text { text: "LED Wall Pixel Map & Test Pattern Generator"; color: C.mu; font-size: 13px; wrap: word-wrap; }
+}
+
+// ---------- the left panel: Rust (panel.rs) describes every row; these components draw them and send edits back
+
+// a setting. kind: 0 number, 1 choice, 2 checkbox, 3 text, 4 colour, 5 slider, 6 read-only figure
+export struct Fld { key: string, label: string, kind: int, text: string, num: float, min: float, max: float, step: float, on: bool, opts: [string], vals: [string], sel: int, wide: bool, col: color }
+// a button: action a with value v
+export struct Act { a: string, v: string, label: string, sub: string, on: bool, enabled: bool, img: image, col: color }
+// a panel row. kind: 0 section, 1 sub-menu, 2 settings (fa, and fb when nf is 2), 3 buttons, 4 note (tone 0 muted,
+// 1 warning, 2 problem, 3 plain), 5 heading, 6 list to pick from, 7 signal-flow icons, 8 colour swatches
+export struct Item { kind: int, depth: int, title: string, open: bool, id: string, nf: int, fa: Fld, fb: Fld, acts: [Act], text: string, tone: int }
+
+export global P {
+    in property <[Item]> items;
+    callback toggle(string);
+    callback set(string, string);
+    callback act(string, string);
+}
+
+// text and number boxes apply on Enter or when they lose focus
+component TextField inherits LineEdit {
+    in property <Fld> f;
+    font-size: 13px;
+    min-width: 50px;
+    init => { self.text = f.text; }
+    changed f => { self.text = f.text; }
+    accepted(t) => { P.set(f.key, t); }
+    changed has-focus => { if !self.has-focus && self.text != f.text { P.set(f.key, self.text); } }
+}
+
+component SelField inherits ComboBox {
+    in property <Fld> f;
+    min-width: 50px;
+    model: f.opts;
+    init => { self.current-index = f.sel; }
+    changed f => { self.current-index = f.sel; }
+    selected(v) => { P.set(f.key, f.vals[self.current-index]); }
+}
+
+component CheckField inherits Rectangle {
+    in property <Fld> f;
+    min-height: max(24px, hl.min-height);
+    preferred-height: max(24px, hl.preferred-height);
+    hl := HorizontalLayout {
+        spacing: 8px;
+        Rectangle {
+            width: 18px; height: 18px; y: 3px;
+            border-radius: 4px;
+            border-width: f.on ? 0 : 1px;
+            border-color: C.mu;
+            background: f.on ? C.ac : transparent;
+            animate background { duration: 120ms; }
+            Text { text: "✓"; visible: f.on; color: C.on-ac; font-size: 13px; font-weight: 700; }
+        }
+        Text { text: f.label; color: C.tx; font-size: 13px; wrap: word-wrap; vertical-alignment: center; horizontal-stretch: 1; }
+    }
+    TouchArea { clicked => { P.set(f.key, f.on ? "false" : "true"); } }
+}
+
+component RangeField inherits HorizontalLayout {
+    in property <Fld> f;
+    spacing: 8px;
+    changed f => { sl.value = f.num; }
+    sl := AccentSlider {
+        minimum: f.min; maximum: f.max; step: f.step;
+        horizontal-stretch: 1;
+        init => { self.value = f.num; }
+        released(v) => { P.set(f.key, v); }
+    }
+    Text { text: sl.value; color: C.tx; font-size: 13px; vertical-alignment: center; min-width: 32px; }
+}
+
+component FieldView inherits VerticalLayout {
+    in property <Fld> f;
+    min-width: 50px;
+    spacing: 3px;
+    alignment: end;
+    if f.kind != 2: Text { text: f.label; color: C.mu; font-size: 12px; wrap: word-wrap; }
+    if f.kind == 0 || f.kind == 3: TextField { f: root.f; }
+    if f.kind == 1: SelField { f: root.f; }
+    if f.kind == 2: CheckField { f: root.f; }
+    if f.kind == 4: HorizontalLayout {
+        spacing: 6px;
+        Rectangle { width: 30px; border-radius: 4px; background: f.col; border-width: 1px; border-color: C.ln; }
+        TextField { f: root.f; }
+    }
+    if f.kind == 5: RangeField { f: root.f; }
+    if f.kind == 6: Rectangle {
+        height: 32px; border-radius: 4px; background: C.row;
+        Text { x: 8px; text: f.text; color: C.tx; font-size: 13px; }
+    }
+}
+
+component ItemView inherits VerticalLayout {
+    in property <Item> it;
+    padding-left: it.kind == 0 ? 0 : max(0, it.depth - 1) * 10px;
+    if it.kind == 0: Rectangle {
+        height: 36px;
+        Rectangle { y: 0; height: 1px; background: C.ln; }
+        HorizontalLayout {
+            spacing: 8px;
+            Text { text: it.open ? "▾" : "▸"; color: C.ac; vertical-alignment: center; font-size: 14px; }
+            Text { text: it.title; color: C.ac; font-weight: 700; font-size: 14px; vertical-alignment: center; horizontal-stretch: 1; }
+        }
+        TouchArea { clicked => { P.toggle(it.id); } }
+    }
+    if it.kind == 1: Rectangle {
+        height: 30px;
+        border-radius: 4px;
+        background: sta.has-hover ? C.row : transparent;
+        HorizontalLayout {
+            padding-left: 4px; padding-right: 4px; spacing: 6px;
+            Text { text: it.open ? "▾" : "▸"; color: C.mu; vertical-alignment: center; }
+            Text { text: it.title; color: C.tx; font-weight: 700; font-size: 13px; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+            if it.text != "": Text { text: it.text; color: C.am; font-size: 11px; vertical-alignment: center; overflow: elide; max-width: 120px; }
+        }
+        sta := TouchArea { clicked => { P.toggle(it.id); } }
+    }
+    if it.kind == 2: HorizontalLayout {
+        spacing: 10px;
+        FieldView { f: it.fa; horizontal-stretch: 1; }
+        if it.nf > 1: FieldView { f: it.fb; horizontal-stretch: 1; }
+    }
+    if it.kind == 3: FlexboxLayout {
+        spacing: 6px;
+        for a in it.acts: Btn { text: a.label; on: a.on; enabled: a.enabled; clicked => { P.act(a.a, a.v); } }
+    }
+    if it.kind == 4: Text {
+        text: it.text; wrap: word-wrap; font-size: 12px;
+        color: it.tone == 1 ? C.am : it.tone == 2 ? #ff6b6b : it.tone == 3 ? C.tx : C.mu;
+    }
+    if it.kind == 5: Text { text: it.title; color: C.mu; font-weight: 700; font-size: 12px; wrap: word-wrap; }
+    if it.kind == 6: VerticalLayout {
+        spacing: 4px;
+        for a in it.acts: Rectangle {
+            border-radius: 4px;
+            border-width: a.on ? 1.5px : 1px;
+            border-color: a.on ? C.ac : C.ln;
+            background: a.on || lta.has-hover ? C.btn-on : C.btn;
+            VerticalLayout {
+                padding: 7px; spacing: 2px;
+                Text { text: a.label; color: a.on ? C.ac : C.tx; font-weight: 700; font-size: 13px; overflow: elide; }
+                if a.sub != "": Text { text: a.sub; color: C.mu; font-size: 11px; wrap: word-wrap; }
+            }
+            lta := TouchArea { clicked => { P.act(a.a, a.v); } }
+        }
+    }
+    // 8 to a line like today's app: Linear on the first, Snake on the second
+    if it.kind == 7: FlexboxLayout {
+        spacing: 2px;
+        for a in it.acts: Rectangle {
+            width: 30px; height: 30px;
+            border-radius: 4px;
+            border-width: a.on ? 2px : 1px;
+            border-color: a.on || ita.has-hover ? C.ac : C.ln;
+            Image { width: 26px; height: 26px; source: a.img; }
+            ita := TouchArea { clicked => { P.act(a.a, a.v); } }
+        }
+    }
+    if it.kind == 8: HorizontalLayout {
+        spacing: 6px; alignment: start;
+        for a in it.acts: Rectangle {
+            width: 26px; height: 26px;
+            border-radius: 4px;
+            background: a.col;
+            border-width: swa.has-hover ? 2px : 1px;
+            border-color: swa.has-hover ? C.tx : C.ln;
+            swa := TouchArea { clicked => { P.act(a.a, a.v); } }
+        }
+    }
+}
+
+component Left inherits VerticalLayout {
+    spacing: 8px;
+    for it in P.items: ItemView { it: it; }
+}
+
+// ---------- the viewport: the canvas at zoom V.z (screen px per canvas px), panned to V.x / V.y. The mouse drags
+// walls (snapping), pans empty space, and removes tiles or wires them by hand; Rust (lib.rs, core view.rs) decides.
+// a wall's location in the viewport: outline and name tag, or covered when its location is hidden (canvas pixels)
+export struct ZTag { x: float, y: float, w: float, h: float, c: color, name: string, hidden: bool }
+
+export global V {
+    in-out property <float> z: 0;
+    // Locations: tags on the walls, and the chips of the strip above the viewport (a = "zhide", v = id, on = shown)
+    in property <[ZTag]> ztags;
+    in property <[Act]> zchips;
+    in property <bool> zany-hidden;
+    in-out property <length> x;
+    in-out property <length> y;
+    // viewport size (set by the viewport)
+    in-out property <length> vw;
+    in-out property <length> vh;
+    // overlay paths in canvas pixels: selected wall outline, other walls, removed-tile marks, snap guides
+    in property <string> ol-sel: "M 0 0";
+    in property <string> ol-other: "M 0 0";
+    in property <string> ol-gone: "M 0 0";
+    in property <string> ol-guide: "M 0 0";
+    // mouse cursor over the viewport: 0 grab (pan), 1 move (a wall), 2 crosshair (editing tiles)
+    in-out property <int> cursor;
+    // canvas x, y, Alt held -> "wall", "tile" or "pan"
+    callback down(float, float, bool) -> string;
+    callback drag(float, float, bool);
+    // canvas x, y, Alt held, moved more than 4 px
+    callback up(float, float, bool, bool);
+    callback hover(float, float) -> int;
+    callback zoomed(float);
+    // a press in the viewport takes keyboard focus away from the text boxes, so Ctrl+Z undoes the design
+    in-out property <int> keys-req;
+    property <length> pad: min(60px, vw * 0.1, vh * 0.1);
+    // fitZ(): the zoom at which the canvas fits with a margin
+    out property <float> fz: max(0.001, min((vw - pad) / (S.cw * 1px), (vh - pad) / (S.ch * 1px)));
+    // zMin(): 25 %, or further when needed to see the whole canvas
+    out property <float> zmin: max(0.001, min(0.25, 0.8 * min(vw / (S.cw * 1px), vh / (S.ch * 1px))));
+    // centre the canvas in the viewport at the current zoom
+    public function center() {
+        if z <= 0 { fit(); return; }
+        x = (vw - S.cw * z * 1px) / 2;
+        y = (vh - S.ch * z * 1px) / 2;
+    }
+    public function fit() {
+        // before the viewport has a size, leave z at 0 so the first-fit timer does it
+        if vw <= 0 || vh <= 0 { return; }
+        z = fz;
+        x = (vw - S.cw * z * 1px) / 2;
+        y = (vh - S.ch * z * 1px) / 2;
+        zoomed(z);
+    }
+    // zoom by f keeping the point mx, my still; fully zoomed out, the canvas is centred
+    public function zoom-at(f: float, mx: length, my: length) {
+        if z <= 0 { fit(); }
+        let z1 = max(min(zmin, z), min(5, z * f));
+        x = mx - (mx - x) * z1 / z;
+        y = my - (my - y) * z1 / z;
+        z = z1;
+        if z1 <= zmin * 1.0001 {
+            x = (vw - S.cw * z * 1px) / 2;
+            y = (vh - S.ch * z * 1px) / 2;
+        }
+        zoomed(z);
+    }
+    // the toolbar slider: 2^v times the fitting zoom, about the middle of the viewport
+    public function slide(v: float) { zoom-at(fz * pow(2, v) / max(z, 0.001), vw / 2, vh / 2); }
+}
+
+// the toolbar zoom slider (-2 .. 4: a quarter to 16 times the fitting zoom), shown from V.z
+component ZoomSlider inherits Rectangle {
+    property <float> val: clamp(V.z > 0 ? log(V.z / V.fz, 2) : 0, -2, 4);
+    height: 24px;
+    property <length> pos: (val + 2) / 6 * (self.width - 16px);
+    Rectangle { x: 8px; width: parent.width - 16px; height: 4px; border-radius: 2px; background: C.ln; }
+    Rectangle { x: 8px; width: pos; height: 4px; border-radius: 2px; background: C.ac; }
+    Rectangle {
+        x: pos; width: 16px; height: 16px; border-radius: 8px;
+        background: C.ac; border-width: 3px; border-color: C.pn;
+    }
+    TouchArea {
+        function set(x: length) { V.slide(clamp(-2 + (x - 8px) / (root.width - 16px) * 6, -2, 4)); }
+        pointer-event(e) => { if e.kind == PointerEventKind.down { set(self.mouse-x); } }
+        moved => { if self.pressed { set(self.mouse-x); } }
+    }
+}
+
+component MenuRow inherits Rectangle {
+    in property <string> text;
+    in property <bool> enabled: true;
+    callback clicked;
+    height: 28px;
+    border-radius: 4px;
+    background: ta.has-hover && enabled ? C.btn-on : transparent;
+    Text { x: 8px; text: root.text; color: enabled ? C.tx : C.off; font-size: 13px; overflow: elide; width: parent.width - 16px; }
+    ta := TouchArea { enabled: root.enabled; clicked => { root.clicked(); } }
+}
+
+component Toolbar inherits FlexboxLayout {
+    spacing: 6px;
+    padding: 6px;
+    Btn { text: "New Project"; clicked => { S.new-project(); } }
+    Btn { text: "Save"; clicked => { S.save-project(); } }
+    Btn { text: "Open"; clicked => { S.open-project(); } }
+    undo-btn := Btn {
+        text: S.undo-labels.length > 0 ? "Undo (" + S.undo-labels.length + ") ▾" : "Undo ▾";
+        clicked => { undo-menu.show(); }
+        undo-menu := PopupWindow {
+            x: 0; y: parent.height + 2px;
+            width: 300px;
+            Rectangle {
+                background: C.pn; border-width: 1px; border-color: C.ln; border-radius: 6px;
+                drop-shadow-blur: 12px; drop-shadow-color: #00000060;
+                VerticalLayout {
+                    padding: 4px; spacing: 0;
+                    if S.redo-label != "": MenuRow { text: "Redo: " + S.redo-label; clicked => { S.redo(); } }
+                    if S.undo-labels.length > 0: Text { text: "Click a change to go back to just before it"; color: C.mu; font-size: 11px; }
+                    for l[i] in S.undo-labels: MenuRow { text: (i + 1) + ". " + l; clicked => { S.undo(i + 1); } }
+                    if S.undo-labels.length == 0: MenuRow { text: "Nothing to undo yet"; enabled: false; }
+                }
+            }
+        }
+    }
+    Btn { text: "Show entire canvas"; clicked => { V.fit(); } }
+    Btn { text: "Center canvas"; clicked => { V.center(); } }
+    Btn { text: "Data"; on: S.tog-data; clicked => { P.act("dwtog", ""); } }
+    Btn { text: "Power"; on: S.tog-pow; clicked => { P.act("pwtog", ""); } }
+    Btn { text: "Phase"; on: S.tog-phase; clicked => { P.act("phtog", ""); } }
+    Btn { text: "Next pattern"; clicked => { S.next-pattern(); } }
+    Btn { text: "Export PNG"; clicked => { S.export-png(); } }
+    Btn { text: "Export PDF"; clicked => { S.export-pdf(); } }
+    Btn { text: "Export binder"; clicked => { P.act("binder", ""); } }
+    Btn {
+        text: "Export layers ▾";
+        clicked => { S.lyr-open(); lyr-menu.show(); }
+        lyr-menu := PopupWindow {
+            x: 0; y: parent.height + 2px;
+            width: 340px;
+            close-policy: close-on-click-outside;
+            Rectangle {
+                background: C.pn; border-width: 1px; border-color: C.ln; border-radius: 6px;
+                drop-shadow-blur: 12px; drop-shadow-color: #00000060;
+                VerticalLayout {
+                    padding: 12px; spacing: 8px;
+                    Text { text: "Export layers"; color: C.tx; font-size: 15px; font-weight: 700; }
+                    Text { text: "The pixel map as one file with the pattern, tile grid, labels and paths on separate layers, for Photoshop, Illustrator, Inkscape, GIMP or Photopea. One file per canvas."; color: C.mu; font-size: 12px; wrap: word-wrap; }
+                    HorizontalLayout {
+                        spacing: 6px; alignment: start;
+                        Btn { text: "SVG"; on: S.lyr-fmt == "svg"; clicked => { S.lyr-set-fmt("svg"); } }
+                        Btn { text: "PSD (Photoshop layers)"; on: S.lyr-fmt == "psd"; clicked => { S.lyr-set-fmt("psd"); } }
+                    }
+                    Text { text: "Layers"; color: C.tx; font-size: 13px; font-weight: 600; }
+                    for l in S.lyr-items: Rectangle {
+                        height: 24px;
+                        HorizontalLayout {
+                            spacing: 8px;
+                            Rectangle {
+                                width: 18px; height: 18px; y: 3px;
+                                border-radius: 4px;
+                                border-width: l.on && l.enabled ? 0 : 1px;
+                                border-color: C.mu;
+                                background: l.on && l.enabled ? C.ac : transparent;
+                                Text { text: "✓"; visible: l.on && l.enabled; color: C.on-ac; font-size: 13px; font-weight: 700; }
+                            }
+                            Text { text: l.label + (l.enabled ? "" : " (" + l.sub + ")"); color: l.enabled ? C.tx : C.off; font-size: 13px; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+                        }
+                        TouchArea { enabled: l.enabled; clicked => { S.lyr-toggle(l.a); } }
+                    }
+                    Text { text: "Labels and paths follow what the canvas shows: Tile IDs and positions, Data and Power. Every layer is a picture."; color: C.mu; font-size: 12px; wrap: word-wrap; }
+                    HorizontalLayout {
+                        alignment: end; spacing: 6px;
+                        Btn { text: "Cancel"; clicked => { lyr-menu.close(); } }
+                        Btn { text: "Save"; on: true; clicked => { lyr-menu.close(); S.lyr-save(); } }
+                    }
+                }
+            }
+        }
+    }
+    Btn {
+        text: "Resolume XML ▾";
+        clicked => { res-menu.show(); }
+        res-menu := PopupWindow {
+            x: 0; y: parent.height + 2px;
+            width: 220px;
+            Rectangle {
+                background: C.pn; border-width: 1px; border-color: C.ln; border-radius: 6px;
+                drop-shadow-blur: 12px; drop-shadow-color: #00000060;
+                VerticalLayout {
+                    padding: 4px; spacing: 0;
+                    for o in ["One slice per LED wall", "One slice per tile"]: MenuRow { text: o; clicked => { S.export-resolume(o); } }
+                }
+            }
+        }
+    }
+    Btn { text: S.hide-eng ? "Show Engineering Data" : "Hide Engineering Data"; clicked => { P.act("engtog", ""); } }
+    HorizontalLayout {
+        spacing: 8px;
+        Text { text: "Zoom"; color: C.mu; font-size: 11px; vertical-alignment: center; }
+        ZoomSlider { width: 130px; }
+        Text { text: round(V.z * 100) + "%"; color: C.mu; font-size: 13px; vertical-alignment: center; }
+    }
+    Text { text: S.status; color: C.mu; font-size: 12px; vertical-alignment: center; wrap: word-wrap; width: min(self.preferred-width, max(200px, V.vw - 12px)); }
+}
+
+// the Locations strip above the viewport: a chip per location hides or shows its walls in the viewport
+component ZStrip inherits Rectangle {
+    background: C.pn;
+    HorizontalLayout {
+        padding: 6px; padding-left: 10px; spacing: 6px; alignment: start;
+        Text { text: "Locations"; color: C.tx; font-weight: 700; font-size: 13px; vertical-alignment: center; }
+        for ch in V.zchips: Rectangle {
+            height: 27px;
+            min-width: zl.preferred-width + 34px;
+            border-radius: 13px;
+            border-width: 1px;
+            border-color: zta.has-hover ? C.ac : C.ln;
+            background: C.btn;
+            opacity: ch.on ? 1 : 0.5;
+            Rectangle { x: 9px; width: 12px; height: 12px; border-radius: 6px; background: ch.col; }
+            zl := Text { x: 26px; text: ch.label; color: C.tx; font-size: 12px; }
+            zta := TouchArea { clicked => { V.keys-req += 1; P.act(ch.a, ch.v); } }
+        }
+        if V.zany-hidden: Btn { text: "Show all"; height: 27px; clicked => { P.act("zshowall", ""); } }
+    }
+}
+
+component Wall inherits Rectangle {
+    background: C.view;
+    clip: true;
+    init => { V.vw = self.width; V.vh = self.height; }
+    // the first fit, once the viewport has its size
+    Timer {
+        interval: 16ms;
+        running: V.z <= 0;
+        triggered => { V.vw = root.width; V.vh = root.height; if root.width > 0 && root.height > 0 { V.fit(); } }
+    }
+    changed width => { V.vw = self.width; if V.z <= 0 && self.width > 0 { V.fit(); } }
+    changed height => { V.vh = self.height; if V.z <= 0 && self.height > 0 { V.fit(); } }
+    // a new canvas size fits the view again (fit_if)
+    property <int> size: S.cw * 100000 + S.ch;
+    changed size => { V.fit(); }
+    property <length> cw: S.cw * V.z * 1px;
+    property <length> ch: S.ch * V.z * 1px;
+    Rectangle {
+        x: V.x; y: V.y; width: cw; height: ch;
+        background: #000000;
+        drop-shadow-blur: 14px;
+        drop-shadow-color: #00000030;
+        drop-shadow-offset-y: 6px;
+        Image { x: 0; y: 0; width: parent.width; height: parent.height; source: S.canvas; image-rendering: smooth; }
+        Rectangle { border-width: 1.5px; border-color: C.ac; }
+    }
+    // location tags, clipped to the canvas like today's app
+    Rectangle {
+        x: V.x; y: V.y; width: cw; height: ch; clip: true;
+        for t in V.ztags: Rectangle {
+            x: t.x * V.z * 1px;
+            y: t.y * V.z * 1px;
+            width: t.w * V.z * 1px;
+            height: t.h * V.z * 1px;
+            background: t.hidden ? #000000 : transparent;
+            border-width: t.hidden ? 1.5px : 0;
+            border-color: #666666;
+            clip: true;
+            if !t.hidden: Rectangle { x: 3px; y: 3px; width: parent.width - 6px; height: parent.height - 6px; border-width: 3px; border-color: t.c; }
+            if !t.hidden: Rectangle {
+                x: 0; y: 0; width: min(parent.width, tl.preferred-width + 10px); height: 17px; background: t.c; clip: true;
+                tl := Text { x: 5px; y: 2px; text: t.name; color: #ffffff; font-size: 11px; font-weight: 600; }
+            }
+            if t.hidden: Text { x: 4px; y: 4px; text: t.name + " · hidden"; color: #8a96a0; font-size: 11px; font-weight: 600; }
+        }
+    }
+    Path { x: V.x; y: V.y; width: cw; height: ch; viewbox-width: S.cw; viewbox-height: S.ch; commands: V.ol-other; stroke: #ffb30099; stroke-width: 2px; }
+    Path { x: V.x; y: V.y; width: cw; height: ch; viewbox-width: S.cw; viewbox-height: S.ch; commands: V.ol-sel; stroke: #ffb300; stroke-width: 3px; }
+    Path { x: V.x; y: V.y; width: cw; height: ch; viewbox-width: S.cw; viewbox-height: S.ch; commands: V.ol-gone; stroke: #ff5a5ad9; stroke-width: 1.5px; }
+    Path { x: V.x; y: V.y; width: cw; height: ch; viewbox-width: S.cw; viewbox-height: S.ch; commands: V.ol-guide; stroke: #ff2bd6; stroke-width: 1.5px; }
+    TouchArea {
+        property <string> mode;
+        property <length> lx;
+        property <length> ly;
+        property <length> x0;
+        property <length> y0;
+        property <bool> went;
+        mouse-cursor: mode == "pan" ? MouseCursor.grabbing : V.cursor == 1 ? MouseCursor.move : V.cursor == 2 ? MouseCursor.crosshair : MouseCursor.grab;
+        function cx() -> float { return (self.mouse-x - V.x) / 1px / V.z; }
+        function cy() -> float { return (self.mouse-y - V.y) / 1px / V.z; }
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
+                V.keys-req += 1;
+                mode = V.down(cx(), cy(), e.modifiers.alt);
+                lx = self.mouse-x; ly = self.mouse-y; x0 = lx; y0 = ly; went = false;
+            } else if e.kind == PointerEventKind.up && mode != "" {
+                V.up(cx(), cy(), e.modifiers.alt, went);
+                mode = "";
+            } else if e.kind == PointerEventKind.move {
+                if mode == "" {
+                    V.cursor = V.hover(cx(), cy());
+                } else {
+                    if abs(self.mouse-x - x0) + abs(self.mouse-y - y0) >= 4px { went = true; }
+                    if mode == "pan" {
+                        V.x += self.mouse-x - lx;
+                        V.y += self.mouse-y - ly;
+                    } else if mode == "tile" || went {
+                        V.drag(cx(), cy(), e.modifiers.alt);
+                    }
+                    lx = self.mouse-x; ly = self.mouse-y;
+                }
+            }
+        }
+        scroll-event(e) => {
+            if e.delta-y != 0 { V.zoom-at(e.delta-y > 0 ? 1.1 : 0.9, self.mouse-x, self.mouse-y); }
+            accept
+        }
+    }
+}
+
+component Data inherits VerticalLayout {
+    spacing: 4px;
+    Text { text: "Engineering data"; font-size: 19px; font-weight: 700; color: C.tx; }
+    for f in S.fit: Text { text: f.k; color: f.kind == 0 ? #3fb950 : #ff6b6b; font-size: 12px; wrap: word-wrap; }
+    Rectangle { height: 1px; background: C.ln; }
+    for sec in S.data: VerticalLayout {
+        Rectangle {
+            height: 30px;
+            HorizontalLayout {
+                spacing: 8px;
+                Text { text: sec.open ? "▾" : "▸"; color: C.ac; vertical-alignment: center; }
+                Text { text: sec.title; color: C.ac; font-weight: 700; font-size: 13px; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+            }
+            TouchArea { clicked => { S.data-toggle(sec.key); } }
+        }
+        // a diagram (Signal path): lines, and its text tinted in the theme's text colour
+        if sec.open && sec.ih > 0: Rectangle {
+            height: self.width * sec.ih;
+            Image { x: 0; y: 0; width: parent.width; height: parent.height; source: sec.img; }
+            Image { x: 0; y: 0; width: parent.width; height: parent.height; source: sec.txt; colorize: C.tx; }
+        }
+        if sec.open: VerticalLayout { for r in sec.rows: KVRow { r: r; } }
+        Rectangle { height: 1px; background: C.ln; }
+    }
+}
+
+export component AppWindow inherits Window {
+    title: "TileSmith";
+    preferred-width: 1600px;
+    preferred-height: 900px;
+    background: C.bg;
+    default-font-family: "JetBrains Mono";
+    // for screenshots only: MOCK_SCHEME=dark or light overrides the system setting (1 = dark, 2 = light)
+    in property <int> force-scheme;
+    changed force-scheme => { Palette.color-scheme = force-scheme == 1 ? ColorScheme.dark : ColorScheme.light; }
+    // Ctrl+Z undoes, Ctrl+Y or Ctrl+Shift+Z redoes (Cmd on a Mac). A text box being typed in keeps its own undo.
+    keys := FocusScope {
+        width: 0; height: 0;
+        init => { self.focus(); }
+        key-pressed(e) => {
+            if (e.modifiers.control || e.modifiers.meta) && !e.modifiers.alt {
+                if e.text == "z" || e.text == "Z" {
+                    if e.modifiers.shift { S.redo(); } else { S.undo(1); }
+                    return accept;
+                }
+                if e.text == "y" || e.text == "Y" { S.redo(); return accept; }
+            }
+            reject
+        }
+    }
+    property <int> keys-req: V.keys-req;
+    changed keys-req => { keys.focus(); }
+    default-font-size: 13px;
+    if root.width >= 900px: HorizontalLayout {
+        Rectangle {
+            width: 330px; background: C.pn; border-width: 1px; border-color: C.ln;
+            VerticalLayout {
+                padding: 16px; spacing: 10px;
+                Head { }
+                Rectangle { height: 1px; background: C.ln; }
+                lsv := ScrollView { VerticalLayout { width: lsv.visible-width; padding-right: 10px; alignment: start; Left { } } }
+            }
+        }
+        VerticalLayout {
+            Toolbar { }
+            Rectangle { height: 1px; background: C.ln; }
+            if V.zchips.length > 0: ZStrip { }
+            if V.zchips.length > 0: Rectangle { height: 1px; background: C.ln; }
+            Wall { }
+        }
+        Rectangle {
+            width: S.hide-eng ? 0px : 310px; visible: !S.hide-eng; background: C.pn;
+            dsv := ScrollView { VerticalLayout { width: dsv.visible-width; padding: 16px; alignment: start; Data { } } }
+        }
+    }
+    if root.width < 900px: Rectangle {
+        background: C.pn;
+        ssv := ScrollView {
+            VerticalLayout {
+                width: ssv.visible-width;
+                padding: 16px; spacing: 10px; alignment: start;
+                Head { }
+                Left { }
+                Toolbar { padding: 0; }
+                Wall { height: self.width * 0.75; }
+                if !S.hide-eng: Data { }
+            }
+        }
+    }
+}

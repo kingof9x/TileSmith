@@ -1,0 +1,1013 @@
+//! TileSmith's app: keeps the open project, draws the canvas and fills the window (ui/app.slint) with it.
+slint::include_modules!();
+
+use panel::Edit;
+use serde_json::json;
+use slint::Model;
+use std::cell::RefCell;
+use std::rc::Rc;
+use tilesmith_core::info::RowKind;
+use tilesmith_core::undo::Undo;
+use tilesmith_core::view::{Guides, TileDrag};
+use tilesmith_core::{tables, Project};
+
+mod accent;
+mod files;
+mod icons;
+mod panel;
+
+struct App {
+    p: Project,
+    ui: panel::Ui,
+    icons: panel::Icons,
+    items: Rc<slint::VecModel<Item>>,
+    /// the viewport's zoom (screen px per canvas px), a drag in progress and the snap guides it shows
+    z: f64,
+    drag: Option<Drag>,
+    guides: Guides,
+    un: Undo,
+    /// Engineering data sections the user closed
+    closed: std::collections::HashSet<String>,
+}
+
+/// what a press in the viewport started
+enum Drag {
+    /// moving the selected wall from sx, sy; the press was at canvas cx, cy
+    Wall {
+        sx: i64,
+        sy: i64,
+        cx: f64,
+        cy: f64,
+    },
+    Gone(TileDrag),
+    /// Mark half tiles
+    Half(TileDrag),
+    /// hand wiring (true = power)
+    Wire(TileDrag, bool),
+}
+
+fn n2(v: f64) -> String {
+    format!("{}", (v * 100.0).round() / 100.0)
+}
+
+/// a dashed line as path commands (on and off lengths in canvas pixels)
+fn dash(o: &mut String, (x0, y0): (f64, f64), (x1, y1): (f64, f64), on: f64, off: f64) {
+    let len = (x1 - x0).hypot(y1 - y0);
+    if len <= 0.0 {
+        return;
+    }
+    let (ux, uy) = ((x1 - x0) / len, (y1 - y0) / len);
+    let mut t = 0.0;
+    while t < len {
+        let e = (t + on).min(len);
+        o.push_str(&format!("M {} {} L {} {} ", n2(x0 + ux * t), n2(y0 + uy * t), n2(x0 + ux * e), n2(y0 + uy * e)));
+        t = e + off;
+    }
+}
+
+fn rect_path(o: &mut String, x: f64, y: f64, w: f64, h: f64, d: Option<(f64, f64)>) {
+    let c = [(x, y), (x + w, y), (x + w, y + h), (x, y + h), (x, y)];
+    for k in 0..4 {
+        match d {
+            Some((on, off)) => dash(o, c[k], c[k + 1], on, off),
+            None => o.push_str(&format!("M {} {} L {} {} ", n2(c[k].0), n2(c[k].1), n2(c[k + 1].0), n2(c[k + 1].1))),
+        }
+    }
+}
+
+/// the viewport's marks over the canvas (vpDraw): wall outlines (the selected one solid when there are several),
+/// removed tiles while removing tiles, and the snap guides of a wall being dragged
+fn overlay(a: &App) -> [String; 4] {
+    let z = a.z.max(0.001);
+    let c = a.p.canvas();
+    let (mut sel, mut other, mut gone, mut guide) = (String::new(), String::new(), String::new(), String::new());
+    for (i, w) in c.walls.iter().enumerate() {
+        let (ww, wh) = tilesmith_core::actions::wall_size(w);
+        let g = |k: &str| w.get(k).and_then(|v| v.as_f64()).unwrap_or(0.0);
+        if i == c.cur && c.walls.len() > 1 {
+            rect_path(&mut sel, g("ox"), g("oy"), ww as f64, wh as f64, None);
+        } else {
+            rect_path(&mut other, g("ox"), g("oy"), ww as f64, wh as f64, Some((6.0 / z, 4.0 / z)));
+        }
+        if a.ui.edit == Edit::Gone && i == c.cur {
+            let (tw, th, cols) = (g("tw"), g("th"), g("cols") as i64);
+            let d = Some((5.0 / z, 4.0 / z));
+            for q in w.get("gone").and_then(|v| v.as_array()).into_iter().flatten() {
+                let (Some(cc), Some(r)) = (q.get(0).and_then(|v| v.as_f64()), q.get(1).and_then(|v| v.as_f64())) else {
+                    continue;
+                };
+                if cc as i64 >= cols {
+                    continue;
+                }
+                let (x, y) = (g("ox") + cc * tw, g("oy") + r * th);
+                let m = tw.min(th) * 0.18;
+                rect_path(&mut gone, x + 2.0 / z, y + 2.0 / z, tw - 4.0 / z, th - 4.0 / z, d);
+                let (mx, my) = (x + tw / 2.0, y + th / 2.0);
+                dash(&mut gone, (mx - m, my - m), (mx + m, my + m), 5.0 / z, 4.0 / z);
+                dash(&mut gone, (mx + m, my - m), (mx - m, my + m), 5.0 / z, 4.0 / z);
+            }
+        }
+    }
+    if matches!(a.drag, Some(Drag::Wall { .. })) {
+        let (cw, ch, e) = (c.cw as f64, c.ch as f64, 30.0 / z);
+        if let Some(v) = a.guides.v {
+            dash(&mut guide, (v, -e), (v, ch + e), 6.0 / z, 4.0 / z);
+        }
+        if let Some(h) = a.guides.h {
+            dash(&mut guide, (-e, h), (cw + e, h), 6.0 / z, 4.0 / z);
+        }
+    }
+    [sel, other, gone, guide].map(|s| if s.is_empty() { "M 0 0".to_string() } else { s })
+}
+
+/// draws the canvas and the viewport marks
+fn show_canvas(ui: &AppWindow, a: &App) {
+    let s = ui.global::<S>();
+    let c = a.p.canvas();
+    s.set_cw(c.cw as i32);
+    s.set_ch(c.ch as i32);
+    let pm = tilesmith_render::render(c, &a.p.s, a.p.ac);
+    let buf = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(pm.data(), pm.width(), pm.height());
+    s.set_canvas(slint::Image::from_rgba8_premultiplied(buf));
+    show_marks(ui, a);
+}
+
+fn show_marks(ui: &AppWindow, a: &App) {
+    let v = ui.global::<V>();
+    let [sel, other, gone, guide] = overlay(a);
+    v.set_ol_sel(sel.into());
+    v.set_ol_other(other.into());
+    v.set_ol_gone(gone.into());
+    v.set_ol_guide(guide.into());
+    // Locations: chips for the strip, and a tag on each wall of this canvas that is in one
+    use tilesmith_core::sets::{hidden, zone_of, zones};
+    let zs = zones(&a.p);
+    let hid = hidden(&a.p);
+    let chips: Vec<Act> = zs.iter().map(|z| Act { a: "zhide".into(), v: z.id.to_string().into(), label: z.name.clone().into(), on: !hid.contains(&z.id), enabled: true, col: panel::hex(&z.c), ..Default::default() }).collect();
+    let tags: Vec<ZTag> = a
+        .p
+        .canvas()
+        .walls
+        .iter()
+        .filter_map(|w| {
+            let z = zs.iter().find(|z| z.id == zone_of(&a.p, w))?;
+            let (ww, wh) = tilesmith_core::actions::wall_size(w);
+            let g = |k: &str| w.get(k).and_then(|v| v.as_f64()).unwrap_or(0.0) as f32;
+            let name = w.get("name").and_then(|v| v.as_str()).filter(|s| !s.is_empty()).unwrap_or("Wall");
+            let hidden = hid.contains(&z.id);
+            Some(ZTag { x: g("ox"), y: g("oy"), w: ww as f32, h: wh as f32, c: panel::hex(&z.c), name: if hidden { name.into() } else { z.name.clone().into() }, hidden })
+        })
+        .collect();
+    v.set_zany_hidden(!hid.is_empty());
+    v.set_zchips(Rc::new(slint::VecModel::from(chips)).into());
+    v.set_ztags(Rc::new(slint::VecModel::from(tags)).into());
+}
+
+/// which hand-wiring mode a press on the selected wall draws in (manWiring())
+fn man_wiring(a: &App) -> Option<bool> {
+    match a.ui.edit {
+        Edit::Wire if a.p.get_s("wmode") == "Manual" => Some(false),
+        Edit::PWire if a.p.get_s("pmode") == "Manual" => Some(true),
+        _ => None,
+    }
+}
+
+/// a press in the viewport at canvas x, y: starts a wall drag, a tile edit or a pan
+fn vp_down(a: &mut App, x: f64, y: f64) -> &'static str {
+    let hit = a.p.hit_wall(x, y);
+    let cur = a.p.canvas().cur;
+    if hit == Some(cur) {
+        if a.ui.edit == Edit::Gone {
+            let mut d = TileDrag::default();
+            a.p.gone_drag(&mut d, x, y, true);
+            a.drag = Some(Drag::Gone(d));
+            return "tile";
+        }
+        if a.ui.edit == Edit::Half {
+            let mut d = TileDrag::default();
+            a.p.half_drag(&mut d, x, y, true);
+            a.drag = Some(Drag::Half(d));
+            return "tile";
+        }
+        if let Some(pw) = man_wiring(a) {
+            let mut d = TileDrag::default();
+            let (_, m) = a.p.wire_drag(&mut d, x, y, true, pw);
+            a.ui.msg = m.unwrap_or_default();
+            a.drag = Some(Drag::Wire(d, pw));
+            return "tile";
+        }
+    }
+    match hit {
+        Some(i) if a.ui.edit == Edit::None => {
+            a.p.select_wall(i);
+            let w = a.p.wall();
+            let g = |k: &str| w.get(k).and_then(|v| v.as_f64()).unwrap_or(0.0) as i64;
+            a.drag = Some(Drag::Wall { sx: g("ox"), sy: g("oy"), cx: x, cy: y });
+            "wall"
+        }
+        _ => {
+            a.drag = None;
+            "pan"
+        }
+    }
+}
+
+/// the mouse moved while pressed (pans are handled by the window)
+fn vp_drag(a: &mut App, x: f64, y: f64, alt: bool) {
+    let cur = a.p.canvas().cur;
+    match &mut a.drag {
+        Some(Drag::Wall { sx, sy, cx, cy }) => {
+            let (nx, ny) = ((*sx as f64 + x - *cx).round(), (*sy as f64 + y - *cy).round());
+            let (nx, ny, g) = if alt { (nx as i64, ny as i64, Guides::default()) } else { a.p.snap_pos(cur, nx, ny, a.z) };
+            a.guides = g;
+            a.p.move_wall(cur, nx, ny);
+        }
+        Some(Drag::Gone(d)) => {
+            a.p.gone_drag(d, x, y, false);
+        }
+        Some(Drag::Half(d)) => {
+            a.p.half_drag(d, x, y, false);
+        }
+        Some(Drag::Wire(d, pw)) => {
+            let pw = *pw;
+            let (ch, m) = a.p.wire_drag(d, x, y, false, pw);
+            if ch {
+                a.ui.msg = m.unwrap_or_default();
+            }
+        }
+        None => {}
+    }
+}
+
+/// the press ended: a moved wall is pushed clear of the others; a click on a wall selects it
+fn vp_up(a: &mut App, x: f64, y: f64, alt: bool, moved: bool) -> String {
+    let name = a.p.get_s("name");
+    let l = match a.drag.take() {
+        Some(Drag::Wall { .. }) => {
+            if moved && !alt {
+                let cur = a.p.canvas().cur;
+                a.p.keep_gap(cur);
+            }
+            if moved {
+                format!("Moved {}", if name.is_empty() { "wall" } else { &name })
+            } else {
+                "Select wall".into()
+            }
+        }
+        Some(Drag::Gone(_)) => "Removed or restored tiles".into(),
+        Some(Drag::Half(_)) => "Marked half tiles".into(),
+        Some(Drag::Wire(_, pw)) => if pw { "Wired power" } else { "Wired data" }.into(),
+        None => {
+            if !moved {
+                if let Some(i) = a.p.hit_wall(x, y) {
+                    a.p.select_wall(i);
+                }
+            }
+            "Select wall".into()
+        }
+    };
+    a.guides = Guides::default();
+    l
+}
+
+/// unLabel(): "Columns → 8": the setting's label and its new value as the control shows it
+fn set_label(a: &App, k: &str, t: &str) -> String {
+    let f = a.items.iter().flat_map(|i| [i.fa, i.fb]).find(|f| f.key == k);
+    let Some(f) = f else { return "Change".into() };
+    let v: String = match f.kind {
+        1 => f.vals.iter().position(|v| v == t).and_then(|i| f.opts.row_data(i)).map(|s| s.to_string()).unwrap_or(t.into()),
+        2 => if t == "true" { "on" } else { "off" }.into(),
+        _ => t.into(),
+    };
+    let v = if v.chars().count() > 28 { format!("{}…", v.chars().take(27).collect::<String>()) } else { v };
+    format!("{} → {v}", f.label.chars().take(40).collect::<String>())
+}
+
+/// the button's own text ("Add wall"), or what a picture button does
+fn act_label(a: &App, k: &str, v: &str) -> String {
+    match k {
+        "wsel" | "cvsel" => return if k == "wsel" { "Select wall" } else { "Select canvas" }.into(),
+        "wpat" => return "Data pattern".into(),
+        "ppat" => return "Power pattern".into(),
+        "sw" => return format!("Border color → {v}"),
+        "zhide" => return "Hide or show a location".into(),
+        "zshowall" => return "Show all locations".into(),
+        _ => {}
+    }
+    a.items.iter().flat_map(|i| i.acts.iter().collect::<Vec<_>>()).find(|x| x.a == k && x.v == v).map(|x| x.label.trim().chars().take(44).collect()).unwrap_or_else(|| "Change".into())
+}
+
+/// long web addresses in a value can wrap: a zero-width space after each / _ - and . in them
+fn breakable(v: &str) -> String {
+    if !v.contains("://") {
+        return v.to_string();
+    }
+    v.split(' ').map(|w| if w.contains("://") { w.chars().flat_map(|c| if "/_-.".contains(c) { vec![c, '\u{200b}'] } else { vec![c] }).collect() } else { w.to_string() }).collect::<Vec<_>>().join(" ")
+}
+
+/// the Engineering data column (info()); sections the user closed stay closed
+fn data(a: &App) -> Vec<DataSection> {
+    let mut out: Vec<DataSection> = tilesmith_core::info::sections(&a.p)
+        .into_iter()
+        .map(|x| DataSection {
+            open: !a.closed.contains(&x.key),
+            key: x.key.into(),
+            title: x.title.into(),
+            rows: Rc::new(slint::VecModel::from(
+                x.rows
+                    .into_iter()
+                    .map(|r| KV {
+                        k: r.k.into(),
+                        v: breakable(&r.v).into(),
+                        kind: match r.kind {
+                            RowKind::Plain => 0,
+                            RowKind::Warn => 1,
+                            RowKind::Head => 2,
+                        },
+                    })
+                    .collect::<Vec<_>>(),
+            ))
+            .into(),
+            ..Default::default()
+        })
+        .collect();
+    // the Signal path diagram goes after Redundancy
+    if let Some((pm, tm)) = tilesmith_render::sig::sig_image(&a.p) {
+        let at = out.iter().position(|x| x.key == "red").map(|i| i + 1).unwrap_or(1);
+        let ih = pm.height() as f32 / pm.width() as f32;
+        let im = |p: &tilesmith_render::tiny_skia::Pixmap| slint::Image::from_rgba8_premultiplied(slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(p.data(), p.width(), p.height()));
+        let note = KV { k: "Solid: P# lines. Dashed: R# backup lines. Pink dashes: fibre trunk.".into(), v: "".into(), kind: 3 };
+        out.insert(at, DataSection { key: "sig".into(), title: "Signal path".into(), open: !a.closed.contains("sig"), rows: Rc::new(slint::VecModel::from(vec![note])).into(), img: im(&pm), txt: im(&tm), ih });
+    }
+    out
+}
+
+/// puts the project into the window: panel rows, canvas picture and figures
+fn show(ui: &AppWindow, a: &App) {
+    let s = ui.global::<S>();
+    let c = a.p.canvas();
+    s.set_canvas_name(c.name.clone().into());
+    s.set_wall_name(a.p.wall().get("name").and_then(|v| v.as_str()).unwrap_or("").into());
+    show_canvas(ui, a);
+    s.set_data(Rc::new(slint::VecModel::from(data(a))).into());
+    let fit: Vec<KV> = tilesmith_core::info::fit_check(&a.p).into_iter().map(|(t, ok)| KV { k: t.into(), v: "".into(), kind: if ok { 0 } else { 1 } }).collect();
+    s.set_fit(Rc::new(slint::VecModel::from(fit)).into());
+    put_items(&a.items, panel::items(&a.p, &a.ui, &a.icons));
+    let l: Vec<slint::SharedString> = a.un.labels().into_iter().map(Into::into).collect();
+    s.set_undo_labels(Rc::new(slint::VecModel::from(l)).into());
+    s.set_redo_label(a.un.redo_label().unwrap_or("").into());
+    s.set_tog_data(a.p.get_b("showData"));
+    s.set_tog_pow(a.p.get_b("showPow"));
+    s.set_tog_phase(a.p.get_b("phaseView"));
+    s.set_hide_eng(a.p.get_b("hideEng"));
+}
+
+/// updates the panel rows in place, so a box being typed in keeps its focus
+fn put_items(m: &slint::VecModel<Item>, new: Vec<Item>) {
+    let n = new.len();
+    for (i, it) in new.into_iter().enumerate() {
+        if i < m.row_count() {
+            m.set_row_data(i, it);
+        } else {
+            m.push(it);
+        }
+    }
+    while m.row_count() > n {
+        m.remove(m.row_count() - 1);
+    }
+}
+
+/// one of the panel's settings changed: key and the text its control gives
+fn set_key(a: &mut App, k: &str, t: &str) {
+    if let Some(rest) = k.strip_prefix("dist:") {
+        if let Some((i, f)) = rest.split_once(':') {
+            if let Ok(i) = i.parse::<usize>() {
+                a.p.dist_set(i, f, t);
+            }
+        }
+        return;
+    }
+    if let Some(rest) = k.strip_prefix("rp:") {
+        let mut it = rest.split(':').map(|x| x.parse::<usize>().unwrap_or(usize::MAX));
+        if let (Some(i), Some(f)) = (it.next(), it.next()) {
+            tilesmith_core::sets::rig_edit(&mut a.p, "set", i, f, t);
+        }
+        return;
+    }
+    for z in ["zc", "zn", "zw", "zg"] {
+        if let Some(rest) = k.strip_prefix(z).and_then(|r| r.strip_prefix(':')) {
+            tilesmith_core::sets::zinput(&mut a.p, z, rest, t);
+            return;
+        }
+    }
+    match k {
+        "rcfg" => {
+            a.p.set("rcfg", t);
+            let preset = a.p.get_s("preset");
+            if let Some(r) = a.ui.rc.iter_mut().find(|r| r.id == t) {
+                if !r.models.contains(&preset) {
+                    r.models.push(preset);
+                    let _ = files::rc_store(r);
+                }
+            }
+            tilesmith_core::rc::sync(&mut a.p, &a.ui.rc);
+        }
+        "rcVend" | "rcRev" => {
+            let id = a.p.get_s("rcfg");
+            if let Some(r) = a.ui.rc.iter_mut().find(|r| r.id == id) {
+                if k == "rcVend" {
+                    r.vendor = t.chars().take(60).collect();
+                } else {
+                    r.revision = t.chars().take(40).collect();
+                }
+                let _ = files::rc_store(r);
+            }
+            tilesmith_core::rc::sync(&mut a.p, &a.ui.rc);
+        }
+        "cunit" => {
+            let was = a.p.get_s("cunit");
+            if t == "m" || t == "ft" {
+                tilesmith_core::sets::cunit_swap(&mut a.p, &was, t);
+                a.p.set("cunit", t);
+            }
+        }
+        // brandPick(): the first model of that brand
+        "brand" => {
+            if let Some(m) = tables().model_names().into_iter().find(|m| panel::brand_of(m) == t) {
+                a.p.set("preset", m);
+            }
+        }
+        "cvName" => a.p.canvas_mut().name = t.chars().take(40).collect(),
+        "bc" | "shadeC" | "boxCol" => {
+            let h = t.trim();
+            if h.len() == 7 && h.starts_with('#') && h[1..].chars().all(|c| c.is_ascii_hexdigit()) {
+                a.p.set(k, &h.to_lowercase());
+            }
+        }
+        _ => {
+            a.p.set(k, t);
+        }
+    }
+    if a.ui.edit == Edit::Half && tables().get("HALF").get(a.p.get_s("preset")).is_none() {
+        a.ui.edit = Edit::None;
+    }
+}
+
+/// the hand-wiring lists (wman / pman): a new empty port or circuit, take off the last tile, or clear
+fn man(a: &mut App, key: &str, op: &str) {
+    let w = a.p.wall_mut();
+    let mut m: Vec<serde_json::Value> = w.get(key).and_then(|v| v.as_array()).cloned().unwrap_or_default();
+    let empty = |v: &serde_json::Value| v.as_array().is_none_or(|a| a.is_empty());
+    match op {
+        "new" => {
+            if m.last().is_none_or(|l| !empty(l)) {
+                m.push(json!([]));
+            }
+        }
+        "undo" => {
+            while m.last().is_some_and(empty) {
+                m.pop();
+            }
+            if let Some(l) = m.last_mut().and_then(|l| l.as_array_mut()) {
+                l.pop();
+            }
+        }
+        _ => m.clear(),
+    }
+    w.insert(key.into(), json!(m));
+    a.ui.msg.clear();
+}
+
+/// rcAdd(): adds a NovaStar receiving card file picked by the user to the library, linked to the current tile model,
+/// and selects it for the current wall. A file already in the library is only linked.
+fn rc_add(a: &mut App) -> Option<String> {
+    let (name, data) = match files::rc_pick()? {
+        Ok(x) => x,
+        Err(e) => return Some(e),
+    };
+    let low = name.to_ascii_lowercase();
+    let ext = if low.ends_with(".rcfgx") { "rcfgx" } else if low.ends_with(".rcfg") { "rcfg" } else { return Some("Pick a NovaStar receiving card file (.rcfg or .rcfgx).".into()) };
+    let id = tilesmith_core::rc::sha256_hex(&data);
+    let preset = a.p.get_s("preset");
+    let msg = if let Some(r) = a.ui.rc.iter_mut().find(|r| r.id == id) {
+        if !r.models.contains(&preset) {
+            r.models.push(preset.clone());
+        }
+        let _ = files::rc_store(r);
+        format!("{name} is already in your library ({}); it is now linked to {preset}.", tilesmith_core::rc::label(r))
+    } else {
+        let r = tilesmith_core::rc::RcFile {
+            id: id.clone(),
+            name: name.chars().take(120).collect(),
+            ext: ext.into(),
+            size: data.len(),
+            data,
+            models: vec![preset.clone()],
+            added: chrono::Utc::now().format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string(),
+            ..Default::default()
+        };
+        if let Err(e) = files::rc_store(&r) {
+            return Some(format!("Could not save the receiving card file in this app: {e}"));
+        }
+        a.ui.rc.push(r);
+        format!("Added {name} to your receiving card files for {preset}. Fill in vendor / source and revision below.")
+    };
+    a.p.set("rcfg", &id);
+    tilesmith_core::rc::sync(&mut a.p, &a.ui.rc);
+    Some(msg)
+}
+
+/// a project was opened: its receiving card files join the library. Returns a line for the status bar, if any.
+fn rc_opened(a: &mut App) -> Option<String> {
+    let (touched, n) = tilesmith_core::rc::from_project(&a.p, &mut a.ui.rc);
+    for id in touched {
+        if let Some(r) = a.ui.rc.iter().find(|r| r.id == id) {
+            let _ = files::rc_store(r);
+        }
+    }
+    let lib = a.ui.rc.clone();
+    tilesmith_core::rc::sync(&mut a.p, &lib);
+    (n > 0).then(|| format!("Added {n} receiving card file{} from the project to your library.", if n > 1 { "s" } else { "" }))
+}
+
+/// a panel button: action and value. Returns a line for the status bar, if any.
+fn do_act(a: &mut App, act: &str, v: &str) -> Option<String> {
+    let i = v.parse::<usize>().unwrap_or(0);
+    let p = &mut a.p;
+    match act {
+        "cvsel" => p.select_canvas(i),
+        "cvadd" => p.add_canvas(false),
+        "cvdup" => p.add_canvas(true),
+        "cvdel" => p.del_canvas(),
+        "res" => p.res(v),
+        "match" => p.fit_canvas(),
+        "wsel" => p.select_wall(i),
+        "wadd" => p.add_wall(false),
+        "wdup" => p.add_wall(true),
+        "wdel" => p.del_wall(),
+        "arr" => p.arrange(v),
+        "al" => p.align(v),
+        "gclr" => p.restore_tiles(),
+        "hclr" => {
+            p.wall_mut().insert("half".into(), json!([]));
+            p.wall_mut().insert("lay".into(), json!({}));
+        }
+        // toolbar toggles: data paths, power paths, phase colours, the Engineering data column
+        "dwtog" => {
+            let on = !p.get_b("showData");
+            p.set_value("showData", json!(on));
+            if !on && a.ui.edit == Edit::Wire {
+                a.ui.edit = Edit::None;
+            }
+        }
+        "pwtog" => {
+            let on = !p.get_b("showPow");
+            p.set_value("showPow", json!(on));
+            if !on && a.ui.edit == Edit::PWire {
+                a.ui.edit = Edit::None;
+            }
+        }
+        "phtog" => {
+            let on = !p.get_b("phaseView");
+            p.set_value("phaseView", json!(on));
+        }
+        "engtog" => {
+            let on = !p.get_b("hideEng");
+            p.set_value("hideEng", json!(on));
+        }
+        "sw" => {
+            p.set("bc", v);
+        }
+        "pspec" => p.apply_spec(),
+        "rpadd" => tilesmith_core::sets::rig_edit(p, "add", 0, 0, ""),
+        "rpdel" => tilesmith_core::sets::rig_edit(p, "del", i, 0, ""),
+        "zadd" | "zdel" | "zup" | "zhide" | "zshowall" => tilesmith_core::sets::zact(p, &act[1..], v.parse().unwrap_or(0)),
+        "wpat" | "ppat" => {
+            if let Some((m, c, d)) = panel::sig16().get(i) {
+                let ks = if act == "wpat" { ["wmode", "wcorner", "wdir"] } else { ["pmode", "pcorner", "pwdir"] };
+                for (k, x) in ks.iter().zip([m, c, d]) {
+                    p.set_value(k, json!(x));
+                }
+            }
+        }
+        "hrowb" => p.half_row("bottom"),
+        "hrowt" => p.half_row("top"),
+        "gedit" | "wedit" | "pedit" | "hedit" => {
+            let e = match act {
+                "gedit" => Edit::Gone,
+                "hedit" => Edit::Half,
+                "wedit" => Edit::Wire,
+                _ => Edit::PWire,
+            };
+            a.ui.edit = if a.ui.edit == e { Edit::None } else { e };
+            a.ui.msg.clear();
+            if a.ui.edit == Edit::Wire {
+                p.set_value("showData", json!(true));
+            }
+            if a.ui.edit == Edit::PWire {
+                p.set_value("showPow", json!(true));
+            }
+        }
+        "wnew" => man(a, "wman", "new"),
+        "wundo" => man(a, "wman", "undo"),
+        "wclr" => man(a, "wman", "clr"),
+        "pnew" => man(a, "pman", "new"),
+        "pundo" => man(a, "pman", "undo"),
+        "pclr" => man(a, "pman", "clr"),
+        "cidShow" => p.set_value("pat", json!("cabinet IDs")),
+        "dadd" | "hadd" => {
+            if let Err(e) = p.dist_add(act == "hadd") {
+                return Some(e);
+            }
+        }
+        "drm" => p.dist_rm(i),
+        "binder" => {
+            return files::export_binder(p).map(|r| r.unwrap_or_else(|e| e));
+        }
+        "cidPdf" => {
+            if !tilesmith_render::binder::cid_any(p) {
+                return Some("Wire the data first: the tiles get their IDs from the data wiring.".into());
+            }
+            return files::export_cid(p).map(|r| r.unwrap_or_else(|e| e));
+        }
+        "rcadd" => return rc_add(a),
+        "rcdel" => {
+            let id = p.get_s("rcfg");
+            let Some(i) = a.ui.rc.iter().position(|r| r.id == id) else { return None };
+            let r = a.ui.rc.remove(i);
+            files::rc_remove(&r.id);
+            for c in p.cvs.iter_mut() {
+                for w in c.walls.iter_mut() {
+                    if w.get("rcfg").and_then(|v| v.as_str()) == Some(&r.id) {
+                        w.insert("rcfg".into(), json!(""));
+                    }
+                }
+            }
+            p.set("rcfg", "");
+            tilesmith_core::rc::sync(p, &a.ui.rc);
+            return Some(format!("Deleted {} from your library. Walls that used it now have no file.", r.name));
+        }
+        "pcfg" => {
+            tilesmith_core::rc::sync(p, &a.ui.rc);
+            return files::export_config(p).map(|r| r.unwrap_or_else(|e| e));
+        }
+        "lbl" => {
+            return files::export_labels(p).map(|r| r.unwrap_or_else(|e| e));
+        }
+        "bal" => {
+            tilesmith_core::ds::ds_sync(p);
+            let cables = tilesmith_core::ds::ds_cables(p);
+            let name = p.s.get("dists").and_then(|v| v.as_array()).and_then(|a| a.iter().find(|d| d.get("id").and_then(|x| x.as_str()) == Some(v))).and_then(|d| d.get("name")).and_then(|x| x.as_str()).unwrap_or("The distro").to_string();
+            let ch = tilesmith_core::ds::ds_balance(&mut p.s, v, &cables);
+            return Some(if ch { format!("{name} balanced") } else { format!("{name} is already as even as it can be") });
+        }
+        "pf" | "bxf" => {
+            let r = files::pick_image(if act == "pf" { 8192 } else { 2048 })?;
+            match r {
+                Ok(u) => {
+                    let w = p.wall_mut();
+                    if act == "pf" {
+                        w.insert("patImg".into(), json!(u));
+                        w.insert("pat".into(), json!("custom"));
+                    } else {
+                        w.insert("boxImg".into(), json!(u));
+                        w.insert("boxMode".into(), json!("Logo"));
+                    }
+                }
+                Err(e) => return Some(e),
+            }
+        }
+        _ => {}
+    }
+    None
+}
+
+pub fn run() -> Result<(), slint::PlatformError> {
+    let ui = AppWindow::new()?;
+    let items = Rc::new(slint::VecModel::<Item>::default());
+    let a = Rc::new(RefCell::new(App {
+        p: Project::default(),
+        ui: panel::Ui::default(),
+        icons: panel::Icons::new(),
+        items: items.clone(),
+        z: 1.0,
+        drag: None,
+        guides: Guides::default(),
+        un: Undo::new(&Project::default()),
+        closed: Default::default(),
+    }));
+    // for screenshots only: MOCK_SCHEME=dark or light overrides the system setting
+    match std::env::var("MOCK_SCHEME").as_deref() {
+        Ok("dark") => ui.set_force_scheme(1),
+        Ok("light") => ui.set_force_scheme(2),
+        _ => {}
+    }
+    let s = ui.global::<S>();
+    s.set_version(format!("Rust {}", env!("CARGO_PKG_VERSION")).into());
+    ui.global::<P>().set_items(items.into());
+    a.borrow_mut().ui.rc = files::rc_load();
+    if let Some(mut p) = files::autoload() {
+        tilesmith_core::ds::ds_sync(&mut p);
+        let mut a = a.borrow_mut();
+        a.un.base(&p);
+        a.p = p;
+        rc_opened(&mut a);
+    }
+    // for screenshots only: MOCK_OPEN=id,id opens those panel sections
+    if let Ok(ids) = std::env::var("MOCK_OPEN") {
+        for id in ids.split(',').filter(|s| !s.is_empty()) {
+            let (id, on) = id.strip_prefix('-').map(|x| (x, false)).unwrap_or((id, true));
+            a.borrow_mut().ui.open.insert(id.to_string(), on);
+        }
+    }
+    show(&ui, &a.borrow());
+    // every change: redraw, then save the session
+    // every change: an undo step when the design changed, redraw, then save the session
+    let refresh = {
+        let (wk, ab) = (ui.as_weak(), a.clone());
+        move |label: String| {
+            let ui = wk.unwrap();
+            let mut a = ab.borrow_mut();
+            let App { un, p, .. } = &mut *a;
+            tilesmith_core::ds::ds_sync(p);
+            un.check(p, &label);
+            show(&ui, &a);
+            files::autosave(&a.p);
+        }
+    };
+    let pg = ui.global::<P>();
+    let (ab, r) = (a.clone(), refresh.clone());
+    pg.on_set(move |k, t| {
+        let l = set_label(&ab.borrow(), &k, &t);
+        set_key(&mut ab.borrow_mut(), &k, &t);
+        r(l);
+    });
+    let (ab, r, wk) = (a.clone(), refresh.clone(), ui.as_weak());
+    pg.on_act(move |k, v| {
+        let l = act_label(&ab.borrow(), &k, &v);
+        let msg = do_act(&mut ab.borrow_mut(), &k, &v);
+        r(l);
+        if let Some(m) = msg {
+            wk.unwrap().global::<S>().set_status(m.into());
+        }
+    });
+    let (ab, wk) = (a.clone(), ui.as_weak());
+    pg.on_toggle(move |id| {
+        let mut a = ab.borrow_mut();
+        let cur: Vec<Item> = a.items.iter().collect();
+        panel::toggle(&mut a.ui, &cur, &id);
+        show(&wk.unwrap(), &a);
+    });
+    // the viewport
+    let vg = ui.global::<V>();
+    let (ab, wk) = (a.clone(), ui.as_weak());
+    vg.on_down(move |x, y, _alt| {
+        let mut a = ab.borrow_mut();
+        let cur = (a.p.ac, a.p.canvas().cur);
+        let m = vp_down(&mut a, x as f64, y as f64);
+        let ui = wk.unwrap();
+        // a new selection or a tile edit shows at once; a wall drag waits for the first move
+        if m == "tile" || (a.p.ac, a.p.canvas().cur) != cur {
+            show(&ui, &a);
+        }
+        m.into()
+    });
+    let (ab, wk) = (a.clone(), ui.as_weak());
+    vg.on_drag(move |x, y, alt| {
+        let mut a = ab.borrow_mut();
+        vp_drag(&mut a, x as f64, y as f64, alt);
+        show_canvas(&wk.unwrap(), &a);
+    });
+    let (ab, r) = (a.clone(), refresh.clone());
+    vg.on_up(move |x, y, alt, moved| {
+        let l = vp_up(&mut ab.borrow_mut(), x as f64, y as f64, alt, moved);
+        r(l);
+    });
+    let ab = a.clone();
+    vg.on_hover(move |x, y| {
+        let a = ab.borrow();
+        match a.p.hit_wall(x as f64, y as f64) {
+            Some(i) if a.ui.edit != Edit::None => {
+                if i == a.p.canvas().cur {
+                    2
+                } else {
+                    0
+                }
+            }
+            Some(_) => 1,
+            None => 0,
+        }
+    });
+    let (ab, wk) = (a.clone(), ui.as_weak());
+    vg.on_zoomed(move |z| {
+        let mut a = ab.borrow_mut();
+        a.z = z as f64;
+        show_marks(&wk.unwrap(), &a);
+    });
+    let (ab, r) = (a.clone(), refresh.clone());
+    s.on_next_pattern(move || {
+        ab.borrow_mut().p.next_pattern();
+        r("Next pattern".into());
+    });
+    // a new or opened project can be undone like any other change
+    let (wk, ab, r) = (ui.as_weak(), a.clone(), refresh.clone());
+    s.on_new_project(move || {
+        ab.borrow_mut().p = Project::default();
+        r("New project".into());
+        wk.unwrap().global::<S>().set_status("New project".into());
+    });
+    let (wk, ab, r) = (ui.as_weak(), a.clone(), refresh.clone());
+    s.on_open_project(move || {
+        let ui = wk.unwrap();
+        match files::open() {
+            Some(Ok((p, name))) => {
+                ab.borrow_mut().p = p;
+                let added = rc_opened(&mut ab.borrow_mut());
+                r(format!("Open {name}"));
+                ui.global::<S>().set_status(format!("Opened {name}{}", added.map(|t| format!(". {t}")).unwrap_or_default()).into());
+            }
+            Some(Err(e)) => ui.global::<S>().set_status(e.into()),
+            None => {}
+        }
+    });
+    let (wk, ab) = (ui.as_weak(), a.clone());
+    s.on_save_project(move || {
+        let ui = wk.unwrap();
+        {
+            let mut a = ab.borrow_mut();
+            let lib = a.ui.rc.clone();
+            tilesmith_core::rc::sync(&mut a.p, &lib);
+        }
+        if let Some(r) = files::save(&ab.borrow().p) {
+            ui.global::<S>().set_status(r.unwrap_or_else(|e| e).into());
+        }
+    });
+    let (wk, ab) = (ui.as_weak(), a.clone());
+    s.on_export_resolume(move |v| {
+        let ui = wk.unwrap();
+        let per_tile = v.contains("per tile");
+        ab.borrow_mut().p.s.insert("resSl".into(), v.as_str().into());
+        if let Some(r) = files::export_resolume(&ab.borrow().p, per_tile) {
+            ui.global::<S>().set_status(r.unwrap_or_else(|e| e).into());
+        }
+    });
+    fn lyr_ui(ui: &AppWindow, p: &tilesmith_core::Project) {
+        use tilesmith_render::layers::{lyr_avail, lyr_keys, lyr_why, LYRS};
+        let (av, on) = (lyr_avail(p), lyr_keys(p));
+        let items: Vec<LyrItem> = LYRS
+            .iter()
+            .map(|(k, n, _)| LyrItem { a: (*k).into(), label: (*n).into(), on: on.contains(k), enabled: av.contains(k), sub: lyr_why(k).into() })
+            .collect();
+        let s = ui.global::<S>();
+        s.set_lyr_items(Rc::new(slint::VecModel::from(items)).into());
+        let f = p.get_s("lyrFmt");
+        s.set_lyr_fmt(if f == "psd" { "psd".into() } else { "svg".into() });
+    }
+    let (wk, ab) = (ui.as_weak(), a.clone());
+    s.on_lyr_open(move || lyr_ui(&wk.unwrap(), &ab.borrow().p));
+    let (wk, ab) = (ui.as_weak(), a.clone());
+    s.on_lyr_set_fmt(move |f| {
+        ab.borrow_mut().p.s.insert("lyrFmt".into(), json!(f.as_str()));
+        lyr_ui(&wk.unwrap(), &ab.borrow().p);
+    });
+    let (wk, ab) = (ui.as_weak(), a.clone());
+    s.on_lyr_toggle(move |k| {
+        {
+            let p = &mut ab.borrow_mut().p;
+            let mut off: Vec<String> = p.s.get("lyrOff").and_then(|v| v.as_array()).map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default();
+            match off.iter().position(|x| x == k.as_str()) {
+                Some(i) => {
+                    off.remove(i);
+                }
+                None => off.push(k.to_string()),
+            }
+            p.s.insert("lyrOff".into(), json!(off));
+        }
+        lyr_ui(&wk.unwrap(), &ab.borrow().p);
+    });
+    let (wk, ab) = (ui.as_weak(), a.clone());
+    s.on_lyr_save(move || {
+        let ui = wk.unwrap();
+        if let Some(r) = files::export_layers(&ab.borrow().p) {
+            ui.global::<S>().set_status(r.unwrap_or_else(|e| e).into());
+        }
+    });
+    let (wk, ab) = (ui.as_weak(), a.clone());
+    s.on_export_pdf(move || {
+        let ui = wk.unwrap();
+        if let Some(r) = files::export_pdf(&ab.borrow().p) {
+            ui.global::<S>().set_status(r.unwrap_or_else(|e| e).into());
+        }
+    });
+    let (wk, ab) = (ui.as_weak(), a.clone());
+    s.on_export_png(move || {
+        let ui = wk.unwrap();
+        if let Some(r) = files::export_png(&ab.borrow().p) {
+            ui.global::<S>().set_status(r.unwrap_or_else(|e| e).into());
+        }
+    });
+    let (wk, ab) = (ui.as_weak(), a.clone());
+    s.on_undo(move |n| {
+        let ui = wk.unwrap();
+        let mut a = ab.borrow_mut();
+        let App { un, p, .. } = &mut *a;
+        if let Some(l) = un.undo(p, n.max(1) as usize) {
+            a.drag = None;
+            a.ui.edit = Edit::None;
+            show(&ui, &a);
+            files::autosave(&a.p);
+            ui.global::<S>().set_status(format!("Undone: {l}").into());
+        }
+    });
+    let (wk, ab) = (ui.as_weak(), a.clone());
+    s.on_redo(move || {
+        let ui = wk.unwrap();
+        let mut a = ab.borrow_mut();
+        let App { un, p, .. } = &mut *a;
+        if let Some(l) = un.redo(p) {
+            a.ui.edit = Edit::None;
+            show(&ui, &a);
+            files::autosave(&a.p);
+            ui.global::<S>().set_status(format!("Redone: {l}").into());
+        }
+    });
+    let (wk, ab) = (ui.as_weak(), a.clone());
+    s.on_data_toggle(move |k| {
+        let mut a = ab.borrow_mut();
+        let k = k.to_string();
+        if !a.closed.remove(&k) {
+            a.closed.insert(k);
+        }
+        let ui = wk.unwrap();
+        ui.global::<S>().set_data(Rc::new(slint::VecModel::from(data(&a))).into());
+    });
+    accent::follow(&ui);
+    ui.run()
+}
+
+#[cfg(target_os = "android")]
+#[unsafe(no_mangle)]
+fn android_main(app: slint::android::AndroidApp) {
+    slint::android::init(app).unwrap();
+    run().unwrap();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn app() -> App {
+        App {
+            p: Project::default(),
+            ui: panel::Ui::default(),
+            icons: panel::Icons::new(),
+            items: Rc::new(slint::VecModel::default()),
+            z: 1.0,
+            drag: None,
+            guides: Guides::default(),
+            un: Undo::new(&Project::default()),
+            closed: Default::default(),
+        }
+    }
+
+    #[test]
+    fn panel_edits() {
+        let mut a = app();
+        let n0 = panel::items(&a.p, &a.ui, &a.icons).len();
+        assert!(n0 > 10);
+        // processor, then a snake data pattern from the 16 icons
+        set_key(&mut a, "proc", "Brompton Tessera S4");
+        assert!(a.p.get_f("ppx") > 0.0);
+        set_key(&mut a, "wmode", "Snake");
+        do_act(&mut a, "wpat", "13");
+        assert_eq!(a.p.get_s("wmode"), "Snake");
+        assert_eq!(a.p.get_s("wcorner"), "Top-right");
+        assert_eq!(a.p.get_s("wdir"), "Vertical");
+        // brand picks that brand's first model
+        set_key(&mut a, "brand", "ROE");
+        assert!(a.p.get_s("preset").starts_with("ROE "));
+        // a distro, then edit and remove it
+        do_act(&mut a, "dadd", "");
+        set_key(&mut a, "dist:0:amps", "200");
+        assert_eq!(a.p.s["dists"][0]["amps"], json!(200));
+        do_act(&mut a, "drm", "0");
+        assert_eq!(a.p.s["dists"].as_array().unwrap().len(), 0);
+        // hand wiring lists
+        do_act(&mut a, "wnew", "");
+        do_act(&mut a, "wnew", "");
+        assert_eq!(a.p.wall()["wman"], json!([[]]));
+        do_act(&mut a, "wclr", "");
+        assert_eq!(a.p.wall()["wman"], json!([]));
+        // bad colours are ignored, good ones kept
+        set_key(&mut a, "bc", "nope");
+        set_key(&mut a, "bc", "#FF0000");
+        assert_eq!(a.p.get_s("bc"), "#ff0000");
+        set_key(&mut a, "cvName", "Main");
+        assert_eq!(a.p.canvas().name, "Main");
+        // every section open still builds
+        for id in ["sec:Engineering", "sec:Engineering/proc", "sec:Engineering/power"] {
+            a.ui.open.insert(id.into(), true);
+        }
+        assert!(panel::items(&a.p, &a.ui, &a.icons).len() > n0);
+    }
+}
