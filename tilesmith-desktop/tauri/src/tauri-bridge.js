@@ -181,8 +181,17 @@
     getFF: function (srcs, say) { adSay = say; return invoke('addon_get_ff', { srcs: srcs }).finally(function () { adSay = null; }); },
     getNdi: function (url, say) { adSay = say; return invoke('addon_get_ndi', { url: String(url) }).finally(function () { adSay = null; }); }
   };
+  // Update now: how this copy updates itself (window.__TS_UPDATE__ from Rust: mode and release file name)
+  var upSay = null;
+  if (T.event) T.event.listen('ts-update', function (e) { if (upSay) upSay(String(e.payload)); });
+  var update = {
+    mode: (window.__TS_UPDATE__ || {}).mode || '',
+    asset: (window.__TS_UPDATE__ || {}).asset || '',
+    install: function (plan, tag, say) { upSay = say; return invoke('update_install', { url: plan.url, digest: plan.digest || '', tag: String(tag) }); }
+  };
   window.TSM = {
     share: share,
+    update: update,
     addons: addons,
     ff: ff,
     platform: 'tauri',

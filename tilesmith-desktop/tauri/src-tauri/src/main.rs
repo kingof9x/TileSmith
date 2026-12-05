@@ -12,6 +12,7 @@
 
 mod addons;
 mod display;
+mod update;
 mod ff;
 mod ndi;
 #[cfg(windows)]
@@ -325,7 +326,8 @@ fn main() {
             shm_close,
             addons::addon_scan,
             addons::addon_get_ff,
-            addons::addon_get_ndi
+            addons::addon_get_ndi,
+            update::update_install
         ])
         .setup(|app| {
             // what the page needs to know before its script runs: whether Spout is built in, and its graphics cards
@@ -345,7 +347,10 @@ fn main() {
             let h2 = app.handle().clone();
             let w = tauri::WebviewWindowBuilder::from_config(app.handle(), &cfg)?
                 .on_new_window(move |u, f| display::on_new_window(&h2, u, f))
-                .initialization_script(format!("window.__TS_SHARE__={share};"))
+                .initialization_script(format!(
+                    "window.__TS_SHARE__={share};window.__TS_UPDATE__={};",
+                    serde_json::to_string(&update::info()).unwrap_or("null".into())
+                ))
                 .on_navigation(move |u| {
                     if app_url(u) {
                         return true;

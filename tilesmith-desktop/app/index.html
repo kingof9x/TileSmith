@@ -6762,6 +6762,7 @@ function verNewer(a,b){const x=verParts(a),y=verParts(b);for(let i=0;i<3;i++){if
 // the release file for this platform (names as the release workflow uploads them), or null for the release page
 function updAssetName(){
  if(MOBILE)return /android/i.test(navigator.userAgent)?'TileSmith-android.apk':null;
+ if(TAURI)return TSM.update.asset||null;
  if(!DESK)return null;
  const pl=process.platform,env=process.env||{};
  if(pl=='win32')return env.PORTABLE_EXECUTABLE_FILE?'TileSmith-windows-portable.exe':'TileSmith-windows-setup.exe';
@@ -6811,7 +6812,7 @@ $('#updNotes').onclick=()=>openLink(UPD&&UPD.page||UPD_PAGE);
 // TileSmith again (--force-run). Windows portable and Linux AppImage: the new file replaces the old one once TileSmith
 // has closed. Mac: the new TileSmith.app from the .dmg replaces the old one; when the app folder is not writable (it was
 // installed by the .pkg as an administrator) the new .pkg opens in Apple's Installer instead. Other systems: Download.
-function updPlan(u){if(!DESK||!u||!u.assets)return null;const env=process.env||{},pl=process.platform,has=n=>u.assets.find(a=>a.name==n);let m=null,a=null;
+function updPlan(u){if(TAURI){const a=u&&u.assets&&TSM.update.asset&&u.assets.find(a=>a.name==TSM.update.asset);return a?{mode:TSM.update.mode,url:a.browser_download_url,name:a.name,digest:a.digest||''}:null}if(!DESK||!u||!u.assets)return null;const env=process.env||{},pl=process.platform,has=n=>u.assets.find(a=>a.name==n);let m=null,a=null;
  if(pl=='win32'){if(env.PORTABLE_EXECUTABLE_FILE){m='win-portable';a=has('TileSmith-windows-portable.exe')}else{m='win-setup';a=has('TileSmith-windows-setup.exe')}}
  else if(pl=='darwin'){const app=updMacApp();if(!app)return null;if(updWritable(app)){m='mac-app';a=has('TileSmith-mac-universal.dmg')}else{m='mac-pkg';a=has('TileSmith-mac-universal.pkg')}}
  else if(pl=='linux'&&env.APPIMAGE){m='appimage';a=has('TileSmith-linux-x64.AppImage')}
@@ -6826,7 +6827,7 @@ let UPD_BUSY=false;
 // checks its SHA-256 against the digest GitHub publishes (nothing runs on a mismatch), then runs it: the NSIS
 // installer on Windows, swaps the .app on Mac, the AppImage on Linux. UPD_BUSY stops a second click starting a second
 // download.
-async function updInstall(u){if(UPD_BUSY)return;const plan=updPlan(u);if(!plan)return;UPD_BUSY=true;
+async function updInstall(u){if(UPD_BUSY)return;const plan=updPlan(u);if(!plan)return;UPD_BUSY=true;if(TAURI){const tag='v'+u.tag.replace(/^v/i,''),say=t=>{const m=$('#updMsg');if(m)m.textContent=t;const n=document.querySelector('#updToast div');if(n)n.textContent=t};document.querySelectorAll('#updDl,#updToast [data-u=dl]').forEach(b=>b.disabled=true);try{saveNow()}catch(e){}try{await TSM.update.install(plan,tag,say)}catch(e){say('Update failed: '+(e.message||e));document.querySelectorAll('#updDl,#updToast [data-u=dl]').forEach(b=>b.disabled=false);UPD_BUSY=false}return}
  const fs=require('fs'),path=require('path'),os=require('os'),cp=require('child_process'),tag='v'+u.tag.replace(/^v/i,'');
  const say=t=>{const m=$('#updMsg');if(m)m.textContent=t;const n=document.querySelector('#updToast div');if(n)n.textContent=t};
  document.querySelectorAll('#updDl,#updToast [data-u=dl]').forEach(b=>b.disabled=true);
@@ -6854,7 +6855,7 @@ async function updInstall(u){if(UPD_BUSY)return;const plan=updPlan(u);if(!plan)r
   setTimeout(()=>{try{require('electron').ipcRenderer.send('ts-update-run',job)}catch(e){if(job)cp.spawn(job.cmd,job.args.map(a=>a.split('%TSPID%').join(String(process.pid))),{detached:true,stdio:'ignore',windowsHide:true}).unref();window.close()}},800)}
  catch(e){UPD_BUSY=false;say('Update failed: '+(e.message||e));document.querySelectorAll('#updDl,#updToast [data-u=dl]').forEach(b=>b.disabled=false)}}
 // at start (desktop and phone apps only): at most once a day, a few seconds after the app opens
-setTimeout(()=>{if(!(DESK||MOBILE)||!S.updAuto)return;let last=0;try{last=+localStorage.getItem(UPD_LAST)||0}catch(e){}if(Date.now()-last>864e5)checkUpdates(true)},4000);
+setTimeout(()=>{if(!(DESK||MOBILE||TAURI)||!S.updAuto)return;let last=0;try{last=+localStorage.getItem(UPD_LAST)||0}catch(e){}if(Date.now()-last>864e5)checkUpdates(true)},4000);
 // Add-ons (Info window, desktop app): the NDI® Runtime and ffmpeg are made by other companies and are not in TileSmith.
 // TileSmith shows whether each is found and, only when you click, gets it from its maker: the NDI® Runtime as Vizrt's own
 // installer (opened in the browser, you run it and accept NDI's licence), ffmpeg downloaded into TileSmith's own folder.

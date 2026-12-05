@@ -60,7 +60,7 @@ fn no_proxy(url: &str) -> bool {
 }
 
 // downloads url to file (following redirects), calling prog with the fraction done (or -1 when the size is unknown)
-fn get(url: &str, file: &Path, prog: &dyn Fn(f64)) -> Result<(), String> {
+pub fn get(url: &str, file: &Path, prog: &dyn Fn(f64)) -> Result<(), String> {
     // the system's own TLS (SChannel on Windows, Secure Transport on Mac), so the system's certificates apply
     let tls = native_tls::TlsConnector::new().map_err(|e| e.to_string())?;
     let agent = ureq::AgentBuilder::new()
