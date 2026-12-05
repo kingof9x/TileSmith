@@ -75,6 +75,23 @@ fn ds_phase(d: &Map<String, Value>, kind: &str, leg: usize, r: i64) -> Vec<usize
     if ds_ll(d) { vec![p, (p + 1) % n] } else { vec![p] }
 }
 
+/// Math.hypot as V8 works it out (scaled, with Kahan summation), so the amps round like today's app
+fn js_hypot(a: f64, b: f64) -> f64 {
+    let max = a.abs().max(b.abs());
+    if max == 0.0 || max.is_infinite() {
+        return max;
+    }
+    let (mut sum, mut comp) = (0.0f64, 0.0f64);
+    for v in [a, b] {
+        let n = v.abs() / max;
+        let summand = n * n - comp;
+        let pre = sum + summand;
+        comp = (pre - sum) - summand;
+        sum = pre;
+    }
+    sum.sqrt() * max
+}
+
 /// legSum(): line amps of each phase and the neutral, from currents on one phase (line to neutral) or two (line to line)
 fn leg_sum(items: &[(f64, Vec<usize>)], n: usize) -> (Vec<f64>, f64) {
     use std::f64::consts::PI;
@@ -96,7 +113,7 @@ fn leg_sum(items: &[(f64, Vec<usize>)], n: usize) -> (Vec<f64>, f64) {
         } else {
             let (p, q) = (ph[0], ph[1]);
             let (vx, vy) = (ang[p].cos() - ang[q].cos(), ang[p].sin() - ang[q].sin());
-            let m = match vx.hypot(vy) {
+            let m = match js_hypot(vx, vy) {
                 m if m != 0.0 => m,
                 _ => 1.0,
             };
@@ -107,7 +124,7 @@ fn leg_sum(items: &[(f64, Vec<usize>)], n: usize) -> (Vec<f64>, f64) {
             ly[q] -= y;
         }
     }
-    ((0..n).map(|i| lx[i].hypot(ly[i])).collect(), nx.hypot(ny))
+    ((0..n).map(|i| js_hypot(lx[i], ly[i])).collect(), js_hypot(nx, ny))
 }
 
 pub struct DsRun {

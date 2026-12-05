@@ -515,6 +515,15 @@ fn do_act(a: &mut App, act: &str, v: &str) -> Option<String> {
             }
         }
         "drm" => p.dist_rm(i),
+        "binder" => {
+            return files::export_binder(p).map(|r| r.unwrap_or_else(|e| e));
+        }
+        "cidPdf" => {
+            if !tilesmith_render::binder::cid_any(p) {
+                return Some("Wire the data first: the tiles get their IDs from the data wiring.".into());
+            }
+            return files::export_cid(p).map(|r| r.unwrap_or_else(|e| e));
+        }
         "lbl" => {
             return files::export_labels(p).map(|r| r.unwrap_or_else(|e| e));
         }

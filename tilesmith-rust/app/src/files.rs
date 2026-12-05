@@ -148,6 +148,43 @@ pub fn export_labels(_: &Project) -> Option<Result<String, String>> {
     None
 }
 
+fn save_pdf(name: &str, what: &str, f: impl FnOnce() -> Result<(Vec<u8>, usize), String>) -> Option<Result<String, String>> {
+    let path = rfd::FileDialog::new().add_filter("PDF", &["pdf"]).set_file_name(name).save_file()?;
+    Some(match f() {
+        Ok((b, n)) => {
+            let fname = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            std::fs::write(&path, b).map(|_| format!("Saved {fname} ({n} page{}).", if n == 1 { "" } else { "s" })).map_err(|e| format!("Could not save the {what}: {e}"))
+        }
+        Err(e) => Err(format!("Could not build the PDF: {e}")),
+    })
+}
+
+/// Export binder: the show binder PDF
+#[cfg(not(target_os = "android"))]
+pub fn export_binder(p: &Project) -> Option<Result<String, String>> {
+    let now = chrono::Local::now();
+    let name = tilesmith_render::binder::binder_name(p, &now.format("%Y%m%d").to_string());
+    let stamp = now.format("%-m/%-d/%Y, %-I:%M:%S %p").to_string();
+    save_pdf(&name, "binder", || tilesmith_render::binder::export_binder(p, letter(), &stamp))
+}
+
+/// Save cabinet ID sheet
+#[cfg(not(target_os = "android"))]
+pub fn export_cid(p: &Project) -> Option<Result<String, String>> {
+    let now = chrono::Local::now();
+    let name = tilesmith_render::binder::binder_name(p, &now.format("%Y%m%d").to_string()).replace("-binder-", "-cabinet-ids-");
+    save_pdf(&name, "sheet", || Ok(tilesmith_render::binder::cid_pdf(p, letter())))
+}
+
+#[cfg(target_os = "android")]
+pub fn export_binder(_: &Project) -> Option<Result<String, String>> {
+    None
+}
+#[cfg(target_os = "android")]
+pub fn export_cid(_: &Project) -> Option<Result<String, String>> {
+    None
+}
+
 fn home() -> Option<PathBuf> {
     std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(PathBuf::from)
 }

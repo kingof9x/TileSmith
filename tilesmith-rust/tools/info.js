@@ -33,7 +33,7 @@ const N = +(process.argv[2] || 300);
         rigOn: !!rnd(2), rparts: {}, pcab: {}, autoBal: !rnd(3), pshare: [],
         cabOn: !!rnd(2), cunit: pick(['m', 'm', 'ft']), cslack: pick([10, 0, 25]), clenD: pick(['1, 3, 5, 10, 15, 20, 30, 50', '', '5, 100', '2.5 7']), clenP: pick(['1, 3, 5, 10, 15, 25', '', '50']),
         fibLim: pick([90, 30, 295]), fibBox: pick([4, 10, 16]), fibNat: !!rnd(2), fibTr: pick(['opticalCON DUO', 'opticalCON QUAD']), fibLen: pick(['50, 100, 150, 300', '']), fibTail: pick(['1, 3, 5, 10', '']),
-        lblWhat: pick(['Data and power', 'Data only', 'Power only']), lblPow: pick(['Cable and circuit labels', 'Circuit labels only', 'Cable labels only']), lblJump: !rnd(3), lblWall: pick(LBLWAL)};
+        lblWhat: pick(['Data and power', 'Data only', 'Power only']), lblPow: pick(['Cable and circuit labels', 'Circuit labels only', 'Cable labels only']), lblJump: !rnd(3), lblWall: pick(LBLWAL), spT: pick([0, 5, 10]), spC: pick([0, 1, 2]), rlink: !!rnd(2), bVenue: pick(['', 'Arena']), bDate: pick(['', '2026-12-24'])};
       dists.forEach(d => d.zone = pick([0, 1, 3]));
       models.slice(0, 40).forEach(m => { if (!rnd(3)) set.rparts[m] = [['Clamp', pick([1, 0.5, 2]), pick(RPER), pick([0, 0.4])], ['Safety', 1, pick(RPER), 0.2]] });
       const ws = [];
@@ -54,6 +54,8 @@ const N = +(process.argv[2] || 300);
       for (const v of ['One slice per LED wall', 'One slice per tile']) { S.resSl = v; x += resolumeXML() }
       Date.now = dn;
       for (const pr of labelList()) for (const l of pr) x += ['L', l.big, l.tag, l.lines.join('/'), l.kind, l.col, !!l.fill, l.ft, l.fs, !!l.tint, !!l.wallOn, l.wall.i, l.wall.name, l.wall.col].join('|') + '\n';
+      const pz = z => { for (const [d, r] of pullItems(z)) { x += 'D ' + d + '\n'; r.forEach(i => x += 'I ' + i.join('|') + '\n') } };
+      pz(undefined); set.zones.forEach(z => pz(z.id)); x += 'S ' + bSub() + '\n';
       web.push(x);
       cases.push(JSON.stringify({s: set, walls: JSON.parse(JSON.stringify(ws)), cw, ch}));
     }

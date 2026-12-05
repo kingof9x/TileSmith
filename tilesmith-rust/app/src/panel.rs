@@ -520,8 +520,9 @@ fn tree(p: &Project, ui: &Ui, icons: &Icons) -> Vec<N> {
         vec![
             note("Every tile gets an ID from the data wiring: the processor, the port on it and the tile's place on that port's cable. Show them on the wall with the cabinet IDs test pattern, or save a sheet to print."),
             N::Row(vec![wide(sel(p, "cidFmt", "ID style", &strs("CIDFMT").iter().map(|s| s.as_str()).collect::<Vec<_>>()))]),
+            N::Row(vec![chk(p, "cidStk", "Add a sticker for every tile (uses the label sheet from Label printing options)")]),
             N::Note(if cid_n > 0 { format!("{cid_n} tiles have a cabinet ID.") } else { "Wire the data first: the tiles get their IDs from the data wiring.".into() }, if cid_n > 0 { 0 } else { 1 }),
-            N::Acts(vec![off(act("cidShow", "Show on this wall", ""), cid_n == 0)]),
+            N::Acts(vec![off(act("cidShow", "Show on this wall", ""), cid_n == 0), off(act("cidPdf", "Save cabinet ID sheet", ""), cid_n == 0)]),
         ],
     ));
     // Power
@@ -716,8 +717,7 @@ fn tree(p: &Project, ui: &Ui, icons: &Icons) -> Vec<N> {
             N::Row(vec![txt(p, "bVenue", "Venue"), txt(p, "bDate", "Load-in")]),
             N::Row(vec![num(p, "spT", "Spare tiles (%)"), num(p, "spC", "Spare cables per length")]),
             note("Spares are rounded up and listed in their own column on the pull sheet. Turn on Cable lengths to list cables by length."),
-            N::Acts(vec![off(act("binder", "Export binder", ""), true)]),
-            note("Export binder comes with the PDF exports, later in milestone 1."),
+            N::Acts(vec![act("binder", "Export binder", "")]),
         ],
     ));
     out.push(N::Sec("Engineering", en));

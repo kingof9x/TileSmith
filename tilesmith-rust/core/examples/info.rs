@@ -26,6 +26,17 @@ fn main() {
                 t += &format!("L|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}\n", l.big, l.tag, l.lines.join("/"), l.kind, l.col, l.fill, l.ft, l.fs, l.tint, l.wall_on, l.wall.i, l.wall.name, l.wall.col);
             }
         }
+        let mut zs = vec![None];
+        zs.extend(tilesmith_core::sets::zones(&p).iter().map(|z| Some(z.id)));
+        for z in zs {
+            for (d, r) in tilesmith_core::pull::pull_items(&p, z) {
+                t += &format!("D {d}\n");
+                for (a, b, c) in r {
+                    t += &format!("I {a}|{b}|{c}\n");
+                }
+            }
+        }
+        t += &format!("S {}\n", tilesmith_core::pull::b_sub(&p));
         println!("{}", serde_json::to_string(&t).unwrap());
     }
 }

@@ -73,6 +73,19 @@ fn global_default() -> Map<String, Value> {
 /// tile figures taken from the catalogue when the model is a built-in one
 fn wall_from(x: &Value, file_s: &Map<String, Value>) -> Map<String, Value> {
     let mut w = wall_default();
+    // like today's app, a wall starts from the file's own settings (wallFromS): older files kept the selected wall's
+    // keys there, and a wall missing a key takes it from them
+    for k in tables().wall_keys() {
+        if k == "patImg" || k == "boxImg" {
+            continue;
+        }
+        let (Some(v), Some(d)) = (file_s.get(k), w.get(k)) else { continue };
+        if !same_type(v, d) {
+            continue;
+        }
+        let v = if v.is_number() { match clamp(k, v) { Some(v) => v, None => continue } } else { v.clone() };
+        w.insert(k.into(), v);
+    }
     w.insert("zone".into(), json!(0));
     if let Some(x) = x.as_object() {
         if !x.contains_key("wred") {
@@ -195,6 +208,15 @@ impl Project {
             if let Some(v) = o.get(k) {
                 p.keep.insert(k.into(), v.clone());
             }
+        }
+        // like today's app: an unknown processor becomes None, and a file without the port capacity gets it from the
+        // processor's spec
+        let procs = tables().get("PROC");
+        if procs.get(p.get_s("proc")).is_none() {
+            p.s.insert("proc".into(), json!("None"));
+        }
+        if crate::wiring::proc_on(&p.s) && p.get_f("ppx") == 0.0 && procs.get(p.get_s("proc")).and_then(|m| m.get("px")).is_some_and(|v| v.as_f64().is_some_and(|f| f != 0.0) || v.is_array() || v.is_object()) {
+            p.apply_spec();
         }
         Ok(p)
     }
