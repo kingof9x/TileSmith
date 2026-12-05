@@ -7,7 +7,7 @@ use tilesmith_core::project::Canvas;
 use tiny_skia::{Color, FillRule, Paint, PathBuilder, Pixmap, Rect, Stroke, Transform};
 
 mod cid;
-mod img;
+pub mod img;
 mod overlay;
 pub mod text;
 pub use img::pat;

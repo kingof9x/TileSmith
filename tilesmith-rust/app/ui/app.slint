@@ -1,7 +1,7 @@
 // TileSmith's window: left settings panel, toolbar, the canvas preview and the Engineering data panel.
 // Wide windows show three columns like today's app; under 900 px it stacks like the phone layout.
 // The canvas picture and every figure come from Rust (main.rs); this file only lays them out.
-import { ComboBox, SpinBox, ScrollView, Palette } from "std-widgets.slint";
+import { ComboBox, LineEdit, ScrollView, Palette } from "std-widgets.slint";
 import "../../fonts/JetBrainsMono-Regular.ttf";
 import "../../fonts/JetBrainsMono-Bold.ttf";
 
@@ -31,12 +31,6 @@ export struct KV { k: string, v: string }
 export struct DataSection { title: string, rows: [KV] }
 
 export global S {
-    in property <[string]> models;
-    in-out property <int> model;
-    in property <[string]> patterns;
-    in-out property <int> pattern;
-    in-out property <int> cols: 6;
-    in-out property <int> rows: 4;
     in-out property <float> zoom: 1;
     in property <image> canvas;
     in property <int> cw: 1920;
@@ -46,7 +40,6 @@ export global S {
     in property <string> canvas-name: "Canvas 1";
     in property <string> status;
     in property <string> version;
-    callback changed();
     callback new-project();
     callback open-project();
     callback save-project();
@@ -54,27 +47,12 @@ export global S {
     callback next-pattern();
 }
 
-component Check inherits HorizontalLayout {
-    in property <string> text;
-    in-out property <bool> checked;
-    spacing: 8px;
-    Rectangle {
-        width: 18px; height: 18px; y: (parent.height - self.height) / 2;
-        border-radius: 4px;
-        border-width: checked ? 0 : 1px;
-        border-color: C.mu;
-        background: checked ? C.ac : transparent;
-        animate background { duration: 120ms; }
-        Text { text: "✓"; visible: checked; color: C.on-ac; font-size: 13px; font-weight: 700; }
-    }
-    Text { text: root.text; color: C.tx; vertical-alignment: center; }
-    TouchArea { clicked => { checked = !checked; } }
-}
-
 component AccentSlider inherits Rectangle {
     in property <float> minimum: 0;
     in property <float> maximum: 1;
+    in property <float> step: 0;
     in-out property <float> value;
+    callback released(float);
     height: 24px;
     property <length> pos: (value - minimum) / (maximum - minimum) * (self.width - 16px);
     Rectangle { x: 8px; width: parent.width - 16px; height: 4px; border-radius: 2px; background: C.ln; }
@@ -85,8 +63,14 @@ component AccentSlider inherits Rectangle {
         drop-shadow-blur: 2px; drop-shadow-color: #00000060;
     }
     TouchArea {
-        function set(x: length) { value = clamp(minimum + (x - 8px) / (root.width - 16px) * (maximum - minimum), minimum, maximum); }
-        pointer-event(e) => { if e.kind == PointerEventKind.down { set(self.mouse-x); } }
+        function set(x: length) {
+            value = clamp(minimum + (x - 8px) / (root.width - 16px) * (maximum - minimum), minimum, maximum);
+            if step > 0 { value = round(value / step) * step; }
+        }
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down { set(self.mouse-x); }
+            if e.kind == PointerEventKind.up { root.released(value); }
+        }
         moved => { if self.pressed { set(self.mouse-x); } }
     }
 }
@@ -161,33 +145,179 @@ component Head inherits VerticalLayout {
     Text { text: "LED Wall Pixel Map & Test Pattern Generator"; color: C.mu; font-size: 13px; wrap: word-wrap; }
 }
 
-component Left inherits VerticalLayout {
-    spacing: 6px;
-    Section {
-        title: "Canvases";
+// ---------- the left panel: Rust (panel.rs) describes every row; these components draw them and send edits back
+
+// a setting. kind: 0 number, 1 choice, 2 checkbox, 3 text, 4 colour, 5 slider, 6 read-only figure
+export struct Fld { key: string, label: string, kind: int, text: string, num: float, min: float, max: float, step: float, on: bool, opts: [string], vals: [string], sel: int, wide: bool, col: color }
+// a button: action a with value v
+export struct Act { a: string, v: string, label: string, sub: string, on: bool, enabled: bool, img: image, col: color }
+// a panel row. kind: 0 section, 1 sub-menu, 2 settings (fa, and fb when nf is 2), 3 buttons, 4 note (tone 0 muted,
+// 1 warning, 2 problem, 3 plain), 5 heading, 6 list to pick from, 7 signal-flow icons, 8 colour swatches
+export struct Item { kind: int, depth: int, title: string, open: bool, id: string, nf: int, fa: Fld, fb: Fld, acts: [Act], text: string, tone: int }
+
+export global P {
+    in property <[Item]> items;
+    callback toggle(string);
+    callback set(string, string);
+    callback act(string, string);
+}
+
+// text and number boxes apply on Enter or when they lose focus
+component TextField inherits LineEdit {
+    in property <Fld> f;
+    font-size: 13px;
+    min-width: 50px;
+    init => { self.text = f.text; }
+    changed f => { self.text = f.text; }
+    accepted(t) => { P.set(f.key, t); }
+    changed has-focus => { if !self.has-focus && self.text != f.text { P.set(f.key, self.text); } }
+}
+
+component SelField inherits ComboBox {
+    in property <Fld> f;
+    min-width: 50px;
+    model: f.opts;
+    init => { self.current-index = f.sel; }
+    changed f => { self.current-index = f.sel; }
+    selected(v) => { P.set(f.key, f.vals[self.current-index]); }
+}
+
+component CheckField inherits Rectangle {
+    in property <Fld> f;
+    min-height: max(24px, hl.min-height);
+    preferred-height: max(24px, hl.preferred-height);
+    hl := HorizontalLayout {
+        spacing: 8px;
+        Rectangle {
+            width: 18px; height: 18px; y: 3px;
+            border-radius: 4px;
+            border-width: f.on ? 0 : 1px;
+            border-color: C.mu;
+            background: f.on ? C.ac : transparent;
+            animate background { duration: 120ms; }
+            Text { text: "✓"; visible: f.on; color: C.on-ac; font-size: 13px; font-weight: 700; }
+        }
+        Text { text: f.label; color: C.tx; font-size: 13px; wrap: word-wrap; vertical-alignment: center; horizontal-stretch: 1; }
+    }
+    TouchArea { clicked => { P.set(f.key, f.on ? "false" : "true"); } }
+}
+
+component RangeField inherits HorizontalLayout {
+    in property <Fld> f;
+    spacing: 8px;
+    changed f => { sl.value = f.num; }
+    sl := AccentSlider {
+        minimum: f.min; maximum: f.max; step: f.step;
+        horizontal-stretch: 1;
+        init => { self.value = f.num; }
+        released(v) => { P.set(f.key, v); }
+    }
+    Text { text: sl.value; color: C.tx; font-size: 13px; vertical-alignment: center; min-width: 32px; }
+}
+
+component FieldView inherits VerticalLayout {
+    in property <Fld> f;
+    min-width: 50px;
+    spacing: 3px;
+    alignment: end;
+    if f.kind != 2: Text { text: f.label; color: C.mu; font-size: 12px; wrap: word-wrap; }
+    if f.kind == 0 || f.kind == 3: TextField { f: root.f; }
+    if f.kind == 1: SelField { f: root.f; }
+    if f.kind == 2: CheckField { f: root.f; }
+    if f.kind == 4: HorizontalLayout {
+        spacing: 6px;
+        Rectangle { width: 30px; border-radius: 4px; background: f.col; border-width: 1px; border-color: C.ln; }
+        TextField { f: root.f; }
+    }
+    if f.kind == 5: RangeField { f: root.f; }
+    if f.kind == 6: Rectangle {
+        height: 32px; border-radius: 4px; background: C.row;
+        Text { x: 8px; text: f.text; color: C.tx; font-size: 13px; }
+    }
+}
+
+component ItemView inherits VerticalLayout {
+    in property <Item> it;
+    padding-left: it.kind == 0 ? 0 : max(0, it.depth - 1) * 10px;
+    if it.kind == 0: Rectangle {
+        height: 36px;
+        Rectangle { y: 0; height: 1px; background: C.ln; }
         HorizontalLayout {
-            spacing: 8px; alignment: start;
-            Text { text: "▸ " + S.canvas-name; font-weight: 700; color: C.tx; font-size: 13px; }
-            Text { text: S.cw + "×" + S.ch; color: C.mu; font-size: 13px; }
+            spacing: 8px;
+            Text { text: it.open ? "▾" : "▸"; color: C.ac; vertical-alignment: center; font-size: 14px; }
+            Text { text: it.title; color: C.ac; font-weight: 700; font-size: 14px; vertical-alignment: center; horizontal-stretch: 1; }
+        }
+        TouchArea { clicked => { P.toggle(it.id); } }
+    }
+    if it.kind == 1: Rectangle {
+        height: 30px;
+        border-radius: 4px;
+        background: sta.has-hover ? C.row : transparent;
+        HorizontalLayout {
+            padding-left: 4px; padding-right: 4px; spacing: 6px;
+            Text { text: it.open ? "▾" : "▸"; color: C.mu; vertical-alignment: center; }
+            Text { text: it.title; color: C.tx; font-weight: 700; font-size: 13px; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+            if it.text != "": Text { text: it.text; color: C.am; font-size: 11px; vertical-alignment: center; overflow: elide; max-width: 120px; }
+        }
+        sta := TouchArea { clicked => { P.toggle(it.id); } }
+    }
+    if it.kind == 2: HorizontalLayout {
+        spacing: 10px;
+        FieldView { f: it.fa; horizontal-stretch: 1; }
+        if it.nf > 1: FieldView { f: it.fb; horizontal-stretch: 1; }
+    }
+    if it.kind == 3: FlexboxLayout {
+        spacing: 6px;
+        for a in it.acts: Btn { text: a.label; on: a.on; enabled: a.enabled; clicked => { P.act(a.a, a.v); } }
+    }
+    if it.kind == 4: Text {
+        text: it.text; wrap: word-wrap; font-size: 12px;
+        color: it.tone == 1 ? C.am : it.tone == 2 ? #ff6b6b : it.tone == 3 ? C.tx : C.mu;
+    }
+    if it.kind == 5: Text { text: it.title; color: C.mu; font-weight: 700; font-size: 12px; }
+    if it.kind == 6: VerticalLayout {
+        spacing: 4px;
+        for a in it.acts: Rectangle {
+            border-radius: 4px;
+            border-width: a.on ? 1.5px : 1px;
+            border-color: a.on ? C.ac : C.ln;
+            background: a.on || lta.has-hover ? C.btn-on : C.btn;
+            VerticalLayout {
+                padding: 7px; spacing: 2px;
+                Text { text: a.label; color: a.on ? C.ac : C.tx; font-weight: 700; font-size: 13px; overflow: elide; }
+                if a.sub != "": Text { text: a.sub; color: C.mu; font-size: 11px; wrap: word-wrap; }
+            }
+            lta := TouchArea { clicked => { P.act(a.a, a.v); } }
         }
     }
-    Section {
-        title: "Engineering";
-        Text { text: "Tile model"; color: C.mu; font-size: 13px; }
-        ComboBox {
-            model: S.models;
-            current-index <=> S.model;
-            selected => { S.changed(); }
-        }
-        HorizontalLayout { spacing: 12px; Text { text: "Columns"; color: C.mu; width: 70px; vertical-alignment: center; } SpinBox { value <=> S.cols; minimum: 1; maximum: 64; edited => { S.changed(); } } }
-        HorizontalLayout { spacing: 12px; Text { text: "Rows"; color: C.mu; width: 70px; vertical-alignment: center; } SpinBox { value <=> S.rows; minimum: 1; maximum: 64; edited => { S.changed(); } } }
-        Text { text: "Test pattern"; color: C.mu; font-size: 13px; }
-        ComboBox {
-            model: S.patterns;
-            current-index <=> S.pattern;
-            selected => { S.changed(); }
+    // 8 to a line like today's app: Linear on the first, Snake on the second
+    if it.kind == 7: FlexboxLayout {
+        spacing: 2px;
+        for a in it.acts: Rectangle {
+            width: 32px; height: 32px;
+            border-radius: 4px;
+            border-width: a.on ? 2px : 1px;
+            border-color: a.on || ita.has-hover ? C.ac : C.ln;
+            Image { width: 27px; height: 27px; source: a.img; }
+            ita := TouchArea { clicked => { P.act(a.a, a.v); } }
         }
     }
+    if it.kind == 8: HorizontalLayout {
+        spacing: 6px; alignment: start;
+        for a in it.acts: Rectangle {
+            width: 26px; height: 26px;
+            border-radius: 4px;
+            background: a.col;
+            border-width: swa.has-hover ? 2px : 1px;
+            border-color: swa.has-hover ? C.tx : C.ln;
+            swa := TouchArea { clicked => { P.act(a.a, a.v); } }
+        }
+    }
+}
+
+component Left inherits VerticalLayout {
+    spacing: 8px;
+    for it in P.items: ItemView { it: it; }
 }
 
 component Toolbar inherits FlexboxLayout {
@@ -215,6 +345,7 @@ component Wall inherits Rectangle {
     cv := Rectangle {
         width: S.cw * s * 1px;
         height: S.ch * s * 1px;
+        background: #000000;
         drop-shadow-blur: 14px;
         drop-shadow-color: #00000030;
         drop-shadow-offset-y: 6px;
@@ -250,7 +381,7 @@ export component AppWindow inherits Window {
                 padding: 16px; spacing: 10px;
                 Head { }
                 Rectangle { height: 1px; background: C.ln; }
-                ScrollView { VerticalLayout { alignment: start; Left { } } }
+                lsv := ScrollView { VerticalLayout { width: lsv.visible-width; padding-right: 10px; alignment: start; Left { } } }
             }
         }
         VerticalLayout {
@@ -265,8 +396,9 @@ export component AppWindow inherits Window {
     }
     if root.width < 900px: Rectangle {
         background: C.pn;
-        ScrollView {
+        ssv := ScrollView {
             VerticalLayout {
+                width: ssv.visible-width;
                 padding: 16px; spacing: 10px; alignment: start;
                 Head { }
                 Left { }

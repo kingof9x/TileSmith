@@ -79,7 +79,19 @@ pub fn export_png(p: &Project) -> Option<Result<String, String>> {
     Some(pm.save_png(&f).map(|_| format!("Saved {}", f.display())).map_err(|e| format!("Could not save the picture: {e}")))
 }
 
+/// asks for a picture and returns it as a PNG data: URL no bigger than max × max (the pattern and logo uploads)
+#[cfg(not(target_os = "android"))]
+pub fn pick_image(max: u32) -> Option<Result<String, String>> {
+    let f = rfd::FileDialog::new().add_filter("Picture", &["png", "jpg", "jpeg", "webp", "gif", "bmp"]).pick_file()?;
+    let name = f.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    Some(std::fs::read(&f).map_err(|e| format!("Could not read {name}: {e}")).and_then(|b| tilesmith_render::img::file_data_url(&b, max).map_err(|e| format!("{name} is {e}"))))
+}
+
 // phones: file picking comes with the phone milestone
+#[cfg(target_os = "android")]
+pub fn pick_image(_: u32) -> Option<Result<String, String>> {
+    None
+}
 #[cfg(target_os = "android")]
 pub fn open() -> Option<Result<(Project, String), String>> {
     None

@@ -1,7 +1,9 @@
 //! TileSmith's app: keeps the open project, draws the canvas and fills the window (ui/app.slint) with it.
 slint::include_modules!();
 
+use panel::Edit;
 use serde_json::json;
+use slint::Model;
 use std::cell::RefCell;
 use std::rc::Rc;
 use tilesmith_core::eng::{totals, W};
@@ -9,9 +11,14 @@ use tilesmith_core::{tables, Project};
 
 mod accent;
 mod files;
+mod icons;
+mod panel;
 
 struct App {
     p: Project,
+    ui: panel::Ui,
+    icons: panel::Icons,
+    items: Rc<slint::VecModel<Item>>,
 }
 
 /// 2073600 -> "2,073,600"
@@ -19,7 +26,7 @@ fn sep(n: i64) -> String {
     let s = n.abs().to_string();
     let mut o = String::new();
     for (i, ch) in s.chars().enumerate() {
-        if i > 0 && (s.len() - i) % 3 == 0 {
+        if i > 0 && (s.len() - i).is_multiple_of(3) {
             o.push(',');
         }
         o.push(ch);
@@ -88,84 +95,222 @@ fn data(p: &Project) -> Vec<DataSection> {
     out
 }
 
-/// the test patterns, in the order of today's app (PAT_LIST)
-fn patterns() -> Vec<&'static str> {
-    tables().patterns()
-}
-
-/// puts the project into the window: settings, canvas picture and figures
+/// puts the project into the window: panel rows, canvas picture and figures
 fn show(ui: &AppWindow, a: &App) {
     let s = ui.global::<S>();
-    let w = a.p.wall();
-    let models = tables().model_names();
-    let preset = w.get("preset").and_then(|v| v.as_str()).unwrap_or("");
-    s.set_model(models.iter().position(|m| *m == preset).map(|i| i as i32).unwrap_or(-1));
-    let pats = patterns();
-    let pat = w.get("pat").and_then(|v| v.as_str()).unwrap_or("");
-    s.set_pattern(pats.iter().position(|m| *m == pat).map(|i| i as i32).unwrap_or(-1));
-    s.set_cols(w.get("cols").and_then(|v| v.as_f64()).unwrap_or(1.0) as i32);
-    s.set_rows(w.get("rows").and_then(|v| v.as_f64()).unwrap_or(1.0) as i32);
     let c = a.p.canvas();
     s.set_cw(c.cw as i32);
     s.set_ch(c.ch as i32);
     s.set_canvas_name(c.name.clone().into());
-    s.set_wall_name(w.get("name").and_then(|v| v.as_str()).unwrap_or("").into());
+    s.set_wall_name(a.p.wall().get("name").and_then(|v| v.as_str()).unwrap_or("").into());
     let pm = tilesmith_render::render(c, &a.p.s, a.p.ac);
     let buf = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(pm.data(), pm.width(), pm.height());
     s.set_canvas(slint::Image::from_rgba8_premultiplied(buf));
     s.set_data(Rc::new(slint::VecModel::from(data(&a.p))).into());
+    put_items(&a.items, panel::items(&a.p, &a.ui, &a.icons));
 }
 
-/// takes the panel's values into the selected wall
-fn take(ui: &AppWindow, a: &mut App) {
-    let s = ui.global::<S>();
-    let models = tables().model_names();
-    let pats = patterns();
+/// updates the panel rows in place, so a box being typed in keeps its focus
+fn put_items(m: &slint::VecModel<Item>, new: Vec<Item>) {
+    let n = new.len();
+    for (i, it) in new.into_iter().enumerate() {
+        if i < m.row_count() {
+            m.set_row_data(i, it);
+        } else {
+            m.push(it);
+        }
+    }
+    while m.row_count() > n {
+        m.remove(m.row_count() - 1);
+    }
+}
+
+/// one of the panel's settings changed: key and the text its control gives
+fn set_key(a: &mut App, k: &str, t: &str) {
+    if let Some(rest) = k.strip_prefix("dist:") {
+        if let Some((i, f)) = rest.split_once(':') {
+            if let Ok(i) = i.parse::<usize>() {
+                a.p.dist_set(i, f, t);
+            }
+        }
+        return;
+    }
+    match k {
+        // brandPick(): the first model of that brand
+        "brand" => {
+            if let Some(m) = tables().model_names().into_iter().find(|m| panel::brand_of(m) == t) {
+                a.p.set("preset", m);
+            }
+        }
+        "cvName" => a.p.canvas_mut().name = t.chars().take(40).collect(),
+        "bc" | "shadeC" | "boxCol" => {
+            let h = t.trim();
+            if h.len() == 7 && h.starts_with('#') && h[1..].chars().all(|c| c.is_ascii_hexdigit()) {
+                a.p.set(k, &h.to_lowercase());
+            }
+        }
+        _ => {
+            a.p.set(k, t);
+        }
+    }
+}
+
+/// the hand-wiring lists (wman / pman): a new empty port or circuit, take off the last tile, or clear
+fn man(a: &mut App, key: &str, op: &str) {
     let w = a.p.wall_mut();
-    if let Some(m) = models.get(s.get_model().max(0) as usize) {
-        if w.get("preset").and_then(|v| v.as_str()) != Some(m) {
-            w.insert("preset".into(), json!(m));
-            // a built-in model brings its own figures (applyPreset)
-            if let Some(q) = tables().model(m) {
-                for (k, v) in [("wmm", q.wmm), ("hmm", q.hmm), ("tw", q.pxw), ("th", q.pxh), ("pitch", q.pitch), ("kg", q.kg), ("wmax", q.wmax), ("dmm", q.dmm)] {
-                    w.insert(k.into(), tilesmith_core::project::num(v));
+    let mut m: Vec<serde_json::Value> = w.get(key).and_then(|v| v.as_array()).cloned().unwrap_or_default();
+    let empty = |v: &serde_json::Value| v.as_array().is_none_or(|a| a.is_empty());
+    match op {
+        "new" => {
+            if m.last().is_none_or(|l| !empty(l)) {
+                m.push(json!([]));
+            }
+        }
+        "undo" => {
+            while m.last().is_some_and(empty) {
+                m.pop();
+            }
+            if let Some(l) = m.last_mut().and_then(|l| l.as_array_mut()) {
+                l.pop();
+            }
+        }
+        _ => m.clear(),
+    }
+    w.insert(key.into(), json!(m));
+    a.ui.msg.clear();
+}
+
+/// a panel button: action and value. Returns a line for the status bar, if any.
+fn do_act(a: &mut App, act: &str, v: &str) -> Option<String> {
+    let i = v.parse::<usize>().unwrap_or(0);
+    let p = &mut a.p;
+    match act {
+        "cvsel" => p.select_canvas(i),
+        "cvadd" => p.add_canvas(false),
+        "cvdup" => p.add_canvas(true),
+        "cvdel" => p.del_canvas(),
+        "res" => p.res(v),
+        "match" => p.fit_canvas(),
+        "wsel" => p.select_wall(i),
+        "wadd" => p.add_wall(false),
+        "wdup" => p.add_wall(true),
+        "wdel" => p.del_wall(),
+        "arr" => p.arrange(v),
+        "al" => p.align(v),
+        "gclr" => p.restore_tiles(),
+        "sw" => {
+            p.set("bc", v);
+        }
+        "pspec" => p.apply_spec(),
+        "wpat" | "ppat" => {
+            if let Some((m, c, d)) = panel::sig16().get(i) {
+                let ks = if act == "wpat" { ["wmode", "wcorner", "wdir"] } else { ["pmode", "pcorner", "pwdir"] };
+                for (k, x) in ks.iter().zip([m, c, d]) {
+                    p.set_value(k, json!(x));
                 }
             }
         }
+        "gedit" | "wedit" | "pedit" => {
+            let e = match act {
+                "gedit" => Edit::Gone,
+                "wedit" => Edit::Wire,
+                _ => Edit::PWire,
+            };
+            a.ui.edit = if a.ui.edit == e { Edit::None } else { e };
+            a.ui.msg.clear();
+            if a.ui.edit == Edit::Wire {
+                p.set_value("showData", json!(true));
+            }
+            if a.ui.edit == Edit::PWire {
+                p.set_value("showPow", json!(true));
+            }
+        }
+        "wnew" => man(a, "wman", "new"),
+        "wundo" => man(a, "wman", "undo"),
+        "wclr" => man(a, "wman", "clr"),
+        "pnew" => man(a, "pman", "new"),
+        "pundo" => man(a, "pman", "undo"),
+        "pclr" => man(a, "pman", "clr"),
+        "cidShow" => p.set_value("pat", json!("cabinet IDs")),
+        "dadd" | "hadd" => {
+            if let Err(e) = p.dist_add(act == "hadd") {
+                return Some(e);
+            }
+        }
+        "drm" => p.dist_rm(i),
+        "pf" | "bxf" => {
+            let r = files::pick_image(if act == "pf" { 8192 } else { 2048 })?;
+            match r {
+                Ok(u) => {
+                    let w = p.wall_mut();
+                    if act == "pf" {
+                        w.insert("patImg".into(), json!(u));
+                        w.insert("pat".into(), json!("custom"));
+                    } else {
+                        w.insert("boxImg".into(), json!(u));
+                        w.insert("boxMode".into(), json!("Logo"));
+                    }
+                }
+                Err(e) => return Some(e),
+            }
+        }
+        _ => {}
     }
-    if let Some(p) = pats.get(s.get_pattern().max(0) as usize) {
-        w.insert("pat".into(), json!(p));
-    }
-    w.insert("cols".into(), json!(s.get_cols().clamp(1, 64)));
-    w.insert("rows".into(), json!(s.get_rows().clamp(1, 64)));
+    None
 }
 
 pub fn run() -> Result<(), slint::PlatformError> {
     let ui = AppWindow::new()?;
-    let a = Rc::new(RefCell::new(App { p: Project::default() }));
+    let items = Rc::new(slint::VecModel::<Item>::default());
+    let a = Rc::new(RefCell::new(App { p: Project::default(), ui: panel::Ui::default(), icons: panel::Icons::new(), items: items.clone() }));
+    // for screenshots only: MOCK_SCHEME=dark or light overrides the system setting
+    match std::env::var("MOCK_SCHEME").as_deref() {
+        Ok("dark") => ui.set_force_scheme(1),
+        Ok("light") => ui.set_force_scheme(2),
+        _ => {}
+    }
     let s = ui.global::<S>();
     s.set_version(format!("Rust {}", env!("CARGO_PKG_VERSION")).into());
-    s.set_models(Rc::new(slint::VecModel::from(tables().model_names().into_iter().map(slint::SharedString::from).collect::<Vec<_>>())).into());
-    s.set_patterns(Rc::new(slint::VecModel::from(patterns().into_iter().map(slint::SharedString::from).collect::<Vec<_>>())).into());
+    ui.global::<P>().set_items(items.into());
     if let Some(p) = files::autoload() {
         a.borrow_mut().p = p;
     }
     show(&ui, &a.borrow());
-    let wk = ui.as_weak();
-    let ab = a.clone();
-    s.on_changed(move || {
-        let ui = wk.unwrap();
-        take(&ui, &mut ab.borrow_mut());
-        show(&ui, &ab.borrow());
-        files::autosave(&ab.borrow().p);
+    // every change: redraw, then save the session
+    let refresh = {
+        let (wk, ab) = (ui.as_weak(), a.clone());
+        move || {
+            let ui = wk.unwrap();
+            let a = ab.borrow();
+            show(&ui, &a);
+            files::autosave(&a.p);
+        }
+    };
+    let pg = ui.global::<P>();
+    let (ab, r) = (a.clone(), refresh.clone());
+    pg.on_set(move |k, t| {
+        set_key(&mut ab.borrow_mut(), &k, &t);
+        r();
     });
-    let (wk, ab) = (ui.as_weak(), a.clone());
+    let (ab, r, wk) = (a.clone(), refresh.clone(), ui.as_weak());
+    pg.on_act(move |k, v| {
+        let msg = do_act(&mut ab.borrow_mut(), &k, &v);
+        r();
+        if let Some(m) = msg {
+            wk.unwrap().global::<S>().set_status(m.into());
+        }
+    });
+    let (ab, wk) = (a.clone(), ui.as_weak());
+    pg.on_toggle(move |id| {
+        let mut a = ab.borrow_mut();
+        let cur: Vec<Item> = a.items.iter().collect();
+        panel::toggle(&mut a.ui, &cur, &id);
+        show(&wk.unwrap(), &a);
+    });
+    let (ab, r) = (a.clone(), refresh.clone());
     s.on_next_pattern(move || {
-        let ui = wk.unwrap();
-        let s = ui.global::<S>();
-        s.set_pattern((s.get_pattern() + 1) % patterns().len() as i32);
-        take(&ui, &mut ab.borrow_mut());
-        show(&ui, &ab.borrow());
+        ab.borrow_mut().p.next_pattern();
+        r();
     });
     let (wk, ab) = (ui.as_weak(), a.clone());
     s.on_new_project(move || {
@@ -210,4 +355,54 @@ pub fn run() -> Result<(), slint::PlatformError> {
 fn android_main(app: slint::android::AndroidApp) {
     slint::android::init(app).unwrap();
     run().unwrap();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn app() -> App {
+        App { p: Project::default(), ui: panel::Ui::default(), icons: panel::Icons::new(), items: Rc::new(slint::VecModel::default()) }
+    }
+
+    #[test]
+    fn panel_edits() {
+        let mut a = app();
+        let n0 = panel::items(&a.p, &a.ui, &a.icons).len();
+        assert!(n0 > 10);
+        // processor, then a snake data pattern from the 16 icons
+        set_key(&mut a, "proc", "Brompton Tessera S4");
+        assert!(a.p.get_f("ppx") > 0.0);
+        set_key(&mut a, "wmode", "Snake");
+        do_act(&mut a, "wpat", "13");
+        assert_eq!(a.p.get_s("wmode"), "Snake");
+        assert_eq!(a.p.get_s("wcorner"), "Top-right");
+        assert_eq!(a.p.get_s("wdir"), "Vertical");
+        // brand picks that brand's first model
+        set_key(&mut a, "brand", "ROE");
+        assert!(a.p.get_s("preset").starts_with("ROE "));
+        // a distro, then edit and remove it
+        do_act(&mut a, "dadd", "");
+        set_key(&mut a, "dist:0:amps", "200");
+        assert_eq!(a.p.s["dists"][0]["amps"], json!(200));
+        do_act(&mut a, "drm", "0");
+        assert_eq!(a.p.s["dists"].as_array().unwrap().len(), 0);
+        // hand wiring lists
+        do_act(&mut a, "wnew", "");
+        do_act(&mut a, "wnew", "");
+        assert_eq!(a.p.wall()["wman"], json!([[]]));
+        do_act(&mut a, "wclr", "");
+        assert_eq!(a.p.wall()["wman"], json!([]));
+        // bad colours are ignored, good ones kept
+        set_key(&mut a, "bc", "nope");
+        set_key(&mut a, "bc", "#FF0000");
+        assert_eq!(a.p.get_s("bc"), "#ff0000");
+        set_key(&mut a, "cvName", "Main");
+        assert_eq!(a.p.canvas().name, "Main");
+        // every section open still builds
+        for id in ["sec:Engineering", "sec:Engineering/proc", "sec:Engineering/power"] {
+            a.ui.open.insert(id.into(), true);
+        }
+        assert!(panel::items(&a.p, &a.ui, &a.icons).len() > n0);
+    }
 }

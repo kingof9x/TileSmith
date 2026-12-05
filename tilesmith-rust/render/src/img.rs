@@ -283,3 +283,13 @@ fn pat_box_draw(q: &mut Pixmap, m: &Map<String, Value>, p: &str, dx: f64, dy: f6
     };
     text::draw_in(q, Face::Box, t, x + w / 2.0, y + h / 2.0, fs, rgb(col), Align::Center, Some((x, y, w, h)));
 }
+
+/// loadImgFile(): a picture file as a PNG data: URL, scaled down to fit inside max × max pixels
+pub fn file_data_url(bytes: &[u8], max: u32) -> Result<String, String> {
+    use base64::Engine;
+    let im = image::load_from_memory(bytes).map_err(|e| format!("not a picture TileSmith can read ({e})"))?;
+    let im = if im.width() > max || im.height() > max { im.resize(max, max, image::imageops::FilterType::Triangle) } else { im };
+    let mut out = std::io::Cursor::new(Vec::new());
+    im.write_to(&mut out, image::ImageFormat::Png).map_err(|e| e.to_string())?;
+    Ok(format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(out.into_inner())))
+}
