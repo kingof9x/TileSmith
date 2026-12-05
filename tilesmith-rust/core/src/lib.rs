@@ -10,6 +10,7 @@ pub mod fmt;
 pub mod info;
 pub mod power;
 pub mod project;
+pub mod sets;
 pub mod undo;
 pub mod view;
 pub mod wiring;

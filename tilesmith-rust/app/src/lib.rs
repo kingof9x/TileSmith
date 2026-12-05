@@ -2,13 +2,13 @@
 slint::include_modules!();
 
 use panel::Edit;
-use tilesmith_core::info::RowKind;
-use tilesmith_core::undo::Undo;
-use tilesmith_core::view::{Guides, TileDrag};
 use serde_json::json;
 use slint::Model;
 use std::cell::RefCell;
 use std::rc::Rc;
+use tilesmith_core::info::RowKind;
+use tilesmith_core::undo::Undo;
+use tilesmith_core::view::{Guides, TileDrag};
 use tilesmith_core::{tables, Project};
 
 mod accent;
@@ -33,7 +33,12 @@ struct App {
 /// what a press in the viewport started
 enum Drag {
     /// moving the selected wall from sx, sy; the press was at canvas cx, cy
-    Wall { sx: i64, sy: i64, cx: f64, cy: f64 },
+    Wall {
+        sx: i64,
+        sy: i64,
+        cx: f64,
+        cy: f64,
+    },
     Gone(TileDrag),
     /// hand wiring (true = power)
     Wire(TileDrag, bool),
@@ -86,7 +91,9 @@ fn overlay(a: &App) -> [String; 4] {
             let (tw, th, cols) = (g("tw"), g("th"), g("cols") as i64);
             let d = Some((5.0 / z, 4.0 / z));
             for q in w.get("gone").and_then(|v| v.as_array()).into_iter().flatten() {
-                let (Some(cc), Some(r)) = (q.get(0).and_then(|v| v.as_f64()), q.get(1).and_then(|v| v.as_f64())) else { continue };
+                let (Some(cc), Some(r)) = (q.get(0).and_then(|v| v.as_f64()), q.get(1).and_then(|v| v.as_f64())) else {
+                    continue;
+                };
                 if cc as i64 >= cols {
                     continue;
                 }
@@ -208,7 +215,11 @@ fn vp_up(a: &mut App, x: f64, y: f64, alt: bool, moved: bool) -> String {
                 let cur = a.p.canvas().cur;
                 a.p.keep_gap(cur);
             }
-            if moved { format!("Moved {}", if name.is_empty() { "wall" } else { &name }) } else { "Select wall".into() }
+            if moved {
+                format!("Moved {}", if name.is_empty() { "wall" } else { &name })
+            } else {
+                "Select wall".into()
+            }
         }
         Some(Drag::Gone(_)) => "Removed or restored tiles".into(),
         Some(Drag::Wire(_, pw)) => if pw { "Wired power" } else { "Wired data" }.into(),
@@ -249,7 +260,6 @@ fn act_label(a: &App, k: &str, v: &str) -> String {
     }
     a.items.iter().flat_map(|i| i.acts.iter().collect::<Vec<_>>()).find(|x| x.a == k && x.v == v).map(|x| x.label.trim().chars().take(44).collect()).unwrap_or_else(|| "Change".into())
 }
-
 
 /// the Engineering data column (info()); sections the user closed stay closed
 fn data(a: &App) -> Vec<DataSection> {
@@ -319,7 +329,27 @@ fn set_key(a: &mut App, k: &str, t: &str) {
         }
         return;
     }
+    if let Some(rest) = k.strip_prefix("rp:") {
+        let mut it = rest.split(':').map(|x| x.parse::<usize>().unwrap_or(usize::MAX));
+        if let (Some(i), Some(f)) = (it.next(), it.next()) {
+            tilesmith_core::sets::rig_edit(&mut a.p, "set", i, f, t);
+        }
+        return;
+    }
+    for z in ["zc", "zn", "zw", "zg"] {
+        if let Some(rest) = k.strip_prefix(z).and_then(|r| r.strip_prefix(':')) {
+            tilesmith_core::sets::zinput(&mut a.p, z, rest, t);
+            return;
+        }
+    }
     match k {
+        "cunit" => {
+            let was = a.p.get_s("cunit");
+            if t == "m" || t == "ft" {
+                tilesmith_core::sets::cunit_swap(&mut a.p, &was, t);
+                a.p.set("cunit", t);
+            }
+        }
         // brandPick(): the first model of that brand
         "brand" => {
             if let Some(m) = tables().model_names().into_iter().find(|m| panel::brand_of(m) == t) {
@@ -386,6 +416,9 @@ fn do_act(a: &mut App, act: &str, v: &str) -> Option<String> {
             p.set("bc", v);
         }
         "pspec" => p.apply_spec(),
+        "rpadd" => tilesmith_core::sets::rig_edit(p, "add", 0, 0, ""),
+        "rpdel" => tilesmith_core::sets::rig_edit(p, "del", i, 0, ""),
+        "zadd" | "zdel" | "zup" | "zhide" | "zshowall" => tilesmith_core::sets::zact(p, &act[1..], v.parse().unwrap_or(0)),
         "wpat" | "ppat" => {
             if let Some((m, c, d)) = panel::sig16().get(i) {
                 let ks = if act == "wpat" { ["wmode", "wcorner", "wdir"] } else { ["pmode", "pcorner", "pwdir"] };
@@ -446,7 +479,17 @@ fn do_act(a: &mut App, act: &str, v: &str) -> Option<String> {
 pub fn run() -> Result<(), slint::PlatformError> {
     let ui = AppWindow::new()?;
     let items = Rc::new(slint::VecModel::<Item>::default());
-    let a = Rc::new(RefCell::new(App { p: Project::default(), ui: panel::Ui::default(), icons: panel::Icons::new(), items: items.clone(), z: 1.0, drag: None, guides: Guides::default(), un: Undo::new(&Project::default()), closed: Default::default() }));
+    let a = Rc::new(RefCell::new(App {
+        p: Project::default(),
+        ui: panel::Ui::default(),
+        icons: panel::Icons::new(),
+        items: items.clone(),
+        z: 1.0,
+        drag: None,
+        guides: Guides::default(),
+        un: Undo::new(&Project::default()),
+        closed: Default::default(),
+    }));
     // for screenshots only: MOCK_SCHEME=dark or light overrides the system setting
     match std::env::var("MOCK_SCHEME").as_deref() {
         Ok("dark") => ui.set_force_scheme(1),
@@ -460,6 +503,13 @@ pub fn run() -> Result<(), slint::PlatformError> {
         let mut a = a.borrow_mut();
         a.un.base(&p);
         a.p = p;
+    }
+    // for screenshots only: MOCK_OPEN=id,id opens those panel sections
+    if let Ok(ids) = std::env::var("MOCK_OPEN") {
+        for id in ids.split(',').filter(|s| !s.is_empty()) {
+            let (id, on) = id.strip_prefix('-').map(|x| (x, false)).unwrap_or((id, true));
+            a.borrow_mut().ui.open.insert(id.to_string(), on);
+        }
     }
     show(&ui, &a.borrow());
     // every change: redraw, then save the session
@@ -527,7 +577,13 @@ pub fn run() -> Result<(), slint::PlatformError> {
     vg.on_hover(move |x, y| {
         let a = ab.borrow();
         match a.p.hit_wall(x as f64, y as f64) {
-            Some(i) if a.ui.edit != Edit::None => if i == a.p.canvas().cur { 2 } else { 0 },
+            Some(i) if a.ui.edit != Edit::None => {
+                if i == a.p.canvas().cur {
+                    2
+                } else {
+                    0
+                }
+            }
             Some(_) => 1,
             None => 0,
         }
@@ -628,7 +684,17 @@ mod tests {
     use super::*;
 
     fn app() -> App {
-        App { p: Project::default(), ui: panel::Ui::default(), icons: panel::Icons::new(), items: Rc::new(slint::VecModel::default()), z: 1.0, drag: None, guides: Guides::default(), un: Undo::new(&Project::default()), closed: Default::default() }
+        App {
+            p: Project::default(),
+            ui: panel::Ui::default(),
+            icons: panel::Icons::new(),
+            items: Rc::new(slint::VecModel::default()),
+            z: 1.0,
+            drag: None,
+            guides: Guides::default(),
+            un: Undo::new(&Project::default()),
+            closed: Default::default(),
+        }
     }
 
     #[test]

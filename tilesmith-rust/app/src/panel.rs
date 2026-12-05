@@ -60,12 +60,20 @@ pub fn sep(n: i64) -> String {
         }
         o.push(ch);
     }
-    if n < 0 { format!("-{o}") } else { o }
+    if n < 0 {
+        format!("-{o}")
+    } else {
+        o
+    }
 }
 
 /// a number as JavaScript prints it
 pub fn js(v: f64) -> String {
-    if v.fract() == 0.0 && v.abs() < 1e15 { format!("{}", v as i64) } else { format!("{v}") }
+    if v.fract() == 0.0 && v.abs() < 1e15 {
+        format!("{}", v as i64)
+    } else {
+        format!("{v}")
+    }
 }
 
 fn fld(key: &str, label: &str, kind: i32) -> Fld {
@@ -88,13 +96,7 @@ fn wide(mut f: Fld) -> Fld {
 /// a choice: (value, label) pairs
 fn sel_v(key: &str, label: &str, cur: &str, opts: &[(String, String)]) -> Fld {
     let i = opts.iter().position(|o| o.0 == cur).map(|i| i as i32).unwrap_or(-1);
-    Fld {
-        opts: model(opts.iter().map(|o| ss(&o.1)).collect()),
-        vals: model(opts.iter().map(|o| ss(&o.0)).collect()),
-        sel: i,
-        text: ss(cur),
-        ..fld(key, label, 1)
-    }
+    Fld { opts: model(opts.iter().map(|o| ss(&o.1)).collect()), vals: model(opts.iter().map(|o| ss(&o.0)).collect()), sel: i, text: ss(cur), ..fld(key, label, 1) }
 }
 
 fn sel(p: &Project, key: &str, label: &str, opts: &[&str]) -> Fld {
@@ -162,7 +164,16 @@ fn strs(k: &str) -> Vec<String> {
 
 /// the 16 signal-flow choices: Linear row then Snake row, each start corner x first direction (SIG16)
 pub fn sig16() -> Vec<(&'static str, &'static str, &'static str)> {
-    let wp = [("Top-left", "Horizontal"), ("Top-right", "Horizontal"), ("Bottom-left", "Horizontal"), ("Bottom-right", "Horizontal"), ("Top-left", "Vertical"), ("Top-right", "Vertical"), ("Bottom-left", "Vertical"), ("Bottom-right", "Vertical")];
+    let wp = [
+        ("Top-left", "Horizontal"),
+        ("Top-right", "Horizontal"),
+        ("Bottom-left", "Horizontal"),
+        ("Bottom-right", "Horizontal"),
+        ("Top-left", "Vertical"),
+        ("Top-right", "Vertical"),
+        ("Bottom-left", "Vertical"),
+        ("Bottom-right", "Vertical"),
+    ];
     ["Linear", "Snake"].iter().flat_map(|m| wp.iter().map(move |(c, d)| (*m, *c, *d))).collect()
 }
 
@@ -177,7 +188,17 @@ fn flow_text(mode: &str, corner: &str, dir: &str) -> String {
         if lin { "Linear" } else { "Snake" },
         corner.to_lowercase(),
         if vt { "columns" } else { "rows" },
-        if vt { if bt { "bottom to top" } else { "top to bottom" } } else if rt { "right to left" } else { "left to right" },
+        if vt {
+            if bt {
+                "bottom to top"
+            } else {
+                "top to bottom"
+            }
+        } else if rt {
+            "right to left"
+        } else {
+            "left to right"
+        },
         if lin { ", every line in the same direction" } else { ", turning back at the end of each line" }
     )
 }
@@ -235,7 +256,10 @@ fn tree(p: &Project, ui: &Ui, icons: &Icons) -> Vec<N> {
                 let pc = tilesmith_core::eng::pieces(&tilesmith_core::eng::W::of(x));
                 let g = |k: &str| x.get(k).and_then(|v| v.as_f64()).unwrap_or(0.0) as i64;
                 let gs = |k: &str| x.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
-                let extra: Vec<String> = [if pc.nh > 0 { format!("{} half", pc.nh) } else { String::new() }, if pc.ng > 0 { format!("{} removed", pc.ng) } else { String::new() }].into_iter().filter(|s| !s.is_empty()).collect();
+                let extra: Vec<String> = [if pc.nh > 0 { format!("{} half", pc.nh) } else { String::new() }, if pc.ng > 0 { format!("{} removed", pc.ng) } else { String::new() }]
+                    .into_iter()
+                    .filter(|s| !s.is_empty())
+                    .collect();
                 let size = if pc.lay || pc.ng > 0 { format!("{}×{} grid, {} tiles", g("cols"), g("rows"), pc.list.len()) } else { format!("{}×{} tiles", g("cols"), g("rows")) };
                 let t = format!(
                     "{}{}, {}×{} px at {}, {}. Pattern: {}. Starts {}, {}.",
@@ -278,9 +302,20 @@ fn tree(p: &Project, ui: &Ui, icons: &Icons) -> Vec<N> {
     // Size
     let pc = tilesmith_core::eng::pieces(&tilesmith_core::eng::W::of(w));
     let mut sz = vec![N::Row(vec![num(p, "cols", "Columns"), num(p, "rows", "Rows")]), N::Acts(["4x3", "6x4", "8x5", "10x6", "16x9"].iter().map(|k| act("arr", &k.replace('x', "×"), k)).collect())];
-    sz.push(note("Remove tiles to build a wall that is not a rectangle. Click Remove tiles, then click tiles in the viewport to take them out or put them back. Drag to do the same to every tile you cross."));
+    sz.push(note(
+        "Remove tiles to build a wall that is not a rectangle. Click Remove tiles, then click tiles in the viewport to take them out or put them back. Drag to do the same to every tile you cross.",
+    ));
     sz.push(N::Acts(vec![act_on("gedit", if ui.edit == Edit::Gone { "Stop removing" } else { "Remove tiles" }, "", ui.edit == Edit::Gone), act("gclr", "Restore all tiles", "")]));
-    sz.push(N::Note(if pc.lay { format!("{} tiles on the half-tile layout.", pc.list.len()) } else if pc.ng > 0 { format!("{} tile{} removed; {} left.", pc.ng, if pc.ng > 1 { "s" } else { "" }, pc.list.len()) } else { "All tiles in place.".into() }, 3));
+    sz.push(N::Note(
+        if pc.lay {
+            format!("{} tiles on the half-tile layout.", pc.list.len())
+        } else if pc.ng > 0 {
+            format!("{} tile{} removed; {} left.", pc.ng, if pc.ng > 1 { "s" } else { "" }, pc.list.len())
+        } else {
+            "All tiles in place.".into()
+        },
+        3,
+    ));
     cv.push(sub("size", "Size of LED Wall", &wn, false, sz));
     // Position
     cv.push(sub(
@@ -356,6 +391,31 @@ fn tree(p: &Project, ui: &Ui, icons: &Icons) -> Vec<N> {
             lp.push(N::Row(vec![chk(p, "ull", "Ultra Low Latency (halves port capacity)")]));
         }
         lp.push(N::Acts(vec![act("pspec", "Reset to spec", "")]));
+        // Redundancy
+        lp.push(N::Info("Redundancy".into(), String::new()));
+        lp.push(note("For the selected LED wall: where its backup lines (R#, from the last tile of each run) go. Full and Backup processor send them to a backup processor with the same port numbers; Full also gives them their own route (a second fibre trunk on fibre walls)."));
+        let red: Vec<(String, String)> = [
+            ("Full", "Full (backup processor, own route)"),
+            ("Backup processor", "Backup processor (same port numbers)"),
+            ("Loop", "Loop (spare ports, same processor)"),
+            ("Spare processor", "Spare processor on the truck"),
+            ("None", "None"),
+        ]
+        .iter()
+        .map(|(a, b)| (a.to_string(), b.to_string()))
+        .collect();
+        lp.push(N::Row(vec![wide(sel_v("wred", "Redundancy for this wall", &p.get_s("wred"), &red))]));
+        lp.push(N::Row(vec![num(p, "wpri", "Priority (1 = covered first)")]));
+        lp.push(N::Row(vec![chk(p, "rlink", "Backup processors need a link / sync cable")]));
+        lp.push(N::Row(vec![chk(p, "gOn", "Limit to the gear on hand (when gear fails or the order comes in short)")]));
+        if p.get_b("gOn") {
+            lp.push(N::Row(vec![num(p, "gProc", "Processors on hand"), num(p, "gTr", "Fibre trunks on hand")]));
+            lp.push(N::Row(vec![num(p, "gBox", "Breakout boxes on hand")]));
+        }
+        let plan = port_plan(s, &c.walls);
+        if plan.iter().any(|a| !a.is_empty()) {
+            lp.push(N::Row(vec![chk(p, "showData", "Show data paths (P# to R#)")]));
+        }
         if let Some(m) = &m {
             let g = |k: &str| m.get(k).and_then(|v| v.as_f64()).unwrap_or(0.0);
             let spec = m.as_object().map(|o| tilesmith_core::edit::spec_px(o, p.get_f("bpc"), p.get_f("fps"), p.get_b("ull"))).unwrap_or(0);
@@ -368,30 +428,38 @@ fn tree(p: &Project, ui: &Ui, icons: &Icons) -> Vec<N> {
             }
             lp.push(note(t));
         }
-        let plan = port_plan(s, &c.walls);
-        if plan.iter().any(|a| !a.is_empty()) {
-            lp.push(N::Row(vec![chk(p, "showData", "Show data paths (P# to R#)")]));
-        }
         // Data wiring
         let wm = p.get_s("wmode");
         let mut dw = vec![N::Row(vec![wide(sel(p, "wmode", "Pattern", &["None", "Snake", "Linear", "Manual"]))])];
         if wm == "Snake" || wm == "Linear" {
             dw.push(note("Data flow: pick the start corner and direction (the same 8 choices as NovaLCT). Green is the first tile, red the last."));
-            dw.push(N::Icons(sig16().iter().enumerate().map(|(i, (mm, cc, dd))| Act { img: icons.get(i), ..act_on("wpat", "", &i.to_string(), wm == *mm && p.get_s("wcorner") == *cc && p.get_s("wdir") == *dd) }).collect()));
+            dw.push(N::Icons(
+                sig16()
+                    .iter()
+                    .enumerate()
+                    .map(|(i, (mm, cc, dd))| Act { img: icons.get(i), ..act_on("wpat", "", &i.to_string(), wm == *mm && p.get_s("wcorner") == *cc && p.get_s("wdir") == *dd) })
+                    .collect(),
+            ));
             dw.push(N::Note(flow_text(&wm, &p.get_s("wcorner"), &p.get_s("wdir")), 3));
             dw.push(N::Row(vec![wide(sel(p, "wfill", "Data wiring preference", &WFILL))]));
             dw.push(note(WFILLN[WFILL.iter().position(|f| *f == p.get_s("wfill")).unwrap_or(0)]));
         }
         if wm == "Manual" {
             dw.push(note("Click Wire tiles, then click tiles or drag across them in the viewport, in data order. Drag back over a tile to take it off. A port stops accepting tiles when it is full."));
-            dw.push(N::Acts(vec![act_on("wedit", if ui.edit == Edit::Wire { "Stop wiring" } else { "Wire tiles" }, "", ui.edit == Edit::Wire), act("wnew", "New port", ""), act("wundo", "Undo", ""), act("wclr", "Clear", "")]));
+            dw.push(N::Acts(vec![
+                act_on("wedit", if ui.edit == Edit::Wire { "Stop wiring" } else { "Wire tiles" }, "", ui.edit == Edit::Wire),
+                act("wnew", "New port", ""),
+                act("wundo", "Undo", ""),
+                act("wclr", "Clear", ""),
+            ]));
         }
         // wstat
         let wl = tilesmith_core::eng::W::of(w);
         let t = tpp(s, &wl);
         let mine = plan.get(c.cur).cloned().unwrap_or_default();
         let wired: usize = mine.iter().map(|x| x.tiles.len()).sum();
-        let mut st = if t < 1 { "One tile has more pixels than a port can drive at these settings. Check pixels per port.".to_string() } else { format!("Each port drives up to {t} tiles of this model.") };
+        let mut st =
+            if t < 1 { "One tile has more pixels than a port can drive at these settings. Check pixels per port.".to_string() } else { format!("Each port drives up to {t} tiles of this model.") };
         let mut bad = t < 1;
         if wm != "None" {
             st += "\n";
@@ -448,11 +516,19 @@ fn tree(p: &Project, ui: &Ui, icons: &Icons) -> Vec<N> {
     for (i, d) in dists.iter().enumerate() {
         let Some(d) = d.as_object() else { continue };
         let k = |f: &str| format!("dist:{i}:{f}");
-        let g = |f: &str| d.get(f).map(|v| match v { serde_json::Value::String(s) => s.clone(), v => v.to_string() }).unwrap_or_default();
+        let g = |f: &str| {
+            d.get(f)
+                .map(|v| match v {
+                    serde_json::Value::String(s) => s.clone(),
+                    v => v.to_string(),
+                })
+                .unwrap_or_default()
+        };
         let gf = |f: &str| d.get(f).and_then(|v| v.as_f64()).unwrap_or(0.0);
         let house = g("type") == "house";
         let vs: Vec<(String, String)> = sup_volts(d).iter().map(|v| (v.to_string(), format!("{v} V"))).collect();
-        let fed: Vec<String> = c.walls.iter().filter(|w| power::pw_sup(s, w).and_then(|x| x.get("id")) == d.get("id")).map(|w| w.get("name").and_then(|v| v.as_str()).unwrap_or("Wall").to_string()).collect();
+        let fed: Vec<String> =
+            c.walls.iter().filter(|w| power::pw_sup(s, w).and_then(|x| x.get("id")) == d.get("id")).map(|w| w.get("name").and_then(|v| v.as_str()).unwrap_or("Wall").to_string()).collect();
         let mut card = vec![N::Row(vec![wide(Fld { text: ss(&g("name")), ..fld(&k("name"), if house { "House power name" } else { "Distro name" }, 3) })])];
         if house {
             card.push(N::Row(vec![sel_v(&k("cv"), "Circuit voltage", &g("cv"), &vs), num_v(&k("cb"), "Outlet rating (A)", gf("cb"))]));
@@ -483,7 +559,11 @@ fn tree(p: &Project, ui: &Ui, icons: &Icons) -> Vec<N> {
         }
         load.push(N::Row(vec![num(p, "pf", "Power factor (W ÷ VA)")]));
         load.push(N::Row(vec![chk(p, "derate", "Load circuits to 80% (continuous load)")]));
-        load.push(note(if pl == PLOAD[0] { "Distro and leg loads use each tile's max watts." } else { "Distro and leg loads use this design load. Circuits are still checked at max watts, so a full-white test cannot trip a breaker." }));
+        load.push(note(if pl == PLOAD[0] {
+            "Distro and leg loads use each tile's max watts."
+        } else {
+            "Distro and leg loads use this design load. Circuits are still checked at max watts, so a full-white test cannot trip a breaker."
+        }));
         pw.push(sub("load", "Load", "", false, load));
         // This wall
         let feeds: Vec<(String, String)> = dists.iter().filter_map(|d| Some((d.get("id")?.as_str()?.to_string(), d.get("name")?.as_str()?.to_string()))).collect();
@@ -511,28 +591,55 @@ fn tree(p: &Project, ui: &Ui, icons: &Icons) -> Vec<N> {
         tw_.push(N::Row(vec![wide(num(p, "pcabs", "Cables run to this wall (0 = as many as it needs)"))]));
         if pm == "Snake" || pm == "Linear" {
             tw_.push(note("Power flow: pick the start corner and direction. Green is the first tile, red the last."));
-            tw_.push(N::Icons(sig16().iter().enumerate().map(|(i, (mm, cc, dd))| Act { img: icons.get(i), ..act_on("ppat", "", &i.to_string(), pm == *mm && p.get_s("pcorner") == *cc && p.get_s("pwdir") == *dd) }).collect()));
+            tw_.push(N::Icons(
+                sig16()
+                    .iter()
+                    .enumerate()
+                    .map(|(i, (mm, cc, dd))| Act { img: icons.get(i), ..act_on("ppat", "", &i.to_string(), pm == *mm && p.get_s("pcorner") == *cc && p.get_s("pwdir") == *dd) })
+                    .collect(),
+            ));
             tw_.push(N::Note(flow_text(&pm, &p.get_s("pcorner"), &p.get_s("pwdir")), 3));
             tw_.push(N::Row(vec![wide(sel(p, "pfill", "Wiring preference", &PFILL))]));
             tw_.push(note(PFILLN[PFILL.iter().position(|f| *f == p.get_s("pfill")).unwrap_or(0)]));
         }
         if pm == "Manual" {
-            tw_.push(note("Click Wire tiles, then click tiles or drag across them in the viewport, in power-link order. Drag back over a tile to take it off. A circuit stops accepting tiles when it is full."));
-            tw_.push(N::Acts(vec![act_on("pedit", if ui.edit == Edit::PWire { "Stop wiring" } else { "Wire tiles" }, "", ui.edit == Edit::PWire), act("pnew", "New circuit", ""), act("pundo", "Undo", ""), act("pclr", "Clear", "")]));
+            tw_.push(note(
+                "Click Wire tiles, then click tiles or drag across them in the viewport, in power-link order. Drag back over a tile to take it off. A circuit stops accepting tiles when it is full.",
+            ));
+            tw_.push(N::Acts(vec![
+                act_on("pedit", if ui.edit == Edit::PWire { "Stop wiring" } else { "Wire tiles" }, "", ui.edit == Edit::PWire),
+                act("pnew", "New circuit", ""),
+                act("pundo", "Undo", ""),
+                act("pclr", "Clear", ""),
+            ]));
         }
         // pstat
         let t = tpc_w(s, w);
         let plan = power::power_plan(s, &c.walls, p.ac);
         let mine = plan.walls.get(c.cur).cloned().unwrap_or_default();
         let pwd: usize = mine.iter().map(|x| x.tiles.len()).sum();
-        let mut st = if t < 1 { "One tile draws more than a circuit can supply. Check the breaker size and the tile model's max watts.".to_string() } else { format!("Each circuit powers up to {t} tiles of this model.") };
+        let mut st = if t < 1 {
+            "One tile draws more than a circuit can supply. Check the breaker size and the tile model's max watts.".to_string()
+        } else {
+            format!("Each circuit powers up to {t} tiles of this model.")
+        };
         let mut bad = t < 1;
         if pm != "None" {
             st += "\n";
             st += &if mine.is_empty() {
                 "No circuits wired yet.".into()
             } else {
-                mine.iter().map(|x| format!("{}: {}{}", plan.c_label(x.k), if x.half { format!("{}/{} W", sep(x.watts.round() as i64), sep(x.cw.round() as i64)) } else { format!("{}/{}", x.tiles.len(), t) }, if x.over { " over capacity" } else { "" })).collect::<Vec<_>>().join(", ")
+                mine.iter()
+                    .map(|x| {
+                        format!(
+                            "{}: {}{}",
+                            plan.c_label(x.k),
+                            if x.half { format!("{}/{} W", sep(x.watts.round() as i64), sep(x.cw.round() as i64)) } else { format!("{}/{}", x.tiles.len(), t) },
+                            if x.over { " over capacity" } else { "" }
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join(", ")
             };
             if pwd < pc.list.len() {
                 let n = pc.list.len() - pwd;
@@ -552,8 +659,165 @@ fn tree(p: &Project, ui: &Ui, icons: &Icons) -> Vec<N> {
         pw.push(N::Row(vec![chk(p, "phaseView", "Colour power runs by phase on the canvas")]));
     }
     en.push(sub("power", "Power", "", true, pw));
+    en.push(sub("cab", "Cable lengths", "", false, cable_rows(p)));
+    en.push(sub("rig", "Rigging", "", false, rig_rows(p)));
+    en.push(sub("zones", "Locations", "", false, zone_rows(p)));
+    en.push(sub(
+        "binder",
+        "Show binder",
+        "",
+        false,
+        vec![
+            note("Export binder makes one PDF for the show folder: a cover, contents, the canvas, a page for each LED wall with its data and power runs, a pull sheet of everything to take, the spec sheet and the cable labels."),
+            N::Row(vec![wide(txt(p, "bShow", "Show name"))]),
+            N::Row(vec![txt(p, "bVenue", "Venue"), txt(p, "bDate", "Load-in")]),
+            N::Row(vec![num(p, "spT", "Spare tiles (%)"), num(p, "spC", "Spare cables per length")]),
+            note("Spares are rounded up and listed in their own column on the pull sheet. Turn on Cable lengths to list cables by length."),
+            N::Acts(vec![off(act("binder", "Export binder", ""), true)]),
+            note("Export binder comes with the PDF exports, later in milestone 1."),
+        ],
+    ));
     out.push(N::Sec("Engineering", en));
+
+    // ---------- Animation Options
+    let fl = p.get_s("bmode").starts_with("Flown");
+    let bm: Vec<(String, String)> = bmodes();
+    let mut bs = vec![N::Info(format!("Build setup ({wn})"), String::new())];
+    bs.push(N::Row(vec![wide(sel_v("bmode", "Build mode", &p.get_s("bmode"), &bm))]));
+    let dirs: Vec<(String, String)> = vec![("Horizontal".into(), "Row by row".into()), ("Vertical".into(), "Column by column".into())];
+    if fl {
+        bs.push(N::Row(vec![sel(p, "corner", "Start corner", &["Top-left", "Top-right", "Bottom-left", "Bottom-right"])]));
+    } else {
+        bs.push(N::Row(vec![sel(p, "corner", "Start corner", &["Top-left", "Top-right", "Bottom-left", "Bottom-right"]), sel_v("dir", "Build direction", &p.get_s("dir"), &dirs)]));
+    }
+    bs.push(note(match p.get_s("bmode").as_str() {
+        "Flown from truss" => "Hung from bumpers on a truss, top row first, a row at a time. Each row goes on at floor level, then the wall is raised one row. Only the left or right side of the start corner is used.",
+        _ if fl => "Hung from a bar on chain motors, top row first, a row at a time. Each row goes on at floor level, then the motors raise the wall one row. Only the left or right side of the start corner is used.",
+        _ => "Stacked up from the floor. Any start corner, row by row or column by column.",
+    }));
+    bs.push(N::Row(vec![chk(p, "loop", "Loop build continuously")]));
+    bs.push(N::Row(vec![num(p, "loopHold", "Pause before restart (s)")]));
+    bs.push(N::Row(vec![rng(p, "speed", "Speed 0.25–5×", 0.25, 5.0, 0.25, format!("{}×", js(p.get_f("speed"))))]));
+    bs.push(note("Start, Stop, Reset and Pause come with the build animation in milestone 2. These settings already shape the Engineering figures."));
+    out.push(N::Sec("Animation Options", vec![sub("build", "LED build", "", true, bs)]));
     out
+}
+
+fn bmodes() -> Vec<(String, String)> {
+    tables().get("BMODES").as_array().map(|a| a.iter().filter_map(|v| Some((v.get(0)?.as_str()?.to_string(), v.get(1)?.as_str()?.to_string()))).collect()).unwrap_or_default()
+}
+
+fn opts(v: &[(&str, &str)]) -> Vec<(String, String)> {
+    v.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect()
+}
+
+/// Engineering › Cable lengths
+fn cable_rows(p: &Project) -> Vec<N> {
+    let mut r = vec![N::Row(vec![chk(p, "cabOn", "Work out cable lengths and a pack list")])];
+    if !p.get_b("cabOn") {
+        return r;
+    }
+    let u = if p.get_s("cunit") == "ft" { "ft" } else { "m" };
+    r.push(note("For the selected LED wall: how far the cables travel to the wall and where they arrive. Each run adds the climb along the wall to its first tile (no diagonals) and the slack, then is rounded up to a cable you own. Longer runs are joined from several cables."));
+    r.push(N::Row(vec![num(p, "cdD", &format!("Processor to wall ({u})")), num(p, "cdP", &format!("Distro to wall ({u})"))]));
+    r.push(N::Row(vec![wide(sel(p, "cin", "Cables arrive at", &["Bottom left", "Bottom centre", "Bottom right", "Top left", "Top centre", "Top right"]))]));
+    r.push(N::Row(vec![sel_v("cunit", "Units", u, &opts(&[("m", "Metres"), ("ft", "Feet")])), num(p, "cslack", "Slack per run (%)")]));
+    r.push(N::Row(vec![wide(txt(p, "clenD", &format!("Data cable lengths you own ({u})")))]));
+    r.push(N::Row(vec![wide(txt(p, "clenP", &format!("Power cable lengths you own ({u})")))]));
+    r.push(N::Info("Fibre and breakout boxes".into(), String::new()));
+    r.push(note("Copper Ethernet stops at 100 m. A wall whose longest data run is over the copper limit gets its data over fibre: a converter at the processor, a fibre trunk to a breakout box where the cables arrive, and short copper tails from the box to each port's first tile."));
+    r.push(N::Row(vec![wide(sel_v("wfib", "Data to this wall", &p.get_s("wfib"), &opts(&[("Auto", "Auto (fibre over the copper limit)"), ("Fibre", "Fibre"), ("Copper", "Copper")])))]));
+    r.push(N::Row(vec![num(p, "fibLim", &format!("Copper limit ({u})")), sel(p, "fibBox", "Ports per breakout box", &["4", "10", "16"])]));
+    r.push(N::Row(vec![chk(p, "fibNat", "Processor has fibre outputs (no converter at the processor)")]));
+    r.push(N::Row(vec![wide(sel_v(
+        "fibTr",
+        "Fibre trunk",
+        &p.get_s("fibTr"),
+        &opts(&[("opticalCON DUO", "opticalCON DUO (1 box per trunk)"), ("opticalCON QUAD", "opticalCON QUAD (2 boxes per trunk)")]),
+    ))]));
+    r.push(N::Row(vec![wide(txt(p, "fibLen", &format!("Fibre lengths you own ({u})")))]));
+    r.push(N::Row(vec![wide(txt(p, "fibTail", &format!("Copper tail lengths you own ({u})")))]));
+    if !proc_on(&p.s) && !pd_on(&p.s) {
+        r.push(N::Note("Pick a processor or a power distribution first; there are no runs to measure yet.".into(), 1));
+    }
+    r
+}
+
+/// Engineering › Rigging
+fn rig_rows(p: &Project) -> Vec<N> {
+    let mut r = vec![N::Row(vec![chk(p, "rigOn", "Work out rigging and add it to the pull sheet")])];
+    if !p.get_b("rigOn") {
+        return r;
+    }
+    let m = p.get_s("bmode");
+    r.push(note("For the selected LED wall. The hang method is the same setting as Build mode in the LED build."));
+    r.push(N::Row(vec![wide(sel_v("bmode", "Hang method", &m, &bmodes()))]));
+    if m != "Ground stack" {
+        r.push(N::Row(vec![sel(p, "rbw", "Bumper width (tiles)", &["1", "2", "3", "4"]), num(p, "rbkg", "Bumper kg")]));
+        r.push(N::Row(vec![sel(p, "rpts", "Pickups per bumper", &["1", "2"]), num(p, "rwll", "Hoist rating (kg)")]));
+    }
+    if m == "Flown from truss" {
+        r.push(N::Row(vec![txt(p, "tsec", "Truss sections you own (m)"), num(p, "tkgm", "Truss kg per m")]));
+        r.push(N::Row(vec![num(p, "thn", "Hoists on the truss"), num(p, "tex", "Extra truss each side (m)")]));
+    }
+    if m == "Ground stack" {
+        r.push(N::Row(vec![sel(p, "rgbw", "Ground base width (tiles)", &["1", "2", "3", "4"]), num(p, "rgkg", "Base kg")]));
+    }
+    let model = p.get_s("preset");
+    r.push(N::Info(format!("Parts for this tile model: {model}"), String::new()));
+    r.push(note("Clamps, braces, shackles, safeties: how many go per tile, column, row, wall or hoist point. Saved with the tile model."));
+    let parts = tilesmith_core::sets::rig_parts(p, &model);
+    if parts.is_empty() {
+        r.push(note("No parts yet."));
+    }
+    let per: Vec<(String, String)> = tilesmith_core::sets::RPER.iter().map(|x| (x.to_string(), format!("per {x}"))).collect();
+    for (i, x) in parts.iter().enumerate() {
+        r.push(N::Row(vec![wide(Fld { text: ss(&x.name), ..fld(&format!("rp:{i}:0"), "Part", 3) })]));
+        r.push(N::Row(vec![num_v(&format!("rp:{i}:1"), "Qty", x.q), sel_v(&format!("rp:{i}:2"), "Per", &x.per, &per)]));
+        r.push(N::Row(vec![num_v(&format!("rp:{i}:3"), "kg each", x.kg)]));
+        r.push(N::Acts(vec![act("rpdel", &format!("Remove {}", if x.name.is_empty() { "part" } else { &x.name }), &i.to_string())]));
+    }
+    r.push(N::Acts(vec![act("rpadd", "Add part", "")]));
+    r.push(N::Note("Planning figures only. They show what to pack and roughly what each point carries, not whether the rig is safe. A qualified rigger has to check the points, motors, bumpers and the maker's hanging limits before anything is flown.".into(), 1));
+    r
+}
+
+/// Engineering › Locations
+fn zone_rows(p: &Project) -> Vec<N> {
+    use tilesmith_core::sets::{zone_of, zones};
+    let mut r = vec![note("Locations are the places the show stages its gear, such as stage left, stage right, upstage or FOH video world. Put each LED wall, distro and the processor in a location. Engineering totals each location, the pull sheet gets a block for each location, and the binder puts the wall pages in location order after a location map. The strip above the viewport hides or shows a location's walls; hidden walls are still output and counted.")];
+    let zs = zones(p);
+    for (i, z) in zs.iter().enumerate() {
+        r.push(N::Row(vec![Fld { col: hex(&z.c), text: ss(&z.c), ..fld(&format!("zc:{}", z.id), "Colour", 4) }, Fld { text: ss(&z.name), ..fld(&format!("zn:{}", z.id), "Location name", 3) }]));
+        r.push(N::Acts(vec![off(act("zup", "↑ Move up", &z.id.to_string()), i == 0), act("zdel", "× Remove", &z.id.to_string())]));
+    }
+    r.push(N::Acts(vec![act("zadd", "Add location", "")]));
+    if zs.is_empty() {
+        return r;
+    }
+    let mut o: Vec<(String, String)> = vec![("0".into(), "No location".into())];
+    o.extend(zs.iter().map(|z| (z.id.to_string(), z.name.clone())));
+    r.push(N::Info("Who goes where".into(), String::new()));
+    let many = p.cvs.len() > 1;
+    for (ci, c) in p.cvs.iter().enumerate() {
+        for (wi, w) in c.walls.iter().enumerate() {
+            let name = w.get("name").and_then(|v| v.as_str()).filter(|s| !s.is_empty()).map(String::from).unwrap_or(format!("Wall {}", wi + 1));
+            let label = if many { format!("{name} ({})", c.name) } else { name };
+            r.push(N::Row(vec![wide(sel_v(&format!("zw:{ci}:{wi}"), &label, &zone_of(p, w).to_string(), &o))]));
+        }
+    }
+    let ok = |v: i64| if zs.iter().any(|z| z.id == v) { v } else { 0 };
+    if proc_on(&p.s) {
+        r.push(N::Row(vec![wide(sel_v("zg:proc", &format!("Processor: {}", p.get_s("proc")), &ok(p.get_f("zProc") as i64).to_string(), &o))]));
+    }
+    if pd_on(&p.s) {
+        for (i, d) in p.s.get("dists").and_then(|v| v.as_array()).cloned().unwrap_or_default().iter().enumerate() {
+            let n = d.get("name").and_then(|v| v.as_str()).unwrap_or("");
+            let z = d.get("zone").and_then(|v| v.as_i64()).unwrap_or(0);
+            r.push(N::Row(vec![wide(sel_v(&format!("zg:{i}"), &format!("Distro: {n}"), &ok(z).to_string(), &o))]));
+        }
+    }
+    r
 }
 
 /// the 16 signal-flow icons, drawn once (wpatSvg)

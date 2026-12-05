@@ -258,7 +258,7 @@ component ItemView inherits VerticalLayout {
         text: it.text; wrap: word-wrap; font-size: 12px;
         color: it.tone == 1 ? C.am : it.tone == 2 ? #ff6b6b : it.tone == 3 ? C.tx : C.mu;
     }
-    if it.kind == 5: Text { text: it.title; color: C.mu; font-weight: 700; font-size: 12px; }
+    if it.kind == 5: Text { text: it.title; color: C.mu; font-weight: 700; font-size: 12px; wrap: word-wrap; }
     if it.kind == 6: VerticalLayout {
         spacing: 4px;
         for a in it.acts: Rectangle {
