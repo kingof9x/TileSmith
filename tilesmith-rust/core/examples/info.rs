@@ -13,6 +13,8 @@ fn main() {
         }
         let walls: Vec<Map<String, Value>> = v["walls"].as_array().unwrap().iter().map(|w| w.as_object().unwrap().clone()).collect();
         p.cvs = vec![Canvas { name: "Canvas 1".into(), cw: v["cw"].as_i64().unwrap(), ch: v["ch"].as_i64().unwrap(), walls, cur: 0 }];
+        // Rebalance after every wiring change: today's app balances inside info()
+        tilesmith_core::ds::ds_sync(&mut p);
         let mut t = info::sections_text(&p);
         for (x, _) in info::fit_check(&p) {
             t += &format!("cov {x}\n");

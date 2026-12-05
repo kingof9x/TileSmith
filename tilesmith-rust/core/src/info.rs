@@ -816,6 +816,9 @@ pub fn sections(p: &Project) -> Vec<Section> {
     if on && plan.iter().any(|r| !r.is_empty()) {
         out.push(Section { key: "red".into(), title: "Redundancy".into(), rows: red_rows(s, &c.walls, &rp) });
     }
+    if let Some(x) = crate::ds::ds_state(p) {
+        out.push(Section { key: "dist".into(), title: "Power distribution".into(), rows: crate::ds::ds_rows(s, &x) });
+    }
     if !crate::sets::zones(p).is_empty() {
         out.push(Section { key: "zones".into(), title: "Locations".into(), rows: zone_rows(p) });
     }

@@ -505,6 +505,13 @@ fn do_act(a: &mut App, act: &str, v: &str) -> Option<String> {
             }
         }
         "drm" => p.dist_rm(i),
+        "bal" => {
+            tilesmith_core::ds::ds_sync(p);
+            let cables = tilesmith_core::ds::ds_cables(p);
+            let name = p.s.get("dists").and_then(|v| v.as_array()).and_then(|a| a.iter().find(|d| d.get("id").and_then(|x| x.as_str()) == Some(v))).and_then(|d| d.get("name")).and_then(|x| x.as_str()).unwrap_or("The distro").to_string();
+            let ch = tilesmith_core::ds::ds_balance(&mut p.s, v, &cables);
+            return Some(if ch { format!("{name} balanced") } else { format!("{name} is already as even as it can be") });
+        }
         "pf" | "bxf" => {
             let r = files::pick_image(if act == "pf" { 8192 } else { 2048 })?;
             match r {
@@ -549,7 +556,8 @@ pub fn run() -> Result<(), slint::PlatformError> {
     let s = ui.global::<S>();
     s.set_version(format!("Rust {}", env!("CARGO_PKG_VERSION")).into());
     ui.global::<P>().set_items(items.into());
-    if let Some(p) = files::autoload() {
+    if let Some(mut p) = files::autoload() {
+        tilesmith_core::ds::ds_sync(&mut p);
         let mut a = a.borrow_mut();
         a.un.base(&p);
         a.p = p;
@@ -570,6 +578,7 @@ pub fn run() -> Result<(), slint::PlatformError> {
             let ui = wk.unwrap();
             let mut a = ab.borrow_mut();
             let App { un, p, .. } = &mut *a;
+            tilesmith_core::ds::ds_sync(p);
             un.check(p, &label);
             show(&ui, &a);
             files::autosave(&a.p);

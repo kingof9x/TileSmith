@@ -532,6 +532,7 @@ fn tree(p: &Project, ui: &Ui, icons: &Icons) -> Vec<N> {
     }
     let mut sup = vec![note("Where the power comes from. Each distro or house power sets the voltage and breaker of the circuits it feeds.")];
     let dists = s.get("dists").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+    let dsx = tilesmith_core::ds::ds_state(p);
     for (i, d) in dists.iter().enumerate() {
         let Some(d) = d.as_object() else { continue };
         let k = |f: &str| format!("dist:{i}:{f}");
@@ -562,7 +563,29 @@ fn tree(p: &Project, ui: &Ui, icons: &Icons) -> Vec<N> {
             card.push(N::Row(vec![num_v(&k("l1430"), "L14-30 outputs", gf("l1430")), num_v(&k("edison"), "Edison outputs", gf("edison"))]));
         }
         card.push(note(if fed.is_empty() { "No wall on this canvas is fed from it yet (set Fed from in This wall).".to_string() } else { format!("Feeds {}", fed.join(", ")) }));
-        card.push(N::Acts(vec![act("drm", if house { "Remove" } else { "Remove distro" }, &i.to_string())]));
+        // the live load (the bars under each supply in today's app)
+        if let Some(l) = dsx.as_ref().and_then(|x| x.load.iter().find(|l| l.d.get("id") == d.get("id"))) {
+            let a1 = |a: f64| format!("{:.1} A", a);
+            let mut t: Vec<String> = vec![];
+            if house {
+                if gf("outl") > 0.0 {
+                    t.extend(l.groups.iter().map(|(g, a)| format!("H{g} {}{}", a1(*a), if *a > l.lim + 1e-6 { " (over)" } else { "" })));
+                }
+                t.push(format!("{} outlet{} used", l.cab.len(), if l.cab.len() == 1 { "" } else { "s" }));
+            } else {
+                t.extend(l.legs.iter().enumerate().map(|(i, a)| format!("{} {}{}", ["A", "B", "C"][i], a1(*a), if *a > l.lim + 1e-6 { " (over)" } else { "" })));
+                if l.ph > 1 {
+                    t.push(format!("Imbalance {}%", (l.imb * 100.0).round()));
+                }
+                t.push(format!("{} cable{}", l.cab.len(), if l.cab.len() == 1 { "" } else { "s" }));
+            }
+            card.push(N::Note(t.join(" · "), if l.over > 0 { 2 } else { 3 }));
+        }
+        if house {
+            card.push(N::Acts(vec![act("drm", "Remove", &i.to_string())]));
+        } else {
+            card.push(N::Acts(vec![act("bal", "Balance", &g("id")), act("drm", "Remove distro", &i.to_string())]));
+        }
         sup.push(sub(&format!("dist{i}"), &g("name"), "", true, card));
     }
     pw.push(sub("supply", "Supply", "", true, sup));
@@ -676,6 +699,7 @@ fn tree(p: &Project, ui: &Ui, icons: &Icons) -> Vec<N> {
         pw.push(N::Info("Show".into(), String::new()));
         pw.push(N::Row(vec![chk(p, "showPow", "Show power runs on the canvas")]));
         pw.push(N::Row(vec![chk(p, "phaseView", "Colour power runs by phase on the canvas")]));
+        pw.push(N::Row(vec![chk(p, "autoBal", "Rebalance after every wiring change")]));
     }
     en.push(sub("power", "Power", "", true, pw));
     en.push(sub("cab", "Cable lengths", "", false, cable_rows(p)));

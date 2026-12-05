@@ -5,6 +5,7 @@ pub mod actions;
 pub mod cable;
 pub mod catalog;
 pub mod distro;
+pub mod ds;
 pub mod edit;
 pub mod eng;
 pub mod fmt;

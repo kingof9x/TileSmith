@@ -1,5 +1,5 @@
 // Compares the Rust Engineering data column (core/examples/info.rs) with today's app's (info()) over many designs.
-// Sections not ported yet (signal path, power distribution) are left out of both.
+// Sections not ported yet (signal path) are left out of both.
 // Usage, from tilesmith-rust/: node tools/info.js [cases]
 const {chromium} = require('playwright'), path = require('path'), {execFileSync} = require('child_process');
 const N = +(process.argv[2] || 300);
@@ -12,7 +12,7 @@ const N = +(process.argv[2] || 300);
     const txt = () => {
       let o = '';
       document.querySelectorAll('#right details[data-eng]').forEach(d => {
-        const k = d.dataset.eng; if (['sig', 'dist'].includes(k)) return;
+        const k = d.dataset.eng; if (['sig'].includes(k)) return;
         o += '## ' + d.querySelector('summary').textContent + '\n';
         d.querySelectorAll('tr').forEach(tr => {
           if (tr.classList.contains('thd')) o += '# ' + tr.textContent + '\n';
@@ -29,7 +29,7 @@ const N = +(process.argv[2] || 300);
       const set = {dists, derate: !!rnd(2), pf: pick([1, 0.9]), pload: pick(PLOAD), ptyp: 40, pmeas: pick([0, 80]), pvolt: 120, proc: pr, fps: pick([30, 60, 120]), bpc: pick([8, 10]),
         ull: !!rnd(2), gOn: !rnd(4), gProc: rnd(4), gTr: rnd(3), gBox: rnd(3),
         zones: [{id: 1, name: 'Stage left', c: '#0aa5c0'}, {id: 3, name: 'FOH', c: '#e08a00'}].slice(0, rnd(3)), zHide: rnd(3) ? [] : [1], zProc: pick([0, 1, 3]),
-        rigOn: !!rnd(2), rparts: {},
+        rigOn: !!rnd(2), rparts: {}, pcab: {}, autoBal: !rnd(3), pshare: [],
         cabOn: !!rnd(2), cunit: pick(['m', 'm', 'ft']), cslack: pick([10, 0, 25]), clenD: pick(['1, 3, 5, 10, 15, 20, 30, 50', '', '5, 100', '2.5 7']), clenP: pick(['1, 3, 5, 10, 15, 25', '', '50']),
         fibLim: pick([90, 30, 295]), fibBox: pick([4, 10, 16]), fibNat: !!rnd(2), fibTr: pick(['opticalCON DUO', 'opticalCON QUAD']), fibLen: pick(['50, 100, 150, 300', '']), fibTail: pick(['1, 3, 5, 10', ''])};
       dists.forEach(d => d.zone = pick([0, 1, 3]));
