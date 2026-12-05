@@ -133,6 +133,17 @@ fn keep_awake(aw: State<'_, Awake>, on: bool) -> Result<(), String> {
     Ok(())
 }
 
+// TSM.openManual: the user manual that ships with the app (in the language chosen, when that one ships), opened in the
+// system's PDF viewer so it works offline. false = no manual here (the page then opens the latest one on GitHub).
+#[tauri::command]
+fn open_manual(app: AppHandle, lang: String) -> bool {
+    let Some(dir) = res_dir(&app).map(|d| d.join("manual")) else { return false };
+    let ok = |l: &str| !l.is_empty() && l.len() <= 10 && l.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
+    let tr = dir.join(format!("TileSmith-Manual-{lang}.pdf"));
+    let pdf = if lang != "en" && ok(&lang) && tr.exists() { tr } else { dir.join("TileSmith-Manual.pdf") };
+    pdf.exists() && app.opener().open_path(pdf.to_string_lossy(), None::<&str>).is_ok()
+}
+
 fn res_dir(app: &AppHandle) -> Option<PathBuf> {
     app.path().resource_dir().ok()
 }
@@ -221,6 +232,7 @@ fn main() {
             stream_finish,
             open_url,
             keep_awake,
+            open_manual,
             ndi_load,
             ndi_create,
             ndi_send,

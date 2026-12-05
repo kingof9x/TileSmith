@@ -53,6 +53,11 @@
     "macOS": {
       "signingIdentity": "-",
       "exceptionDomain": ""
+    },
+    "resources": {
+      "../../TileSmith-Manual.pdf": "manual/TileSmith-Manual.pdf",
+      "../../TileSmith-Manual-es.pdf": "manual/TileSmith-Manual-es.pdf",
+      "../../TileSmith-Manual-pt-BR.pdf": "manual/TileSmith-Manual-pt-BR.pdf"
     }
   },
   "mainBinaryName": "TileSmith-Tauri-Trial"
