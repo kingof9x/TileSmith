@@ -1,17 +1,29 @@
 // TileSmith interface mock-up in Slint: the same screen as the egui mock-up, for comparing the two toolkits.
 // Not part of the app. Wide windows show three columns like today; under 900 px it stacks like the phone layout.
-import { ComboBox, SpinBox, CheckBox, Slider, ScrollView } from "std-widgets.slint";
+import { ComboBox, SpinBox, ScrollView, Palette } from "std-widgets.slint";
 import "../../fonts/JetBrainsMono-Regular.ttf";
 import "../../fonts/JetBrainsMono-Bold.ttf";
 
-global C {
-    out property <color> bg: #f1f3f5;
-    out property <color> pn: #ffffff;
-    out property <color> ln: #cfd5db;
-    out property <color> tx: #16202a;
-    out property <color> mu: #5d6b78;
-    out property <color> ac: #0b8aa6;
-    out property <color> am: #c47a00;
+// Colours follow the system light/dark setting (Palette.color-scheme), with TileSmith's own light and dark colours.
+// The accent comes from Windows (Settings › Personalization › Colors); main.rs sets it, and it falls back to
+// TileSmith blue when the system has none.
+export global C {
+    in property <color> sys-accent: transparent;
+    out property <bool> dark: Palette.color-scheme == ColorScheme.dark;
+    out property <color> bg: dark ? #0d1217 : #f1f3f5;
+    out property <color> pn: dark ? #151c23 : #ffffff;
+    out property <color> ln: dark ? #27323c : #cfd5db;
+    out property <color> tx: dark ? #e6edf3 : #16202a;
+    out property <color> mu: dark ? #8a9aa8 : #5d6b78;
+    out property <color> ac: sys-accent.alpha > 0 ? sys-accent : dark ? #22d3ee : #0b8aa6;
+    out property <color> am: dark ? #ffb300 : #c47a00;
+    out property <color> btn: dark ? #1b242d : #f6f7f8;
+    out property <color> btn-on: ac.with-alpha(dark ? 0.16 : 0.10);
+    out property <color> off: dark ? #56636e : #a8b0b8;
+    out property <color> row: dark ? #1f2830 : #eceff2;
+    out property <color> view: dark ? #0d1217 : #e9ecef;
+    // text on an accent-filled box: black on light accents, white on dark ones
+    out property <color> on-ac: ac.to-oklch().lightness > 0.65 ? #000000 : #ffffff;
 }
 
 global F {
@@ -47,6 +59,43 @@ export global S {
     out property <int> n: cols * rows;
 }
 
+component Check inherits HorizontalLayout {
+    in property <string> text;
+    in-out property <bool> checked;
+    spacing: 8px;
+    Rectangle {
+        width: 18px; height: 18px; y: (parent.height - self.height) / 2;
+        border-radius: 4px;
+        border-width: checked ? 0 : 1px;
+        border-color: C.mu;
+        background: checked ? C.ac : transparent;
+        animate background { duration: 120ms; }
+        Text { text: "✓"; visible: checked; color: C.on-ac; font-size: 13px; font-weight: 700; }
+    }
+    Text { text: root.text; color: C.tx; vertical-alignment: center; }
+    TouchArea { clicked => { checked = !checked; } }
+}
+
+component AccentSlider inherits Rectangle {
+    in property <float> minimum: 0;
+    in property <float> maximum: 1;
+    in-out property <float> value;
+    height: 24px;
+    property <length> pos: (value - minimum) / (maximum - minimum) * (self.width - 16px);
+    Rectangle { x: 8px; width: parent.width - 16px; height: 4px; border-radius: 2px; background: C.ln; }
+    Rectangle { x: 8px; width: pos; height: 4px; border-radius: 2px; background: C.ac; }
+    Rectangle {
+        x: pos; width: 16px; height: 16px; border-radius: 8px;
+        background: C.ac; border-width: 3px; border-color: C.pn;
+        drop-shadow-blur: 2px; drop-shadow-color: #00000060;
+    }
+    TouchArea {
+        function set(x: length) { value = clamp(minimum + (x - 8px) / (root.width - 16px) * (maximum - minimum), minimum, maximum); }
+        pointer-event(e) => { if e.kind == PointerEventKind.down { set(self.mouse-x); } }
+        moved => { if self.pressed { set(self.mouse-x); } }
+    }
+}
+
 component Btn inherits Rectangle {
     in property <string> text;
     in property <bool> on: false;
@@ -57,11 +106,11 @@ component Btn inherits Rectangle {
     border-radius: 4px;
     border-width: on ? 1.5px : 1px;
     border-color: on ? C.ac : ta.has-hover && enabled ? C.ac : C.ln;
-    background: on || (ta.has-hover && enabled) ? #eaf5f8 : #f6f7f8;
+    background: on || (ta.has-hover && enabled) ? C.btn-on : C.btn;
     animate background, border-color { duration: 120ms; }
     lbl := Text {
         text: root.text;
-        color: !enabled ? #a8b0b8 : on ? C.ac : C.tx;
+        color: !enabled ? C.off : on ? C.ac : C.tx;
         font-size: 13px;
     }
     ta := TouchArea { enabled: root.enabled; clicked => { root.clicked(); } }
@@ -103,7 +152,7 @@ component KV inherits Rectangle {
         Text { text: k; color: C.tx; font-size: 13px; vertical-alignment: center; horizontal-stretch: 1; }
         Text { text: v; color: C.tx; font-size: 13px; vertical-alignment: center; }
     }
-    Rectangle { y: parent.height - 1px; height: 1px; background: #eceff2; }
+    Rectangle { y: parent.height - 1px; height: 1px; background: C.row; }
 }
 
 component Head inherits VerticalLayout {
@@ -137,7 +186,7 @@ component Left inherits VerticalLayout {
         }
         HorizontalLayout { spacing: 12px; Text { text: "Columns"; color: C.mu; width: 70px; vertical-alignment: center; } SpinBox { value <=> S.cols; minimum: 1; maximum: 40; } }
         HorizontalLayout { spacing: 12px; Text { text: "Rows"; color: C.mu; width: 70px; vertical-alignment: center; } SpinBox { value <=> S.rows; minimum: 1; maximum: 30; } }
-        CheckBox { text: "Show tile labels"; checked <=> S.labels; }
+        Check { text: "Show tile labels"; checked <=> S.labels; }
     }
     Section { title: "Animation Options"; open: false; }
     Section { title: "Output options"; open: false; }
@@ -154,13 +203,13 @@ component Toolbar inherits FlexboxLayout {
     HorizontalLayout {
         spacing: 8px;
         Text { text: "Zoom"; color: C.mu; font-size: 11px; vertical-alignment: center; }
-        Slider { width: 120px; minimum: 0.1; maximum: 1; value <=> S.zoom; }
+        AccentSlider { width: 120px; minimum: 0.1; maximum: 1; value <=> S.zoom; }
         Text { text: round(S.zoom * 100) + "% · still"; color: C.mu; font-size: 13px; vertical-alignment: center; }
     }
 }
 
 component Wall inherits Rectangle {
-    background: #e9ecef;
+    background: C.view;
     clip: true;
     property <float> s: min(self.width / 1920px, self.height / 1080px) * (0.55 + S.zoom * 0.45);
     property <length> tp: S.t.px * s * 1px;
@@ -254,6 +303,9 @@ export component AppWindow inherits Window {
     preferred-height: 900px;
     background: C.bg;
     default-font-family: "JetBrains Mono";
+    // for screenshots only: MOCK_SCHEME=dark or light overrides the system setting (1 = dark, 2 = light)
+    in property <int> force-scheme;
+    changed force-scheme => { Palette.color-scheme = force-scheme == 1 ? ColorScheme.dark : ColorScheme.light; }
     default-font-size: 13px;
     if root.width >= 900px: HorizontalLayout {
         Rectangle {
