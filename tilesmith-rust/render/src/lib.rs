@@ -78,16 +78,99 @@ fn wall(pm: &mut Pixmap, m: &Map<String, Value>) {
 }
 
 /// patRaw(): the generated patterns. Not every pattern is ported yet: the rest draw black.
+/// `t` is the clock in seconds (T in today's app) for the patterns that move.
 pub fn pattern(c: &mut Pixmap, m: &Map<String, Value>, p: &str, w: f64, h: f64) {
+    pattern_at(c, m, p, w, h, 0.0)
+}
+
+pub fn pattern_at(c: &mut Pixmap, m: &Map<String, Value>, p: &str, w: f64, h: f64, t: f64) {
     let id = Transform::identity();
+    let whole = |c: &mut Pixmap, sh: tiny_skia::Shader| {
+        if let Some(r) = Rect::from_xywh(0.0, 0.0, w as f32, h as f32) {
+            let mut pt = Paint::default();
+            pt.shader = sh;
+            c.fill_rect(r, &pt, id, None);
+        }
+    };
     match p {
+        "sweep" => {
+            let stops = (0..=6).map(|i| stop(i as f64 / 6.0, hsl((i as f64 * 60.0 + t * 60.0) % 360.0))).collect();
+            if let Some(g) = lin((0.0, 0.0), (w, 0.0), stops) {
+                whole(c, g);
+            }
+            let v = vec![stop(0.0, Color::from_rgba(1.0, 1.0, 1.0, 0.7).unwrap()), stop(0.5, Color::from_rgba(1.0, 1.0, 1.0, 0.0).unwrap()), stop(1.0, Color::from_rgba(0.0, 0.0, 0.0, 0.6).unwrap())];
+            if let Some(g) = lin((0.0, 0.0), (0.0, h), v) {
+                whole(c, g);
+            }
+        }
+        "pixel1" => {
+            // white on every other pixel (top-left and bottom-right of each 2 x 2), see-through between
+            let (pw, ph) = (c.width() as usize, c.height() as usize);
+            let px = c.pixels_mut();
+            for y in 0..ph {
+                for x in 0..pw {
+                    if (x + y) % 2 == 0 {
+                        px[y * pw + x] = tiny_skia::PremultipliedColorU8::from_rgba(255, 255, 255, 255).unwrap();
+                    }
+                }
+            }
+        }
+        "circles" => {
+            fill_rect(c, 0.0, 0.0, w, h, rgb("#1c1c1c"), id);
+            let m_ = w.min(h);
+            let mut pb = PathBuilder::new();
+            pb.push_circle((w / 2.0) as f32, (h / 2.0) as f32, (m_ * 0.45) as f32);
+            for (a, b) in [(0.12, 0.18), (0.88, 0.18), (0.12, 0.82), (0.88, 0.82)] {
+                pb.push_circle((w * a) as f32, (h * b) as f32, (m_ * 0.12) as f32);
+            }
+            for (x0, y0, x1, y1) in [(0.0, h / 2.0, w, h / 2.0), (w / 2.0, 0.0, w / 2.0, h), (0.0, 0.0, w, h), (w, 0.0, 0.0, h)] {
+                pb.move_to(x0 as f32, y0 as f32);
+                pb.line_to(x1 as f32, y1 as f32);
+            }
+            stroke(c, pb, 3.0, Color::WHITE);
+        }
+        "gradH" | "gradV" => {
+            let end = if p == "gradH" { (w, 0.0) } else { (0.0, h) };
+            if let Some(g) = lin((0.0, 0.0), end, vec![stop(0.0, Color::BLACK), stop(1.0, Color::WHITE)]) {
+                whole(c, g);
+            }
+        }
+        "rgbramp" => {
+            for (i, q) in ["#f00", "#0f0", "#00f", "#fff"].iter().enumerate() {
+                if let (Some(g), Some(r)) = (lin((0.0, 0.0), (w, 0.0), vec![stop(0.0, Color::BLACK), stop(1.0, rgb(q))]), Rect::from_xywh(0.0, (i as f64 * h / 4.0) as f32, w as f32, (h / 4.0 + 1.0) as f32)) {
+                    let mut pt = Paint::default();
+                    pt.shader = g;
+                    c.fill_rect(r, &pt, id, None);
+                }
+            }
+        }
+        "zone" => {
+            fill_rect(c, 0.0, 0.0, w, h, Color::BLACK, id);
+            let rr = w.hypot(h) / 2.0;
+            let mut pb = PathBuilder::new();
+            let mut k = 1.0f64;
+            loop {
+                let r = k.sqrt() * 6f64.max(rr / 45.0);
+                if r > rr {
+                    break;
+                }
+                pb.push_circle((w / 2.0) as f32, (h / 2.0) as f32, r as f32);
+                k += 1.0;
+            }
+            stroke(c, pb, 1.0, Color::WHITE);
+        }
+        "cycle" => {
+            let cs = ["#f00", "#0f0", "#00f", "#fff", "#000", "#ff0", "#0ff", "#f0f"];
+            fill_rect(c, 0.0, 0.0, w, h, rgb(cs[((t / 1.5).floor() as usize) % 8]), id);
+        }
+        "tileshade-cycle" => tileshade_at(c, m, false, true, w, h, t),
         "ramp" => {
             for i in 0..16 {
                 let g = (i as f64 * 255.0 / 15.0).round() as u8;
                 fill_rect(c, i as f64 * w / 16.0, 0.0, w / 16.0 + 1.0, h, Color::from_rgba8(g, g, g, 255), id);
             }
         }
-        "tileshade" | "tileshade-clean" => tileshade(c, m, p == "tileshade-clean", w, h),
+        "tileshade" | "tileshade-clean" => tileshade_at(c, m, p == "tileshade-clean", false, w, h, t),
         "white" | "red" | "green" | "blue" | "black" | "gray50" => {
             let col = match p { "white" => "#fff", "red" => "#f00", "green" => "#0f0", "blue" => "#00f", "black" => "#000", _ => "#808080" };
             fill_rect(c, 0.0, 0.0, w, h, rgb(col), id);
@@ -98,7 +181,7 @@ pub fn pattern(c: &mut Pixmap, m: &Map<String, Value>, p: &str, w: f64, h: f64) 
 
 /// the tile-shade pattern: tiles in the wall's shade and the shade mixed half way to white, a cross and a circle,
 /// the wall name and size in the middle and the footer line
-fn tileshade(c: &mut Pixmap, m: &Map<String, Value>, clean: bool, w: f64, h: f64) {
+fn tileshade_at(c: &mut Pixmap, m: &Map<String, Value>, clean: bool, cyc: bool, w: f64, h: f64, t: f64) {
     let id = Transform::identity();
     let wl = W::of(m);
     let shade = m.get("shadeC").and_then(|v| v.as_str()).unwrap_or("#3f8080");
@@ -106,10 +189,21 @@ fn tileshade(c: &mut Pixmap, m: &Map<String, Value>, clean: bool, w: f64, h: f64
     // wOff: a half-tile layout's offset inside its grid
     let pc = pieces(&wl);
     let (gx, gy) = if pc.lay { (pc.x0 as f64, pc.y0 as f64) } else { (0.0, 0.0) };
+    // tileshade-cycle: each step lasts TC_STEP s; for the last TC_SLIDE s the next colour slides in from the left
+    let (u, sl) = (t / TC_STEP, TC_SLIDE / TC_STEP);
+    let k = u.floor() as i64;
+    let fr = u - k as f64;
+    let ep = if fr > 1.0 - sl { (fr - 1.0 + sl) / sl } else { 0.0 };
+    let sp = ep * ep * (3.0 - 2.0 * ep);
     for r in 0..wl.rows {
         for q in 0..wl.cols {
+            let (x, y) = (q as f64 * tw - gx, r as f64 * th - gy);
+            if cyc {
+                tcyc_tile(c, (q + 2 * r) as i64 + k, x, y, tw, th, sp);
+                continue;
+            }
             let col = if (q + r) % 2 != 0 { mix_w(shade, 0.5) } else { rgb(shade) };
-            fill_rect(c, q as f64 * tw - gx, r as f64 * th - gy, tw, th, col, id);
+            fill_rect(c, x, y, tw, th, col, id);
         }
     }
     let lw = (h / 700.0).max(1.5);
@@ -120,8 +214,11 @@ fn tileshade(c: &mut Pixmap, m: &Map<String, Value>, clean: bool, w: f64, h: f64
     pb.line_to(0.0, h as f32);
     pb.push_circle((w / 2.0) as f32, (h / 2.0) as f32, (h / 4.0) as f32);
     if let Some(path) = pb.finish() {
-        let st = Stroke { width: lw as f32, ..Default::default() };
-        c.stroke_path(&path, &paint(Color::WHITE), &st, id, None);
+        // a dark edge keeps the lines visible on the white tiles of the cycle pattern
+        if cyc {
+            c.stroke_path(&path, &paint(Color::BLACK), &Stroke { width: (lw * 2.6) as f32, ..Default::default() }, id, None);
+        }
+        c.stroke_path(&path, &paint(Color::WHITE), &Stroke { width: lw as f32, ..Default::default() }, id, None);
     }
     let name = m.get("name").and_then(|v| v.as_str()).unwrap_or("LED Wall");
     if !clean {
@@ -135,6 +232,48 @@ fn tileshade(c: &mut Pixmap, m: &Map<String, Value>, clean: bool, w: f64, h: f64
         }
     }
     footer(c, m, name, w, h);
+}
+
+const TCYC: [&str; 3] = ["#ff0000", "#00ff00", "#0000ff"];
+const TC_STEP: f64 = 2.5;
+const TC_SLIDE: f64 = 1.5;
+
+/// tcycTile: one tile of the colour-cycle pattern: colour i, with colour i+1 sliding in from the left as p goes 0 to 1
+fn tcyc_tile(c: &mut Pixmap, i: i64, x: f64, y: f64, tw: f64, th: f64, p: f64) {
+    let id = Transform::identity();
+    let a = rgb(TCYC[i.rem_euclid(3) as usize]);
+    if p <= 0.0 {
+        fill_rect(c, x, y, tw, th, a, id);
+        return;
+    }
+    let b = rgb(TCYC[(i + 1).rem_euclid(3) as usize]);
+    let o = tw.min((tw * p).round());
+    fill_rect(c, x + o, y, tw - o, th, a, id);
+    fill_rect(c, x, y, o, th, b, id);
+}
+
+fn stop(p: f64, c: Color) -> tiny_skia::GradientStop {
+    tiny_skia::GradientStop::new(p as f32, c)
+}
+
+fn lin(a: (f64, f64), b: (f64, f64), stops: Vec<tiny_skia::GradientStop>) -> Option<tiny_skia::Shader<'static>> {
+    tiny_skia::LinearGradient::new(tiny_skia::Point::from_xy(a.0 as f32, a.1 as f32), tiny_skia::Point::from_xy(b.0 as f32, b.1 as f32), stops, tiny_skia::SpreadMode::Pad, Transform::identity())
+}
+
+fn stroke(c: &mut Pixmap, pb: PathBuilder, width: f64, col: Color) {
+    if let Some(path) = pb.finish() {
+        c.stroke_path(&path, &paint(col), &Stroke { width: width as f32, ..Default::default() }, Transform::identity(), None);
+    }
+}
+
+/// CSS hsl(h, 100%, 50%)
+fn hsl(h: f64) -> Color {
+    let f = |n: f64| {
+        let k = (n + h / 30.0) % 12.0;
+        0.5 - 0.5 * (k - 3.0).min(9.0 - k).clamp(-1.0, 1.0)
+    };
+    let q = |v: f64| (v * 255.0).round() / 255.0;
+    Color::from_rgba(q(f(0.0)) as f32, q(f(8.0)) as f32, q(f(4.0)) as f32, 1.0).unwrap()
 }
 
 /// shadeFooter: wall name, position, columns x rows, tile count, resolution and aspect ratio, shrunk to fit the wall

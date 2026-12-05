@@ -89,7 +89,7 @@ fn data(p: &Project) -> Vec<DataSection> {
 }
 
 /// the test patterns this version can draw (the rest are being ported)
-const PORTED: [&str; 9] = ["tileshade", "tileshade-clean", "ramp", "white", "red", "green", "blue", "black", "gray50"];
+const PORTED: [&str; 18] = ["tileshade", "tileshade-clean", "tileshade-cycle", "ramp", "sweep", "white", "red", "green", "blue", "black", "gray50", "pixel1", "circles", "gradH", "gradV", "rgbramp", "zone", "cycle"];
 
 fn patterns() -> Vec<&'static str> {
     tables().patterns().into_iter().filter(|p| PORTED.contains(p)).collect()
