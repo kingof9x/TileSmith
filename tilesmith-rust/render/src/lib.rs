@@ -8,6 +8,7 @@ use tiny_skia::{Color, FillRule, Paint, PathBuilder, Pixmap, Rect, Stroke, Trans
 
 mod cid;
 mod img;
+mod overlay;
 pub mod text;
 pub use img::pat;
 
@@ -18,18 +19,24 @@ pub struct Ctx<'a> {
 }
 pub use tiny_skia;
 
-/// an RGBA picture of the whole canvas; `s` is the project's global settings
-pub fn render(c: &Canvas, s: &Map<String, Value>) -> Pixmap {
+/// an RGBA picture of the whole canvas `cc` of the project, as render() draws it in today's app (a still frame of a
+/// finished build): background, then per wall its pattern, tile borders and labels, data and power paths
+pub fn render(c: &Canvas, s: &Map<String, Value>, cc: usize) -> Pixmap {
+    use tilesmith_core::{power, wiring};
     let mut pm = Pixmap::new(c.cw.max(1) as u32, c.ch.max(1) as u32).expect("canvas size");
-    pm.fill(Color::BLACK);
-    let cids = if c.walls.iter().any(|w| w.get("pat").and_then(|v| v.as_str()) == Some("cabinet IDs")) {
-        tilesmith_core::wiring::cab_ids(s, &c.walls)
-    } else {
-        vec![]
-    };
+    pm.fill(rgb("#050608"));
+    let flag = |k: &str| s.get(k).and_then(|v| v.as_bool()).unwrap_or(false);
+    let plan = if flag("showData") && wiring::proc_on(s) { wiring::port_plan(s, &c.walls) } else { vec![] };
+    let ppl = if flag("showPow") && power::pd_on(s) { Some(power::power_plan(s, &c.walls, cc)) } else { None };
+    let cids = if c.walls.iter().any(|w| w.get("pat").and_then(|v| v.as_str()) == Some("cabinet IDs")) { wiring::cab_ids(s, &c.walls) } else { vec![] };
+    let multi = c.walls.len() > 1;
     for (i, w) in c.walls.iter().enumerate() {
         let ctx = Ctx { s, cids: cids.get(i).map(|v| v.as_slice()).unwrap_or(&[]) };
-        wall(&mut pm, &ctx, w);
+        let pc = pieces(&W::of(w));
+        let Some(mask) = wall_mask(&pc) else { continue };
+        wall(&mut pm, &ctx, w, &mask);
+        overlay::borders_labels(&mut pm, s, w, &pc, i, multi, &mask, img::scrolls(w));
+        overlay::paths(&mut pm, s, w, &pc, plan.get(i).map(|v| v.as_slice()).unwrap_or(&[]), ppl.as_ref(), i, cc);
     }
     pm
 }
@@ -66,17 +73,9 @@ pub fn fill_rect(pm: &mut Pixmap, x: f64, y: f64, w: f64, h: f64, c: Color, t: T
     }
 }
 
-/// one wall's test pattern, clipped to the wall's tiles
-fn wall(pm: &mut Pixmap, ctx: &Ctx, m: &Map<String, Value>) {
-    let w = W::of(m);
-    let p = pieces(&w);
-    let (ox, oy) = (num(m, "ox"), num(m, "oy"));
-    let (ww, wh) = (p.bw as f64, p.bh as f64);
-    // draw the pattern into its own picture, then copy it onto the canvas through a mask of the wall's tiles
-    let Some(mut q) = Pixmap::new(p.bw.max(1) as u32, p.bh.max(1) as u32) else { return };
-    let pat = m.get("pat").and_then(|v| v.as_str()).unwrap_or("tileshade");
-    img::pat(&mut q, ctx, m, pat, ww, wh, 0.0);
-    let mut mask = tiny_skia::Mask::new(q.width(), q.height()).unwrap();
+/// the wall's tiles as a mask in wall pixels (the pattern shows only on real tiles)
+fn wall_mask(p: &tilesmith_core::eng::Pieces) -> Option<tiny_skia::Mask> {
+    let mut mask = tiny_skia::Mask::new(p.bw.max(1) as u32, p.bh.max(1) as u32)?;
     let mut pb = PathBuilder::new();
     for t in &p.list {
         if let Some(r) = Rect::from_xywh(t.x as f32, t.y as f32, t.w as f32, t.h as f32) {
@@ -86,7 +85,18 @@ fn wall(pm: &mut Pixmap, ctx: &Ctx, m: &Map<String, Value>) {
     if let Some(path) = pb.finish() {
         mask.fill_path(&path, FillRule::Winding, false, Transform::identity());
     }
-    q.apply_mask(&mask);
+    Some(mask)
+}
+
+/// one wall's test pattern, clipped to the wall's tiles
+fn wall(pm: &mut Pixmap, ctx: &Ctx, m: &Map<String, Value>, mask: &tiny_skia::Mask) {
+    let (ox, oy) = (num(m, "ox"), num(m, "oy"));
+    let (ww, wh) = (mask.width() as f64, mask.height() as f64);
+    // draw the pattern into its own picture, then copy it onto the canvas through a mask of the wall's tiles
+    let Some(mut q) = Pixmap::new(mask.width(), mask.height()) else { return };
+    let pat = m.get("pat").and_then(|v| v.as_str()).unwrap_or("tileshade");
+    img::pat(&mut q, ctx, m, pat, ww, wh, 0.0);
+    q.apply_mask(mask);
     pm.draw_pixmap(ox as i32, oy as i32, q.as_ref(), &tiny_skia::PixmapPaint::default(), Transform::identity(), None);
 }
 
@@ -235,16 +245,45 @@ fn tileshade_at(c: &mut Pixmap, m: &Map<String, Value>, clean: bool, cyc: bool, 
     }
     let name = m.get("name").and_then(|v| v.as_str()).unwrap_or("LED Wall");
     if !clean {
-        // shadeBoxes: wall name (light box) and W x H (dark box)
-        let f = 12f64.max((h / 22.0).min(w / 30.0));
-        let boxes = [(name.to_string(), h / 2.0 - f * 0.65, Color::from_rgba8(235, 240, 240, 235), Color::from_rgba8(17, 17, 17, 255)), (format!("W {} X H {}", w as i64, h as i64), h / 2.0 + f * 0.6, Color::from_rgba8(17, 17, 17, 255), Color::WHITE)];
-        for (t, y, bg, fg) in boxes {
-            let tw_ = text::width(&t, f) + f * 0.5;
-            fill_rect(c, w / 2.0 - tw_ / 2.0, y - f * 0.6, tw_, f * 1.2, bg, id);
-            text::draw(c, &t, w / 2.0, y, f, fg, text::Align::Center);
+        for b in shade_boxes(m, w, h) {
+            fill_rect(c, b.x, b.y, b.w, b.h, b.bg, id);
+            text::draw(c, &b.t, b.x + b.w / 2.0, b.y + b.h / 2.0, b.fs, b.fg, text::Align::Center);
         }
     }
     footer(c, m, name, w, h);
+}
+
+/// a text box of the tile-shade pattern, in wall pixels
+pub struct TBox {
+    pub t: String,
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
+    pub bg: Color,
+    pub fg: Color,
+    pub fs: f64,
+}
+
+/// shadeBoxes(): the two labels in the middle of the tile-shade pattern (wall name, and W x H), so other text can avoid them
+pub fn shade_boxes(m: &Map<String, Value>, w: f64, h: f64) -> Vec<TBox> {
+    let name = m.get("name").and_then(|v| v.as_str()).unwrap_or("LED Wall");
+    let f = 12f64.max((h / 22.0).min(w / 30.0));
+    [(name.to_string(), h / 2.0 - f * 0.65, Color::from_rgba8(235, 240, 240, 235), Color::from_rgba8(17, 17, 17, 255)), (format!("W {} X H {}", w as i64, h as i64), h / 2.0 + f * 0.6, Color::from_rgba8(17, 17, 17, 255), Color::WHITE)]
+        .into_iter()
+        .map(|(t, y, bg, fg)| {
+            let tw_ = text::width(&t, f) + f * 0.5;
+            TBox { t, x: w / 2.0 - tw_ / 2.0, y: y - f * 0.6, w: tw_, h: f * 1.2, bg, fg, fs: f }
+        })
+        .collect()
+}
+
+/// footer size: grows with the wall but never taller than about a tenth of a tile (footFs, footPad)
+pub fn foot_fs(m: &Map<String, Value>, h: f64) -> f64 {
+    10f64.max((h / 50.0).min(num(m, "th") * 0.1))
+}
+pub fn foot_pad(m: &Map<String, Value>, h: f64) -> f64 {
+    2f64.max((h / 300.0).min(num(m, "th") * 0.02))
 }
 
 const TCYC: [&str; 3] = ["#ff0000", "#00ff00", "#0000ff"];
@@ -290,7 +329,7 @@ fn hsl(h: f64) -> Color {
 }
 
 /// shadeFooter: wall name, position, columns x rows, tile count, resolution and aspect ratio, shrunk to fit the wall
-fn footer(c: &mut Pixmap, m: &Map<String, Value>, name: &str, w: f64, h: f64) {
+pub(crate) fn footer(c: &mut Pixmap, m: &Map<String, Value>, name: &str, w: f64, h: f64) {
     let wl = W::of(m);
     let pc = pieces(&wl);
     let n = pc.list.len();

@@ -483,3 +483,35 @@ impl Plan {
 pub fn c_ll(d: &Pdt, v: f64) -> bool {
     !d.one && ((v == 208.0 && d.ph == 3) || (v == 240.0 && d.ph == 2))
 }
+
+/// dsRunPhase(): the phase(s) circuit k is on at its distro, from the patch (S.pcab "canvas:cable" -> {d, o, r}), as
+/// indexes into PHN; None when the cable is not patched or the distro is single phase
+pub fn ds_run_phase(s: &Map<String, Value>, plan: &Plan, cc: usize, k: i64) -> Option<Vec<usize>> {
+    if !pd_on(s) {
+        return None;
+    }
+    let p = s.get("pcab")?.get(format!("{cc}:{}", plan.c_cab(k)))?.as_object()?;
+    let id = p.get("d")?.as_str().filter(|d| !d.is_empty())?;
+    let d = s.get("dists")?.as_array()?.iter().filter_map(|d| d.as_object()).find(|d| d.get("id").and_then(|v| v.as_str()) == Some(id))?;
+    let sys = tables().get("PSYS").get(sn(d, "sys"))?.as_object()?;
+    let n = nf(sys, "ph") as usize;
+    if n <= 1 {
+        return None;
+    }
+    let leg = plan.c_leg_i(k);
+    let kind = plan.seg_k(k).kind;
+    let map = match sn(d, "map") {
+        "" => "ABCABC",
+        m => m,
+    };
+    let b = match kind {
+        "soca" => map.chars().nth(leg % 6).and_then(|c| PHN.iter().position(|p| p.starts_with(c))).unwrap_or(0),
+        "edison" => 0,
+        _ => leg,
+    };
+    let r = nf(p, "r") as usize;
+    let ph = (b + r) % n;
+    let ll = nf(sys, "ll");
+    let line_to_line = ll > 0.0 && (nf(d, "cv") - ll).abs() / ll < 0.06;
+    Some(if line_to_line { vec![ph, (ph + 1) % n] } else { vec![ph] })
+}

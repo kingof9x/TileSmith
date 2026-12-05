@@ -44,7 +44,7 @@ pub fn is_img(p: &str) -> bool {
     p == "SMPTEbars" || p == "custom" || builtin(p).is_some()
 }
 
-fn scrolls(m: &Map<String, Value>) -> bool {
+pub(crate) fn scrolls(m: &Map<String, Value>) -> bool {
     n(m, "pspd") > 0.0 && scrv(s(m, "pdir")).is_some()
 }
 

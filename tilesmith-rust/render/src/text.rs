@@ -77,9 +77,23 @@ pub fn draw(pm: &mut Pixmap, t: &str, x: f64, y: f64, px: f64, col: Color, al: A
 /// draws `t` in typeface `fc`, optionally only inside the rectangle `clip` (x, y, w, h)
 #[allow(clippy::too_many_arguments)]
 pub fn draw_in(pm: &mut Pixmap, fc: Face, t: &str, x: f64, y: f64, px: f64, col: Color, al: Align, clip: Option<(f64, f64, f64, f64)>) {
+    draw_max(pm, fc, t, x, y, px, col, al, clip, None)
+}
+
+/// fillText with a maxWidth: text wider than `max_w` is squeezed sideways to fit, like the canvas does
+#[allow(clippy::too_many_arguments)]
+pub fn draw_max(pm: &mut Pixmap, fc: Face, t: &str, x: f64, y: f64, px: f64, col: Color, al: Align, clip: Option<(f64, f64, f64, f64)>, max_w: Option<f64>) {
     let fr = face(fc);
-    let f = fr.as_scaled(scale_of(fr, px));
-    let x0 = if al == Align::Center { x - width_in(fc, t, px) / 2.0 } else { x };
+    let full = width_in(fc, t, px);
+    let sx = match max_w {
+        Some(m) if m > 0.0 && full > m => m / full,
+        Some(m) if m <= 0.0 => return,
+        _ => 1.0,
+    };
+    let mut sc = scale_of(fr, px);
+    sc.x *= sx as f32;
+    let f = fr.as_scaled(sc);
+    let x0 = if al == Align::Center { x - full * sx / 2.0 } else { x };
     // 'middle' in Chromium is half the font's x-height above the baseline: for Liberation Sans 0.27578 of the font
     // size (measured with measureText().alphabeticBaseline), in steps of 1/64 px like Chromium
     let base = y + (px * 0.27578 * 64.0).round() / 64.0;

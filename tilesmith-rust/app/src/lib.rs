@@ -110,7 +110,7 @@ fn show(ui: &AppWindow, a: &App) {
     s.set_ch(c.ch as i32);
     s.set_canvas_name(c.name.clone().into());
     s.set_wall_name(w.get("name").and_then(|v| v.as_str()).unwrap_or("").into());
-    let pm = tilesmith_render::render(c, &a.p.s);
+    let pm = tilesmith_render::render(c, &a.p.s, a.p.ac);
     let buf = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(pm.data(), pm.width(), pm.height());
     s.set_canvas(slint::Image::from_rgba8_premultiplied(buf));
     s.set_data(Rc::new(slint::VecModel::from(data(&a.p))).into());
