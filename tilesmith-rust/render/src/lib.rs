@@ -6,17 +6,30 @@ use tilesmith_core::eng::{pieces, W};
 use tilesmith_core::project::Canvas;
 use tiny_skia::{Color, FillRule, Paint, PathBuilder, Pixmap, Rect, Stroke, Transform};
 
+mod cid;
 mod img;
 pub mod text;
 pub use img::pat;
+
+/// what a wall's pattern needs from outside the wall: the global settings and the wall's cabinet IDs
+pub struct Ctx<'a> {
+    pub s: &'a Map<String, Value>,
+    pub cids: &'a [tilesmith_core::wiring::Cab],
+}
 pub use tiny_skia;
 
-/// an RGBA picture of the whole canvas
-pub fn render(c: &Canvas) -> Pixmap {
+/// an RGBA picture of the whole canvas; `s` is the project's global settings
+pub fn render(c: &Canvas, s: &Map<String, Value>) -> Pixmap {
     let mut pm = Pixmap::new(c.cw.max(1) as u32, c.ch.max(1) as u32).expect("canvas size");
     pm.fill(Color::BLACK);
-    for w in &c.walls {
-        wall(&mut pm, w);
+    let cids = if c.walls.iter().any(|w| w.get("pat").and_then(|v| v.as_str()) == Some("cabinet IDs")) {
+        tilesmith_core::wiring::cab_ids(s, &c.walls)
+    } else {
+        vec![]
+    };
+    for (i, w) in c.walls.iter().enumerate() {
+        let ctx = Ctx { s, cids: cids.get(i).map(|v| v.as_slice()).unwrap_or(&[]) };
+        wall(&mut pm, &ctx, w);
     }
     pm
 }
@@ -54,7 +67,7 @@ pub fn fill_rect(pm: &mut Pixmap, x: f64, y: f64, w: f64, h: f64, c: Color, t: T
 }
 
 /// one wall's test pattern, clipped to the wall's tiles
-fn wall(pm: &mut Pixmap, m: &Map<String, Value>) {
+fn wall(pm: &mut Pixmap, ctx: &Ctx, m: &Map<String, Value>) {
     let w = W::of(m);
     let p = pieces(&w);
     let (ox, oy) = (num(m, "ox"), num(m, "oy"));
@@ -62,7 +75,7 @@ fn wall(pm: &mut Pixmap, m: &Map<String, Value>) {
     // draw the pattern into its own picture, then copy it onto the canvas through a mask of the wall's tiles
     let Some(mut q) = Pixmap::new(p.bw.max(1) as u32, p.bh.max(1) as u32) else { return };
     let pat = m.get("pat").and_then(|v| v.as_str()).unwrap_or("tileshade");
-    img::pat(&mut q, m, pat, ww, wh, 0.0);
+    img::pat(&mut q, ctx, m, pat, ww, wh, 0.0);
     let mut mask = tiny_skia::Mask::new(q.width(), q.height()).unwrap();
     let mut pb = PathBuilder::new();
     for t in &p.list {

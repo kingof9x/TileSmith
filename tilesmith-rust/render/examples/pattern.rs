@@ -19,7 +19,15 @@ fn main() {
         }
         let p = pieces(&W::of(&m));
         let mut pm = tiny_skia::Pixmap::new(p.bw as u32, p.bh as u32).unwrap();
-        tilesmith_render::pat(&mut pm, &m, &pat, p.bw as f64, p.bh as f64, 0.0);
+        let mut s = tilesmith_core::Project::default().s;
+        // SET='{"proc":"...","ppx":500000}' changes the global settings, like tools/golden.js
+        if let Some(x) = std::env::var("SET").ok().and_then(|v| serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(&v).ok()) {
+            s.extend(x);
+        }
+        let walls = vec![m.clone()];
+        let cids = tilesmith_core::wiring::cab_ids(&s, &walls);
+        let ctx = tilesmith_render::Ctx { s: &s, cids: &cids[0] };
+        tilesmith_render::pat(&mut pm, &ctx, &m, &pat, p.bw as f64, p.bh as f64, 0.0);
         let name: String = pat.chars().map(|c| if c.is_ascii_alphanumeric() || c == '.' || c == '-' { c } else { '_' }).collect();
         pm.save_png(out.join(format!("{name}.png"))).unwrap();
     }

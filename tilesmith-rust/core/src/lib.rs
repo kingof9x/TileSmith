@@ -4,6 +4,7 @@
 pub mod catalog;
 pub mod eng;
 pub mod project;
+pub mod wiring;
 
 pub use catalog::{tables, Tables};
 pub use project::{Canvas, Project};

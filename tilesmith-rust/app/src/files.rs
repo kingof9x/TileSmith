@@ -75,7 +75,7 @@ pub fn save(p: &Project) -> Option<Result<String, String>> {
 pub fn export_png(p: &Project) -> Option<Result<String, String>> {
     let c = p.canvas();
     let f = rfd::FileDialog::new().add_filter("PNG picture", &["png"]).set_file_name(format!("TileSmith-{}x{}-{}.png", c.cw, c.ch, &stamp()[..8])).save_file()?;
-    let pm = tilesmith_render::render(c);
+    let pm = tilesmith_render::render(c, &p.s);
     Some(pm.save_png(&f).map(|_| format!("Saved {}", f.display())).map_err(|e| format!("Could not save the picture: {e}")))
 }
 

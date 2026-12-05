@@ -188,6 +188,11 @@ pub struct Piece {
     /// grid cell
     pub c: i64,
     pub r: i64,
+    /// on a half-tile layout: place [u, v] and size [a, b] in half-tile units (a plain grid: the cell, 1 x 1)
+    pub u: i64,
+    pub v: i64,
+    pub a: i64,
+    pub b2: i64,
     pub half: bool,
     pub rot: bool,
     pub side: &'static str,
@@ -214,6 +219,19 @@ pub struct Pieces {
     pub nh: usize,
     /// removed cells of a plain grid
     pub ng: usize,
+    /// list index by tile key: "c,r" on a plain grid, "u,v" on a half-tile layout (also the wiring entry, see `El`)
+    pub by: HashMap<(i64, i64), usize>,
+    /// half-tile layouts: list index of the tile covering each unit (v * uc + u)
+    pub um: HashMap<i64, usize>,
+    /// list indexes in build order
+    pub seq: Vec<usize>,
+}
+
+impl Pieces {
+    /// pieceOf(): the tile of a wiring entry
+    pub fn of(&self, e: (i64, i64)) -> Option<&Piece> {
+        self.by.get(&e).map(|&i| &self.list[i])
+    }
 }
 
 /// pieces(): the wall as a list of physical tiles
@@ -244,7 +262,7 @@ pub fn pieces(w: &W) -> Pieces {
                 (w.kg, w.wmax, w.wmm * w.hmm / 1e6, if rot { (w.hmm, w.wmm) } else { (w.wmm, w.hmm) })
             };
             o.push(ord.get(&(r * w.cols + c)).copied().unwrap_or(0) * 4 + (v - r * g.uy) * 2 + (u - c * g.ux));
-            list.push(Piece { key: format!("{u},{v}"), x: u * g.uw, y: v * g.uh, w: a * g.uw, h: b * g.uh, c, r, half, rot, side, id: 0, b: 0, kg, watts, m2, mm });
+            list.push(Piece { key: format!("{u},{v}"), x: u * g.uw, y: v * g.uh, w: a * g.uw, h: b * g.uh, c, r, u, v, a, b2: b, half, rot, side, id: 0, b: 0, kg, watts, m2, mm });
         }
         // tile numbers run top to bottom, then left to right
         let mut idx: Vec<usize> = (0..list.len()).collect();
@@ -261,15 +279,26 @@ pub fn pieces(w: &W) -> Pieces {
                     continue;
                 }
                 o.push(ord.get(&i).copied().unwrap_or(0) * 4);
-                list.push(Piece { key: format!("{c},{r}"), x: c * w.tw, y: r * w.th, w: w.tw, h: w.th, c, r, half: false, rot: false, side: "", id: (i + 1) as usize, b: 0, kg: w.kg, watts: w.wmax, m2: w.wmm * w.hmm / 1e6, mm: (w.wmm, w.hmm) });
+                list.push(Piece { key: format!("{c},{r}"), x: c * w.tw, y: r * w.th, w: w.tw, h: w.th, c, r, u: c, v: r, a: 1, b2: 1, half: false, rot: false, side: "", id: (i + 1) as usize, b: 0, kg: w.kg, watts: w.wmax, m2: w.wmm * w.hmm / 1e6, mm: (w.wmm, w.hmm) });
             }
         }
     }
     // build order (a stable sort, like Array.prototype.sort)
     let mut seq: Vec<usize> = (0..list.len()).collect();
     seq.sort_by_key(|&i| o[i]);
-    for (k, i) in seq.into_iter().enumerate() {
+    for (k, &i) in seq.iter().enumerate() {
         list[i].b = k;
+    }
+    let by = list.iter().enumerate().map(|(i, p)| ((p.u, p.v), i)).collect();
+    let mut um = HashMap::new();
+    if let (true, Some(g)) = (lay, &g) {
+        for (k, p) in list.iter().enumerate() {
+            for i in 0..p.a {
+                for j in 0..p.b2 {
+                    um.insert((p.v + j) * g.uc + p.u + i, k);
+                }
+            }
+        }
     }
     let (mut x0, mut y0, mut bw, mut bh) = (0, 0, w.cols * w.tw, w.rows * w.th);
     if lay && !list.is_empty() {
@@ -284,7 +313,7 @@ pub fn pieces(w: &W) -> Pieces {
     }
     let nh = list.iter().filter(|p| p.half).count();
     let ng = if lay { 0 } else { gone_set(w).len() };
-    Pieces { list, lay, g, x0, y0, bw, bh, nh, ng }
+    Pieces { list, lay, g, x0, y0, bw, bh, nh, ng, by, um, seq }
 }
 
 /// wst(): a wall's totals

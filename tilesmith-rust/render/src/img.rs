@@ -2,7 +2,7 @@
 //! built-in test cards and the user's own picture) with their image fit and centre box, and scrolling for every
 //! pattern.
 use crate::text::{self, Align, Face};
-use crate::{fill_rect, pattern_at, rgb};
+use crate::{fill_rect, pattern_at, rgb, Ctx};
 use serde_json::{Map, Value};
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
@@ -56,7 +56,10 @@ fn scroll_off(m: &Map<String, Value>, w: f64, h: f64, t: f64) -> (f64, f64) {
 }
 
 /// pat(): a wall's test pattern of w x h pixels at time t, with image fit and scrolling
-pub fn pat(c: &mut Pixmap, m: &Map<String, Value>, p: &str, w: f64, h: f64, t: f64) {
+pub fn pat(c: &mut Pixmap, ctx: &Ctx, m: &Map<String, Value>, p: &str, w: f64, h: f64, t: f64) {
+    if p == "cabinet IDs" {
+        return crate::cid::cid_pat(c, ctx, m, w, h);
+    }
     if is_img(p) {
         return draw_img_pat(c, m, p, w, h, t);
     }
