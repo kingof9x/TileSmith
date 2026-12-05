@@ -3,6 +3,7 @@
 //! web app, so projects (.tilesmith) open and save the same way in both apps.
 pub mod catalog;
 pub mod eng;
+pub mod power;
 pub mod project;
 pub mod wiring;
 
