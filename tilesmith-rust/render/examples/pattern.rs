@@ -13,9 +13,13 @@ fn main() {
         let mut m = wall_default();
         m.insert("pat".into(), json!(pat));
         m.insert("shadeC".into(), json!("#3f8080"));
+        // WALL='{"pfit":"Fit inside wall"}' changes the wall's settings, like tools/golden.js
+        if let Some(x) = std::env::var("WALL").ok().and_then(|s| serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(&s).ok()) {
+            m.extend(x);
+        }
         let p = pieces(&W::of(&m));
         let mut pm = tiny_skia::Pixmap::new(p.bw as u32, p.bh as u32).unwrap();
-        tilesmith_render::pattern(&mut pm, &m, &pat, p.bw as f64, p.bh as f64);
+        tilesmith_render::pat(&mut pm, &m, &pat, p.bw as f64, p.bh as f64, 0.0);
         let name: String = pat.chars().map(|c| if c.is_ascii_alphanumeric() || c == '.' || c == '-' { c } else { '_' }).collect();
         pm.save_png(out.join(format!("{name}.png"))).unwrap();
     }

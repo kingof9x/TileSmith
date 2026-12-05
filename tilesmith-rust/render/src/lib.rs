@@ -1,14 +1,14 @@
 //! Draws a canvas (the output raster) at full LED resolution: background, each wall's test pattern, overlays.
 //! Ported from render() and patRaw() in index.html. Patterns are drawn by the same rules as today's app; text uses
 //! Liberation Sans, which has the same letter widths as Arial (the "sans-serif" of today's app on Windows).
-use ab_glyph::{Font, FontRef, PxScale, ScaleFont};
 use serde_json::{Map, Value};
-use std::sync::OnceLock;
 use tilesmith_core::eng::{pieces, W};
 use tilesmith_core::project::Canvas;
 use tiny_skia::{Color, FillRule, Paint, PathBuilder, Pixmap, Rect, Stroke, Transform};
 
+mod img;
 pub mod text;
+pub use img::pat;
 pub use tiny_skia;
 
 /// an RGBA picture of the whole canvas
@@ -62,7 +62,7 @@ fn wall(pm: &mut Pixmap, m: &Map<String, Value>) {
     // draw the pattern into its own picture, then copy it onto the canvas through a mask of the wall's tiles
     let Some(mut q) = Pixmap::new(p.bw.max(1) as u32, p.bh.max(1) as u32) else { return };
     let pat = m.get("pat").and_then(|v| v.as_str()).unwrap_or("tileshade");
-    pattern(&mut q, m, pat, ww, wh);
+    img::pat(&mut q, m, pat, ww, wh, 0.0);
     let mut mask = tiny_skia::Mask::new(q.width(), q.height()).unwrap();
     let mut pb = PathBuilder::new();
     for t in &p.list {
@@ -306,20 +306,4 @@ fn footer(c: &mut Pixmap, m: &Map<String, Value>, name: &str, w: f64, h: f64) {
     let y = h - fs * 0.6 - pad;
     fill_rect(c, w / 2.0 - tw_ / 2.0, y - fs * 0.6, tw_, fs * 1.2, Color::from_rgba8(235, 240, 240, 235), Transform::identity());
     text::draw(c, &ft, w / 2.0, y, fs, Color::from_rgba8(17, 17, 17, 255), text::Align::Center);
-}
-
-pub(crate) fn font() -> &'static FontRef<'static> {
-    static F: OnceLock<FontRef<'static>> = OnceLock::new();
-    F.get_or_init(|| FontRef::try_from_slice(include_bytes!("../../fonts/LiberationSans-Regular.ttf")).unwrap())
-}
-
-pub(crate) fn scale(px: f64) -> PxScale {
-    let f = font();
-    let upm = f.units_per_em().unwrap_or(2048.0);
-    PxScale::from((px * f.height_unscaled() as f64 / upm as f64) as f32)
-}
-
-#[allow(dead_code)]
-fn ascent(px: f64) -> f64 {
-    font().as_scaled(scale(px)).ascent() as f64
 }
