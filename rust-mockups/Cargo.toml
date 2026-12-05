@@ -1,0 +1,6 @@
+[workspace]
+members = ["slint-mock", "egui-mock"]
+resolver = "2"
+
+[profile.release]
+opt-level = 3

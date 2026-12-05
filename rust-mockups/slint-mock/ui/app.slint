@@ -1,0 +1,291 @@
+// TileSmith interface mock-up in Slint: the same screen as the egui mock-up, for comparing the two toolkits.
+// Not part of the app. Wide windows show three columns like today; under 900 px it stacks like the phone layout.
+import { ComboBox, SpinBox, CheckBox, Slider, ScrollView } from "std-widgets.slint";
+import "../../fonts/JetBrainsMono-Regular.ttf";
+import "../../fonts/JetBrainsMono-Bold.ttf";
+
+global C {
+    out property <color> bg: #f1f3f5;
+    out property <color> pn: #ffffff;
+    out property <color> ln: #cfd5db;
+    out property <color> tx: #16202a;
+    out property <color> mu: #5d6b78;
+    out property <color> ac: #0b8aa6;
+    out property <color> am: #c47a00;
+}
+
+global F {
+// 884736 -> "884,736"
+public pure function sep(n: int) -> string {
+    if n >= 1000000 { return floor(n / 1000000) + "," + F.pad3(floor(mod(n, 1000000) / 1000)) + "," + F.pad3(mod(n, 1000)); }
+    if n >= 1000 { return floor(n / 1000) + "," + F.pad3(mod(n, 1000)); }
+    return n;
+}
+public pure function pad3(n: int) -> string {
+    return (n < 10 ? "00" : n < 100 ? "0" : "") + n;
+}
+
+}
+
+export struct Tile { name: string, px: int, mm: float, kg: float, w: float }
+
+export global S {
+    in-out property <[Tile]> tiles: [
+        { name: "Unilumin UpadIV 2.6", px: 192, mm: 500, kg: 6.3, w: 120 },
+        { name: "ROE Black Pearl BP2v2", px: 176, mm: 500, kg: 9.35, w: 190 },
+        { name: "Absen PL2.5 Pro", px: 200, mm: 500, kg: 7.5, w: 150 },
+    ];
+    in-out property <int> tile: 0;
+    in-out property <int> cols: 6;
+    in-out property <int> rows: 4;
+    in-out property <bool> labels: true;
+    in-out property <bool> data: true;
+    in-out property <bool> power: false;
+    in-out property <float> zoom: 0.46;
+    in-out property <int> pattern: 0;
+    out property <Tile> t: tiles[tile];
+    out property <int> n: cols * rows;
+}
+
+component Btn inherits Rectangle {
+    in property <string> text;
+    in property <bool> on: false;
+    in property <bool> enabled: true;
+    callback clicked;
+    height: 31px;
+    min-width: lbl.preferred-width + 18px;
+    border-radius: 4px;
+    border-width: on ? 1.5px : 1px;
+    border-color: on ? C.ac : ta.has-hover && enabled ? C.ac : C.ln;
+    background: on || (ta.has-hover && enabled) ? #eaf5f8 : #f6f7f8;
+    animate background, border-color { duration: 120ms; }
+    lbl := Text {
+        text: root.text;
+        color: !enabled ? #a8b0b8 : on ? C.ac : C.tx;
+        font-size: 13px;
+    }
+    ta := TouchArea { enabled: root.enabled; clicked => { root.clicked(); } }
+}
+
+component Section inherits VerticalLayout {
+    in property <string> title;
+    in-out property <bool> open: true;
+    spacing: 8px;
+    Rectangle {
+        height: 30px;
+        HorizontalLayout {
+            spacing: 8px;
+            Text { text: open ? "▾" : "▸"; color: C.ac; vertical-alignment: center; }
+            Text { text: title; color: C.ac; font-weight: 700; font-size: 13px; vertical-alignment: center; horizontal-stretch: 1; }
+        }
+        TouchArea { clicked => { open = !open; } }
+    }
+    // a closed section folds to zero height, with a short slide
+    Rectangle {
+        height: open ? body.preferred-height : 0;
+        clip: true;
+        animate height { duration: 150ms; easing: ease-out; }
+        body := VerticalLayout {
+            y: 0;
+            height: self.preferred-height;
+            spacing: root.spacing;
+            @children
+        }
+    }
+    Rectangle { height: 1px; background: C.ln; }
+}
+
+component KV inherits Rectangle {
+    in property <string> k;
+    in property <string> v;
+    height: 27px;
+    HorizontalLayout {
+        Text { text: k; color: C.tx; font-size: 13px; vertical-alignment: center; horizontal-stretch: 1; }
+        Text { text: v; color: C.tx; font-size: 13px; vertical-alignment: center; }
+    }
+    Rectangle { y: parent.height - 1px; height: 1px; background: #eceff2; }
+}
+
+component Head inherits VerticalLayout {
+    spacing: 4px;
+    HorizontalLayout {
+        spacing: 8px;
+        alignment: start;
+        Text { text: "TileSmith"; font-size: 20px; font-weight: 700; color: C.tx; }
+        Text { text: "slint mock-up"; font-size: 11px; color: C.am; vertical-alignment: center; }
+    }
+    Text { text: "LED Wall Pixel Map & Test Pattern Generator"; color: C.mu; font-size: 13px; wrap: word-wrap; }
+}
+
+component Left inherits VerticalLayout {
+    spacing: 6px;
+    Section {
+        title: "Canvases";
+        HorizontalLayout {
+            spacing: 8px; alignment: start;
+            Text { text: "▸ Canvas 1"; font-weight: 700; color: C.tx; font-size: 13px; }
+            Text { text: "1920×1080"; color: C.mu; font-size: 13px; }
+        }
+        FlexboxLayout { spacing: 6px; Btn { text: "Add canvas"; } Btn { text: "Remove selected canvas"; enabled: false; } }
+    }
+    Section {
+        title: "Engineering";
+        Text { text: "Tile model"; color: C.mu; font-size: 13px; }
+        ComboBox {
+            model: [S.tiles[0].name, S.tiles[1].name, S.tiles[2].name];
+            current-index <=> S.tile;
+        }
+        HorizontalLayout { spacing: 12px; Text { text: "Columns"; color: C.mu; width: 70px; vertical-alignment: center; } SpinBox { value <=> S.cols; minimum: 1; maximum: 40; } }
+        HorizontalLayout { spacing: 12px; Text { text: "Rows"; color: C.mu; width: 70px; vertical-alignment: center; } SpinBox { value <=> S.rows; minimum: 1; maximum: 30; } }
+        CheckBox { text: "Show tile labels"; checked <=> S.labels; }
+    }
+    Section { title: "Animation Options"; open: false; }
+    Section { title: "Output options"; open: false; }
+}
+
+component Toolbar inherits FlexboxLayout {
+    spacing: 6px;
+    padding: 6px;
+    for b in ["New Project", "Save", "Open", "Undo ▾", "Show entire canvas", "Center canvas"]: Btn { text: b; }
+    Btn { text: "Data"; on: S.data; clicked => { S.data = !S.data; } }
+    Btn { text: "Power"; on: S.power; clicked => { S.power = !S.power; } }
+    Btn { text: "Next pattern"; clicked => { S.pattern = mod(S.pattern + 1, 3); } }
+    for b in ["Start NDI®", "Export PNG", "Export PDF", "Start LED Build"]: Btn { text: b; }
+    HorizontalLayout {
+        spacing: 8px;
+        Text { text: "Zoom"; color: C.mu; font-size: 11px; vertical-alignment: center; }
+        Slider { width: 120px; minimum: 0.1; maximum: 1; value <=> S.zoom; }
+        Text { text: round(S.zoom * 100) + "% · still"; color: C.mu; font-size: 13px; vertical-alignment: center; }
+    }
+}
+
+component Wall inherits Rectangle {
+    background: #e9ecef;
+    clip: true;
+    property <float> s: min(self.width / 1920px, self.height / 1080px) * (0.55 + S.zoom * 0.45);
+    property <length> tp: S.t.px * s * 1px;
+    property <[color]> dark: [#3f7f80, #8a3f80, #445a8f];
+    property <[color]> light: [#9ec6c6, #d4a6cf, #a9b8dc];
+    cv := Rectangle {
+        width: 1920px * s;
+        height: 1080px * s;
+        background: #050608;
+        border-width: 1.5px;
+        border-color: #2ed3e6;
+        drop-shadow-blur: 14px;
+        drop-shadow-color: #00000030;
+        drop-shadow-offset-y: 6px;
+        clip: true;
+        for i in S.n: Rectangle {
+            property <int> c: mod(i, S.cols);
+            property <int> r: floor(i / S.cols);
+            x: c * tp;
+            y: r * tp;
+            width: tp;
+            height: tp;
+            background: mod(c + r, 2) == 0 ? dark[S.pattern] : light[S.pattern];
+            border-width: 1px;
+            border-color: #2ed3e6;
+            property <length> fs: clamp(tp * 0.11, 6px, 13px);
+            if S.labels && tp > 40px: Text {
+                y: tp * 0.3 - self.height / 2;
+                text: "T" + (i < 9 ? "0" : "") + (i + 1) + " [C" + (c + 1) + ":R" + (r + 1) + "]";
+                color: white; font-size: fs;
+            }
+            if S.labels && S.data && tp > 40px: Text {
+                x: 5px; y: tp * 0.8 - self.height / 2;
+                text: "↑" + (S.rows - r) + " →" + (c + 1);
+                color: white; font-size: fs;
+            }
+            if S.labels && S.power && tp > 40px: Text {
+                x: tp - self.width - 5px; y: tp * 0.8 - self.height / 2;
+                text: "⚡A"; color: #ffdc5a; font-size: fs;
+            }
+        }
+        Rectangle {
+            x: min(S.cols * tp, cv.width) / 2 - self.width / 2;
+            y: min(S.rows * tp, cv.height) / 2 - self.height / 2;
+            width: wl.preferred-width + 12px; height: wl.preferred-height + 6px;
+            background: black; border-radius: 2px;
+            wl := Text { text: "W " + S.cols * S.t.px + " × H " + S.rows * S.t.px; color: white; font-size: 14px; }
+        }
+    }
+}
+
+component Data inherits VerticalLayout {
+    property <float> wm: S.cols * S.t.mm / 1000;
+    property <float> hm: S.rows * S.t.mm / 1000;
+    property <int> lp: S.cols * S.t.px * S.rows * S.t.px;
+    spacing: 4px;
+    Text { text: "Engineering data"; font-size: 19px; font-weight: 700; color: C.tx; }
+    Rectangle { height: 1px; background: C.ln; }
+    Section {
+        title: "Entire canvas"; spacing: 0;
+        KV { k: "Canvas"; v: "1920 × 1080"; }
+        KV { k: "Aspect"; v: "16:9 (1.78)"; }
+        KV { k: "LED walls"; v: "1"; }
+        KV { k: "Tiles"; v: S.n; }
+        KV { k: "LED pixels"; v: F.sep(lp) + " (" + (lp / 1000000).to-fixed(2) + " MP)"; }
+        KV { k: "Area"; v: (wm * hm).to-fixed(2) + " m²"; }
+        KV { k: "Weight"; v: (S.n * S.t.kg).to-fixed(1) + " kg / " + round(S.n * S.t.kg * 2.2046) + " lbs"; }
+        KV { k: "Peak power"; v: (S.n * S.t.w / 1000).to-fixed(2) + " kW"; }
+        KV { k: "Typical (40%)"; v: (S.n * S.t.w * 0.4 / 1000).to-fixed(2) + " kW"; }
+    }
+    Section {
+        title: "LED Tiles"; spacing: 0;
+        Text { text: S.t.name; color: C.ac; font-weight: 700; font-size: 13px; }
+        KV { k: "Pixels"; v: S.t.px + " × " + S.t.px; }
+        KV { k: "Size"; v: S.t.mm + " × " + S.t.mm + " mm"; }
+        KV { k: "Pixel pitch"; v: (S.t.mm / S.t.px).to-fixed(1) + " mm"; }
+        KV { k: "Weight"; v: S.t.kg + " kg"; }
+        KV { k: "Max power"; v: S.t.w + " W"; }
+    }
+    Section {
+        title: "LED Wall"; spacing: 0;
+        KV { k: "Wall pixels"; v: S.cols * S.t.px + " × " + S.rows * S.t.px; }
+        KV { k: "Tiles"; v: S.n + " (" + S.cols + " × " + S.rows + ")"; }
+        KV { k: "Wall size"; v: wm.to-fixed(2) + " × " + hm.to-fixed(2) + " m"; }
+    }
+}
+
+export component AppWindow inherits Window {
+    title: "TileSmith Slint mock-up";
+    preferred-width: 1600px;
+    preferred-height: 900px;
+    background: C.bg;
+    default-font-family: "JetBrains Mono";
+    default-font-size: 13px;
+    if root.width >= 900px: HorizontalLayout {
+        Rectangle {
+            width: 330px; background: C.pn; border-width: 1px; border-color: C.ln;
+            VerticalLayout {
+                padding: 16px; spacing: 10px;
+                Head { }
+                Rectangle { height: 1px; background: C.ln; }
+                ScrollView { VerticalLayout { alignment: start; Left { } } }
+            }
+        }
+        VerticalLayout {
+            Toolbar { }
+            Rectangle { height: 1px; background: C.ln; }
+            Wall { }
+        }
+        Rectangle {
+            width: 310px; background: C.pn;
+            ScrollView { VerticalLayout { padding: 16px; alignment: start; Data { } } }
+        }
+    }
+    if root.width < 900px: Rectangle {
+        background: C.pn;
+        ScrollView {
+            VerticalLayout {
+                padding: 16px; spacing: 10px; alignment: start;
+                Head { }
+                Left { }
+                Toolbar { padding: 0; }
+                Wall { height: self.width * 0.75; }
+                Data { }
+            }
+        }
+    }
+}

@@ -1,0 +1,50 @@
+# Rust interface mock-ups (rust-mockups/): the same TileSmith screen built with Slint and with egui, so Callum can
+# compare the two toolkits on his PC and phone before the Rust rewrite starts. Not part of the app or its releases.
+name: Rust UI mock-ups
+
+on:
+  push:
+    paths: ['rust-mockups/**', '.github/workflows/rust-mockups.yml']
+  workflow_dispatch:
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    defaults: { run: { working-directory: rust-mockups } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo build --release
+      - shell: bash
+        run: mkdir out && cp target/release/slint-mock.exe out/TileSmith-Slint-mockup.exe && cp target/release/egui-mock.exe out/TileSmith-egui-mockup.exe
+      - uses: actions/upload-artifact@v4
+        with: { name: mockups-windows, path: rust-mockups/out/*.exe }
+
+  android:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        app: [slint-mock, egui-mock]
+    defaults: { run: { working-directory: rust-mockups } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with: { targets: aarch64-linux-android }
+      - run: cargo install cargo-apk --locked
+      - name: Android SDK platform
+        run: |
+          SDKM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          [ -x "$SDKM" ] || SDKM="$(ls -d $ANDROID_HOME/cmdline-tools/*/bin/sdkmanager | head -1)"
+          yes | "$SDKM" --licenses > /dev/null || true
+          "$SDKM" "platforms;android-34" "build-tools;34.0.0" > /dev/null
+      - name: Build the APK
+        env:
+          ANDROID_SDK_ROOT: ${{ env.ANDROID_HOME }}
+        run: |
+          export ANDROID_NDK_ROOT="$ANDROID_NDK_LATEST_HOME"
+          cargo apk build --release --lib -p ${{ matrix.app }}
+          mkdir -p out && find target -name '*.apk' -path '*release*' -exec cp {} out/ \;
+          ls -la out
+      - uses: actions/upload-artifact@v4
+        with: { name: 'android-${{ matrix.app }}', path: rust-mockups/out/*.apk }

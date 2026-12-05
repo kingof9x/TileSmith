@@ -1,0 +1,32 @@
+[package]
+name = "slint-mock"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+crate-type = ["lib", "cdylib"]
+
+[[bin]]
+name = "slint-mock"
+path = "src/main.rs"
+
+[dependencies]
+slint = "1.19"
+
+[target.'cfg(target_os = "android")'.dependencies]
+slint = { version = "1.19", features = ["backend-android-activity-06"] }
+
+[build-dependencies]
+slint-build = "1.19"
+
+[package.metadata.android]
+package = "com.tilesmith.slintmock"
+apk_name = "TileSmith-slint-mockup"
+build_targets = ["aarch64-linux-android"]
+
+[package.metadata.android.sdk]
+min_sdk_version = 26
+target_sdk_version = 34
+
+[package.metadata.android.application]
+label = "TileSmith Slint"
