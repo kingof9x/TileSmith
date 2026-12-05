@@ -1,0 +1,9 @@
+//! TileSmith's design: settings, LED walls, canvases, the built-in catalogues and the engineering figures.
+//! Ported from tilesmith-desktop/app/index.html. Settings are kept as JSON values under the same key names as the
+//! web app, so projects (.tilesmith) open and save the same way in both apps.
+pub mod catalog;
+pub mod eng;
+pub mod project;
+
+pub use catalog::{tables, Tables};
+pub use project::{Canvas, Project};

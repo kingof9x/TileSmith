@@ -1,0 +1,279 @@
+// TileSmith's window: left settings panel, toolbar, the canvas preview and the Engineering data panel.
+// Wide windows show three columns like today's app; under 900 px it stacks like the phone layout.
+// The canvas picture and every figure come from Rust (main.rs); this file only lays them out.
+import { ComboBox, SpinBox, ScrollView, Palette } from "std-widgets.slint";
+import "../../fonts/JetBrainsMono-Regular.ttf";
+import "../../fonts/JetBrainsMono-Bold.ttf";
+
+// Colours follow the system light/dark setting (Palette.color-scheme), with TileSmith's own light and dark colours.
+// The accent comes from Windows (Settings › Personalization › Colors); main.rs sets it, and it falls back to
+// TileSmith blue when the system has none.
+export global C {
+    in property <color> sys-accent: transparent;
+    out property <bool> dark: Palette.color-scheme == ColorScheme.dark;
+    out property <color> bg: dark ? #0d1217 : #f1f3f5;
+    out property <color> pn: dark ? #151c23 : #ffffff;
+    out property <color> ln: dark ? #27323c : #cfd5db;
+    out property <color> tx: dark ? #e6edf3 : #16202a;
+    out property <color> mu: dark ? #8a9aa8 : #5d6b78;
+    out property <color> ac: sys-accent.alpha > 0 ? sys-accent : dark ? #22d3ee : #0b8aa6;
+    out property <color> am: dark ? #ffb300 : #c47a00;
+    out property <color> btn: dark ? #1b242d : #f6f7f8;
+    out property <color> btn-on: ac.with-alpha(dark ? 0.16 : 0.10);
+    out property <color> off: dark ? #56636e : #a8b0b8;
+    out property <color> row: dark ? #1f2830 : #eceff2;
+    out property <color> view: dark ? #0d1217 : #e9ecef;
+    // text on an accent-filled box: black on light accents, white on dark ones
+    out property <color> on-ac: ac.to-oklch().lightness > 0.65 ? #000000 : #ffffff;
+}
+
+export struct KV { k: string, v: string }
+export struct DataSection { title: string, rows: [KV] }
+
+export global S {
+    in property <[string]> models;
+    in-out property <int> model;
+    in property <[string]> patterns;
+    in-out property <int> pattern;
+    in-out property <int> cols: 6;
+    in-out property <int> rows: 4;
+    in-out property <float> zoom: 1;
+    in property <image> canvas;
+    in property <int> cw: 1920;
+    in property <int> ch: 1080;
+    in property <[DataSection]> data;
+    in property <string> wall-name: "LED Wall";
+    in property <string> canvas-name: "Canvas 1";
+    in property <string> status;
+    in property <string> version;
+    callback changed();
+    callback new-project();
+    callback open-project();
+    callback save-project();
+    callback export-png();
+    callback next-pattern();
+}
+
+component Check inherits HorizontalLayout {
+    in property <string> text;
+    in-out property <bool> checked;
+    spacing: 8px;
+    Rectangle {
+        width: 18px; height: 18px; y: (parent.height - self.height) / 2;
+        border-radius: 4px;
+        border-width: checked ? 0 : 1px;
+        border-color: C.mu;
+        background: checked ? C.ac : transparent;
+        animate background { duration: 120ms; }
+        Text { text: "✓"; visible: checked; color: C.on-ac; font-size: 13px; font-weight: 700; }
+    }
+    Text { text: root.text; color: C.tx; vertical-alignment: center; }
+    TouchArea { clicked => { checked = !checked; } }
+}
+
+component AccentSlider inherits Rectangle {
+    in property <float> minimum: 0;
+    in property <float> maximum: 1;
+    in-out property <float> value;
+    height: 24px;
+    property <length> pos: (value - minimum) / (maximum - minimum) * (self.width - 16px);
+    Rectangle { x: 8px; width: parent.width - 16px; height: 4px; border-radius: 2px; background: C.ln; }
+    Rectangle { x: 8px; width: pos; height: 4px; border-radius: 2px; background: C.ac; }
+    Rectangle {
+        x: pos; width: 16px; height: 16px; border-radius: 8px;
+        background: C.ac; border-width: 3px; border-color: C.pn;
+        drop-shadow-blur: 2px; drop-shadow-color: #00000060;
+    }
+    TouchArea {
+        function set(x: length) { value = clamp(minimum + (x - 8px) / (root.width - 16px) * (maximum - minimum), minimum, maximum); }
+        pointer-event(e) => { if e.kind == PointerEventKind.down { set(self.mouse-x); } }
+        moved => { if self.pressed { set(self.mouse-x); } }
+    }
+}
+
+component Btn inherits Rectangle {
+    in property <string> text;
+    in property <bool> on: false;
+    in property <bool> enabled: true;
+    callback clicked;
+    height: 31px;
+    min-width: lbl.preferred-width + 18px;
+    border-radius: 4px;
+    border-width: on ? 1.5px : 1px;
+    border-color: on ? C.ac : ta.has-hover && enabled ? C.ac : C.ln;
+    background: on || (ta.has-hover && enabled) ? C.btn-on : C.btn;
+    animate background, border-color { duration: 120ms; }
+    lbl := Text {
+        text: root.text;
+        color: !enabled ? C.off : on ? C.ac : C.tx;
+        font-size: 13px;
+    }
+    ta := TouchArea { enabled: root.enabled; clicked => { root.clicked(); } }
+}
+
+component Section inherits VerticalLayout {
+    in property <string> title;
+    in-out property <bool> open: true;
+    spacing: 8px;
+    Rectangle {
+        height: 30px;
+        HorizontalLayout {
+            spacing: 8px;
+            Text { text: open ? "▾" : "▸"; color: C.ac; vertical-alignment: center; }
+            Text { text: title; color: C.ac; font-weight: 700; font-size: 13px; vertical-alignment: center; horizontal-stretch: 1; }
+        }
+        TouchArea { clicked => { open = !open; } }
+    }
+    // a closed section folds to zero height, with a short slide
+    Rectangle {
+        height: open ? body.preferred-height : 0;
+        clip: true;
+        animate height { duration: 150ms; easing: ease-out; }
+        body := VerticalLayout {
+            y: 0;
+            height: self.preferred-height;
+            spacing: root.spacing;
+            @children
+        }
+    }
+    Rectangle { height: 1px; background: C.ln; }
+}
+
+component KVRow inherits Rectangle {
+    in property <string> k;
+    in property <string> v;
+    height: 27px;
+    HorizontalLayout {
+        Text { text: k; color: C.tx; font-size: 13px; vertical-alignment: center; horizontal-stretch: 1; }
+        Text { text: v; color: C.tx; font-size: 13px; vertical-alignment: center; }
+    }
+    Rectangle { y: parent.height - 1px; height: 1px; background: C.row; }
+}
+
+component Head inherits VerticalLayout {
+    spacing: 4px;
+    HorizontalLayout {
+        spacing: 8px;
+        alignment: start;
+        Text { text: "TileSmith"; font-size: 20px; font-weight: 700; color: C.tx; }
+        Text { text: S.version; font-size: 11px; color: C.am; vertical-alignment: center; }
+    }
+    Text { text: "LED Wall Pixel Map & Test Pattern Generator"; color: C.mu; font-size: 13px; wrap: word-wrap; }
+}
+
+component Left inherits VerticalLayout {
+    spacing: 6px;
+    Section {
+        title: "Canvases";
+        HorizontalLayout {
+            spacing: 8px; alignment: start;
+            Text { text: "▸ " + S.canvas-name; font-weight: 700; color: C.tx; font-size: 13px; }
+            Text { text: S.cw + "×" + S.ch; color: C.mu; font-size: 13px; }
+        }
+    }
+    Section {
+        title: "Engineering";
+        Text { text: "Tile model"; color: C.mu; font-size: 13px; }
+        ComboBox {
+            model: S.models;
+            current-index <=> S.model;
+            selected => { S.changed(); }
+        }
+        HorizontalLayout { spacing: 12px; Text { text: "Columns"; color: C.mu; width: 70px; vertical-alignment: center; } SpinBox { value <=> S.cols; minimum: 1; maximum: 64; edited => { S.changed(); } } }
+        HorizontalLayout { spacing: 12px; Text { text: "Rows"; color: C.mu; width: 70px; vertical-alignment: center; } SpinBox { value <=> S.rows; minimum: 1; maximum: 64; edited => { S.changed(); } } }
+        Text { text: "Test pattern"; color: C.mu; font-size: 13px; }
+        ComboBox {
+            model: S.patterns;
+            current-index <=> S.pattern;
+            selected => { S.changed(); }
+        }
+    }
+}
+
+component Toolbar inherits FlexboxLayout {
+    spacing: 6px;
+    padding: 6px;
+    Btn { text: "New Project"; clicked => { S.new-project(); } }
+    Btn { text: "Save"; clicked => { S.save-project(); } }
+    Btn { text: "Open"; clicked => { S.open-project(); } }
+    Btn { text: "Next pattern"; clicked => { S.next-pattern(); } }
+    Btn { text: "Export PNG"; clicked => { S.export-png(); } }
+    HorizontalLayout {
+        spacing: 8px;
+        Text { text: "Zoom"; color: C.mu; font-size: 11px; vertical-alignment: center; }
+        AccentSlider { width: 120px; minimum: 0.1; maximum: 1; value <=> S.zoom; }
+        Text { text: round(S.zoom * 100) + "%"; color: C.mu; font-size: 13px; vertical-alignment: center; }
+    }
+    Text { text: S.status; color: C.mu; font-size: 12px; vertical-alignment: center; }
+}
+
+// the canvas picture, fitted to the area and scaled by Zoom, with a border in the accent colour
+component Wall inherits Rectangle {
+    background: C.view;
+    clip: true;
+    property <float> s: min(self.width / (S.cw * 1px), self.height / (S.ch * 1px)) * 0.94 * S.zoom;
+    cv := Rectangle {
+        width: S.cw * s * 1px;
+        height: S.ch * s * 1px;
+        drop-shadow-blur: 14px;
+        drop-shadow-color: #00000030;
+        drop-shadow-offset-y: 6px;
+        Image { x: 0; y: 0; width: parent.width; height: parent.height; source: S.canvas; image-rendering: smooth; }
+        Rectangle { border-width: 1.5px; border-color: C.ac; }
+    }
+}
+
+component Data inherits VerticalLayout {
+    spacing: 4px;
+    Text { text: "Engineering data"; font-size: 19px; font-weight: 700; color: C.tx; }
+    Rectangle { height: 1px; background: C.ln; }
+    for sec in S.data: Section {
+        title: sec.title; spacing: 0;
+        for r in sec.rows: KVRow { k: r.k; v: r.v; }
+    }
+}
+
+export component AppWindow inherits Window {
+    title: "TileSmith";
+    preferred-width: 1600px;
+    preferred-height: 900px;
+    background: C.bg;
+    default-font-family: "JetBrains Mono";
+    // for screenshots only: MOCK_SCHEME=dark or light overrides the system setting (1 = dark, 2 = light)
+    in property <int> force-scheme;
+    changed force-scheme => { Palette.color-scheme = force-scheme == 1 ? ColorScheme.dark : ColorScheme.light; }
+    default-font-size: 13px;
+    if root.width >= 900px: HorizontalLayout {
+        Rectangle {
+            width: 330px; background: C.pn; border-width: 1px; border-color: C.ln;
+            VerticalLayout {
+                padding: 16px; spacing: 10px;
+                Head { }
+                Rectangle { height: 1px; background: C.ln; }
+                ScrollView { VerticalLayout { alignment: start; Left { } } }
+            }
+        }
+        VerticalLayout {
+            Toolbar { }
+            Rectangle { height: 1px; background: C.ln; }
+            Wall { }
+        }
+        Rectangle {
+            width: 310px; background: C.pn;
+            ScrollView { VerticalLayout { padding: 16px; alignment: start; Data { } } }
+        }
+    }
+    if root.width < 900px: Rectangle {
+        background: C.pn;
+        ScrollView {
+            VerticalLayout {
+                padding: 16px; spacing: 10px; alignment: start;
+                Head { }
+                Left { }
+                Toolbar { padding: 0; }
+                Wall { height: self.width * 0.75; }
+                Data { }
+            }
+        }
+    }
+}

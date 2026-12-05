@@ -1,0 +1,10 @@
+[package]
+name = "tilesmith-render"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+tilesmith-core.workspace = true
+serde_json.workspace = true
+tiny-skia = "0.12"
+ab_glyph = "0.2"
