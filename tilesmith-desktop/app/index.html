@@ -6998,22 +6998,33 @@ for(const f of c){try{if(!fs.existsSync(f))continue;const o=cp.spawnSync(f,['-hi
 throw Error(`No ffmpeg with the ${vc.enc} encoder (${S.vCodec}) found. `+(MAC?'Install one (see BUILD-MAC.txt step 5), then try again.':LIN?'Install ffmpeg with your package manager (for example: sudo apt install ffmpeg), then try again.':'Put a "full" ffmpeg.exe (gyan.dev) next to the app and try again.')+' '+(LIN?'':'Or download it under Info > Add-ons.'))}
 // recStartFF(r, ff): starts an ffmpeg process that reads raw RGBA frames on its standard input and writes the video
 // into Videos/TileSmith (Movies on Mac), named with the date and time. Stores the process in r.
-function recStartFF(r,ff){const fs=require('fs'),os=require('os'),path=require('path'),cp=require('child_process'),W=M.width,H=M.height,z=n=>String(n).padStart(2,'0'),d=new Date();
-const dir=path.join(os.homedir(),MAC?'Movies':'Videos','TileSmith');fs.mkdirSync(dir,{recursive:true});
-const out=path.join(dir,`tilesmith-build-${d.getFullYear()}${z(d.getMonth()+1)}${z(d.getDate())}-${z(d.getHours())}${z(d.getMinutes())}${z(d.getSeconds())}${cvTag()}.${vcodec().ext}`);
-const pr=cp.spawn(ff,['-y','-hide_banner','-loglevel','error','-f','rawvideo','-pix_fmt','rgba','-s',W+'x'+H,'-framerate','60','-i','pipe:0',...vcodec().args(),'-an',out],{windowsHide:true,stdio:['pipe','ignore','pipe']});
+// recName(kind): the file name for a new video, with the date and time and the canvas name
+function recName(kind){const z=n=>String(n).padStart(2,'0'),d=new Date();return `tilesmith-${kind}-${d.getFullYear()}${z(d.getMonth()+1)}${z(d.getDate())}-${z(d.getHours())}${z(d.getMinutes())}${z(d.getSeconds())}${cvTag()}.${vcodec().ext}`}
+// ffSpawn(ff, W, H, out): starts ffmpeg reading raw RGBA frames on its input: a Node.js child process in Electron, or
+// the same-shaped object from the Tauri bridge (TSM.ff.spawn)
+function ffSpawn(ff,W,H,out){const a=['-y','-hide_banner','-loglevel','error','-f','rawvideo','-pix_fmt','rgba','-s',W+'x'+H,'-framerate','60','-i','pipe:0',...vcodec().args(),'-an',out];
+ return TAURI?TSM.ff.spawn(ff,a):require('child_process').spawn(ff,a,{windowsHide:true,stdio:['pipe','ignore','pipe']})}
+// ffOut(kind): the full path of a new video in Videos/TileSmith (Movies on Mac), made if needed
+async function ffOut(kind){if(TAURI)return TSM.ff.out(recName(kind));const fs=require('fs'),os=require('os'),path=require('path'),dir=path.join(os.homedir(),MAC?'Movies':'Videos','TileSmith');fs.mkdirSync(dir,{recursive:true});return path.join(dir,recName(kind))}
+const ffRemove=out=>{if(TAURI)TSM.ff.remove(out);else try{require('fs').unlinkSync(out)}catch(e){}};
+const ffReveal=out=>{if(TAURI)TSM.ff.reveal(out);else try{require('electron').shell.showItemInFolder(out)}catch(e){}};
+// ffFindAny(): ffFind for both apps (the Tauri build asks Rust, which cannot answer straight away)
+async function ffFindAny(){if(!TAURI)return ffFind();const vc=vcodec(),f=await TSM.ff.find(vc.enc);if(f)return f.path;
+ throw Error(`No ffmpeg with the ${vc.enc} encoder (${S.vCodec}) found. `+(MAC?'Install one (see BUILD-MAC.txt step 5), then try again.':LIN?'Install ffmpeg with your package manager (for example: sudo apt install ffmpeg), then try again.':'Put a "full" ffmpeg.exe (gyan.dev) next to the app and try again.')+(LIN?'':' Or download it in the Electron version of TileSmith under Info > Add-ons; this version uses the same one.'))}
+function recStartFF(r,ff,out){const W=M.width,H=M.height;
+const pr=ffSpawn(ff,W,H,out);
 Object.assign(r,{pr,out,err:'',W,H,written:0,closed:false});recBeg(r);pr.stderr.on('data',x=>r.err+=x);pr.stdin.on('error',()=>{});
 pr.on('error',e=>{r.closed=true;recEnd(r);if(REC===r){endRec(false);recUI('ffmpeg error: '+e.message)}});
 pr.on('close',code=>{r.closed=true;recEnd(r);
 if(REC===r){endRec(false);recUI('Encoder stopped unexpectedly: '+r.err.slice(-200))}
-else if(r.save){if(code===0){recUI('Saved: '+out);try{require('electron').shell.showItemInFolder(out)}catch(e){}}else recUI('Encoding failed: '+r.err.slice(-200))}
-else{try{fs.unlinkSync(out)}catch(e){}}});
+else if(r.save){if(code===0){recUI('Saved: '+out);ffReveal(out)}else recUI('Encoding failed: '+r.err.slice(-200))}
+else ffRemove(out)});
 r.tm=setInterval(()=>recFrame(r),1000/120)}
 // recFrame(r): writes frames to ffmpeg to catch up with real time at 60 fps (frames due since the start), duplicating
 // the current picture as needed. Stops writing when ffmpeg's input buffer is over 256 MB so memory stays bounded.
 function recFrame(r){if(r.closed||REC!==r&&!r.flush||M.width!=r.W||M.height!=r.H)return;const w=r.pr.stdin,due=Math.floor((performance.now()-r.t0)*.06)+1;
 if(r.written>=due||w.writableLength>256e6)return;
-const im=grabFrame(),buf=Buffer.from(im.data.buffer,im.data.byteOffset,im.data.length);
+const im=grabFrame(),buf=TAURI?im.data:Buffer.from(im.data.buffer,im.data.byteOffset,im.data.length);
 while(r.written<due&&w.writableLength<256e6){w.write(buf);r.written++}}
 // endRec(save): ends the recording. With save it writes a last frame, closes ffmpeg's input and waits for the file;
 // without it kills ffmpeg and deletes the partial file. MediaRecorder recordings are stopped the same way.
@@ -7022,10 +7033,11 @@ try{if(save){r.pr.stdin.end();recUI('Finishing HAP encode… please wait')}else{
 // recToggle(): starts or cancels the LED build video: a recording that shows the blank canvas for the intro seconds,
 // plays the build, then holds the finished wall (phases driven by recTick).
 function recToggle(){if(REC){endRec(false);return}
-if(NAT){if(LOOPREC)return;try{const r={ph:'blank',t0:performance.now(),save:false};recStartMR(r);S.play=true;reset();REC=r;recUI('● REC blank canvas')}catch(e){REC=null;recUI('Cannot record: '+(e.message||e))}return}
-if(!DESK){recUI('HAP .mov export is only available in the desktop app (Windows or Mac).');return}
-let ff;try{ff=ffFind()}catch(e){recUI(e.message);return}
-try{const r={ph:'blank',t0:performance.now(),save:false};S.play=true;reset();REC=r;recStartFF(r,ff);outSync();recUI('● REC blank canvas')}catch(e){REC=null;showAll();recUI('Cannot record: '+(e.message||e))}}
+if(MOBILE){if(LOOPREC)return;try{const r={ph:'blank',t0:performance.now(),save:false};recStartMR(r);S.play=true;reset();REC=r;recUI('● REC blank canvas')}catch(e){REC=null;recUI('Cannot record: '+(e.message||e))}return}
+if(!DESK&&!TAURI){recUI('HAP .mov export is only available in the desktop app (Windows or Mac).');return}
+if(recToggle.busy)return;recToggle.busy=true;
+(async()=>{let ff,out;try{ff=await ffFindAny();out=await ffOut('build')}catch(e){recUI(e.message||String(e));return}
+try{const r={ph:'blank',t0:performance.now(),save:false};S.play=true;reset();REC=r;recStartFF(r,ff,out);outSync();recUI('● REC blank canvas')}catch(e){REC=null;showAll();recUI('Cannot record: '+(e.message||e))}})().finally(()=>recToggle.busy=false)}
 // best MP4 type this device's recorder can write (H.264); '' when it cannot record MP4
 function mrType(){if(typeof MediaRecorder=='undefined'||!M.captureStream)return '';for(const t of ['video/mp4;codecs=avc1.640033','video/mp4;codecs=avc1.4d0033','video/mp4;codecs=avc1','video/mp4'])try{if(MediaRecorder.isTypeSupported(t))return t}catch(e){}return ''}
 // recStartMR(): Mobile app: records the master canvas with MediaRecorder (H.264 MP4) and streams it to a file.
@@ -7145,24 +7157,23 @@ function dvdLoopSet(t,ar){const run=(st,W,H,i)=>{const P=dvdLoopPlan(W,H,ar,i),r
 // Renders exactly one loop, frame by frame at 1/60 s steps (not in real time), straight into ffmpeg, so the last frame
 // flows into the first with nothing dropped or doubled.
 async function dvdExportLoop(){if(LOOPREC){LOOPREC.cancel=true;return}const say=t=>vSay(t);
- if(!DESK){say('Loop video export is only available in the desktop app (Windows or Mac).');return}
+ if(!DESK&&!TAURI){say('Loop video export is only available in the desktop app (Windows or Mac).');return}
  if(REC){say('Finish or cancel the current video export first.');return}
  if(!S.dvdOn||!S.dvdLoop){say('Turn on "Bounce a logo around the screen" and "Perfect loop" first.');return}
- let ff;try{ff=ffFind()}catch(e){say(e.message);return}
  const spr=dvdSpr(null);if(!spr){say('The logo is still loading. Try again in a moment.');return}
- const fs=require('fs'),os=require('os'),path=require('path'),cp=require('child_process'),W=M.width,H=M.height,vc=vcodec(),z=n=>String(n).padStart(2,'0'),d=new Date(),Tl=Math.max(4,Math.round(S.dvdLoopLen)),N=Tl*60;
- const dir=path.join(os.homedir(),MAC?'Movies':'Videos','TileSmith');fs.mkdirSync(dir,{recursive:true});
- const out=path.join(dir,`tilesmith-dvd-loop-${Tl}s-${d.getFullYear()}${z(d.getMonth()+1)}${z(d.getDate())}-${z(d.getHours())}${z(d.getMinutes())}${z(d.getSeconds())}${cvTag()}.${vc.ext}`);
- const pr=cp.spawn(ff,['-y','-hide_banner','-loglevel','error','-f','rawvideo','-pix_fmt','rgba','-s',W+'x'+H,'-framerate','60','-i','pipe:0',...vc.args(),'-an',out],{windowsHide:true,stdio:['pipe','ignore','pipe']});
+ const Tl=Math.max(4,Math.round(S.dvdLoopLen)),N=Tl*60;
+ let ff,out;try{ff=await ffFindAny();out=await ffOut(`dvd-loop-${Tl}s`)}catch(e){say(e.message||String(e));return}
+ if(LOOPREC||REC)return;
+ const W=M.width,H=M.height,pr=ffSpawn(ff,W,H,out);
  let err='';pr.stderr.on('data',x=>err+=x);pr.stdin.on('error',()=>{});const closed=new Promise(r=>{pr.on('close',c=>r(c));pr.on('error',e=>{err+=e.message;r(-1)})});
  const R=LOOPREC={cancel:false},btn=null,keepT=T,ar=spr.width/spr.height;outSync();if(btn)btn.textContent='■ Cancel loop export';
  showAll();sims.forEach(x=>x.sp=[]);
  try{for(let i=0;i<N&&!R.cancel;i++){T=keepT;dvdLoopSet(i/60,ar);render();gen++;const im=mc.getImageData(0,0,W,H);
-   if(!pr.stdin.write(Buffer.from(im.data.buffer,im.data.byteOffset,im.data.length)))await new Promise(r=>pr.stdin.once('drain',r));
+   if(!pr.stdin.write(TAURI?im.data:Buffer.from(im.data.buffer,im.data.byteOffset,im.data.length)))await new Promise(r=>pr.stdin.once('drain',r));
    if(i%6==0){say(`Exporting perfect loop: ${Math.round(i/N*100)}% (${i} of ${N} frames). Click again to cancel.`);await new Promise(r=>setTimeout(r,0))}}}
  catch(e){R.cancel=true;err+=String(e.message||e)}
- if(R.cancel){try{pr.kill()}catch(e){}await closed;try{fs.unlinkSync(out)}catch(e){}say('Loop export cancelled.'+(err?' '+err.slice(-160):''))}
- else{say('Finishing the encode…');pr.stdin.end();const code=await closed;if(code===0){say(`Saved a ${Tl} s perfect loop: ${out}`);try{require('electron').shell.showItemInFolder(out)}catch(e){}}else say('Encoding failed: '+err.slice(-200))}
+ if(R.cancel){try{pr.kill()}catch(e){}await closed;ffRemove(out);say('Loop export cancelled.'+(err?' '+err.slice(-160):''))}
+ else{say('Finishing the encode…');pr.stdin.end();const code=await closed;if(code===0){say(`Saved a ${Tl} s perfect loop: ${out}`);ffReveal(out)}else say('Encoding failed: '+err.slice(-200))}
  LOOPREC=null;outSync();if(btn)btn.textContent='Export loop video';DVD_LT0=performance.now();lastStep=performance.now();forceRen=true}
 // dvdStats(): total [corner hits, bounces] over all DVD areas, for the status line.
 function dvdStats(){const L=S.dvdArea=='Whole canvas'?[dvdCanvasSt]:walls.map(w=>DVD_ST.get(w));let b=0,c=0;L.forEach(x=>{if(x){b+=x.b;c+=x.c}});return[c,b]}

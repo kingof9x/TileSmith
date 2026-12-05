@@ -11,6 +11,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod display;
+mod ff;
 mod ndi;
 #[cfg(windows)]
 mod shm;
@@ -252,6 +253,29 @@ async fn spout_destroy(app: AppHandle, id: u32) {
     let _ = (app, id);
 }
 
+// Windows: write the frame the page has just put in shared memory `id` to ffmpeg, `count` times (see ff.rs)
+#[tauri::command]
+async fn ff_write_shared(app: AppHandle, id: u32, len: usize, count: u32) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        app.state::<shm::Shm>().with(id, len, |px| app.state::<ff::Ff>().write(id, px, count))?
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (app, id, len, count);
+        Err("shared memory is only used on Windows".into())
+    }
+}
+#[tauri::command]
+async fn shm_close(app: AppHandle, id: u32) {
+    #[cfg(windows)]
+    if let Some(w) = app.get_webview_window("main") {
+        app.state::<shm::Shm>().close(&w, id);
+    }
+    #[cfg(not(windows))]
+    let _ = (app, id);
+}
+
 // The window only ever shows the app itself (and blank windows the app writes into). A link that would take it
 // anywhere else is stopped; web and mail links open in the system browser / mail app instead.
 fn app_url(u: &tauri::Url) -> bool {
@@ -268,6 +292,7 @@ fn main() {
         .manage(Streams::default())
         .manage(Awake::default())
         .manage(display::Opened::default())
+        .manage(ff::Ff::default())
         .invoke_handler(tauri::generate_handler![
             save_file,
             stream_open,
@@ -286,7 +311,17 @@ fn main() {
             display::output_place,
             spout_create,
             spout_send_shared,
-            spout_destroy
+            spout_destroy,
+            ff::ff_find,
+            ff::ff_out,
+            ff::ff_remove,
+            ff::ff_reveal,
+            ff::ff_spawn,
+            ff::ff_write,
+            ff_write_shared,
+            ff::ff_end,
+            ff::ff_kill,
+            shm_close
         ])
         .setup(|app| {
             // what the page needs to know before its script runs: whether Spout is built in, and its graphics cards
@@ -340,6 +375,7 @@ fn main() {
         .run(|app, ev| {
             if let tauri::RunEvent::ExitRequested { .. } = ev {
                 app.state::<ndi::Ndi>().destroy_all();
+                ff::kill_all(app);
                 #[cfg(windows)]
                 app.state::<spout::Spout>().destroy_all();
             }
