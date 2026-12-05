@@ -171,7 +171,7 @@ pub struct RedPlan {
     pub backs: usize,
 }
 
-/// redPlan(). Fibre routes come with cable lengths; until then no wall counts as a fibre wall.
+/// redPlan(). A fibre wall (cable lengths on, see cable.rs) uses up trunks and breakout boxes.
 pub fn red_plan(s: &Map<String, Value>, walls: &[Map<String, Value>], plan: &[Vec<Port>]) -> RedPlan {
     let pp = (nf(s, "pports") as i64).max(1) as usize;
     let lim = s.get("gOn").and_then(|v| v.as_bool()).unwrap_or(false);
@@ -192,7 +192,8 @@ pub fn red_plan(s: &Map<String, Value>, walls: &[Map<String, Value>], plan: &[Ve
     let short_p = pn.saturating_sub(main * pp);
     let unit = |p: usize| (p - 1) / pp;
     let per = if sn(s, "fibTr") == "opticalCON DUO" { 1 } else { 2 };
-    let fib = vec![false; n];
+    let cab = crate::cable::cab_on(s);
+    let fib: Vec<bool> = walls.iter().enumerate().map(|(i, w)| cab && crate::cable::c_fib(s, w, plan.get(i).map(|v| v.as_slice()).unwrap_or(&[])).fib).collect();
     let fbox = (nf(s, "fibBox") as i64).max(1);
     let bx = |k: i64| (k + fbox - 1) / fbox;
     let tr = |b: i64| (b + per - 1) / per;
@@ -818,9 +819,16 @@ pub fn sections(p: &Project) -> Vec<Section> {
     if !crate::sets::zones(p).is_empty() {
         out.push(Section { key: "zones".into(), title: "Locations".into(), rows: zone_rows(p) });
     }
+    let cr = crate::cable::cab_on(s).then(|| crate::cable::cab_runs(s, &c.walls, &plan, pl.as_ref(), &rp));
+    if let Some(cr) = &cr {
+        out.push(Section { key: "cab".into(), title: "Cable pack list".into(), rows: crate::cable::cab_rows(s, &c.walls, cr) });
+    }
     out.push(Section { key: "tiles".into(), title: "LED Tiles".into(), rows: tile_rows(p) });
     for (i, w) in c.walls.iter().enumerate() {
         let mut rows = wall_rows(p, i, plan.get(i).map(|v| v.as_slice()).unwrap_or(&[]), pl.as_ref(), on.then_some(&rp));
+        if let Some(cr) = &cr {
+            rows.extend(crate::cable::cab_wall_rows(s, w, i, cr));
+        }
         rows.extend(crate::rig::rig_rows(p, w));
         out.push(Section { key: format!("w{i}"), title: nm(w, i), rows });
     }

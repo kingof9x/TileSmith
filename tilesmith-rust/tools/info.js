@@ -1,5 +1,5 @@
 // Compares the Rust Engineering data column (core/examples/info.rs) with today's app's (info()) over many designs.
-// Sections not ported yet (signal path, power distribution, cable pack list) are left out of both.
+// Sections not ported yet (signal path, power distribution) are left out of both.
 // Usage, from tilesmith-rust/: node tools/info.js [cases]
 const {chromium} = require('playwright'), path = require('path'), {execFileSync} = require('child_process');
 const N = +(process.argv[2] || 300);
@@ -12,7 +12,7 @@ const N = +(process.argv[2] || 300);
     const txt = () => {
       let o = '';
       document.querySelectorAll('#right details[data-eng]').forEach(d => {
-        const k = d.dataset.eng; if (['sig', 'dist', 'cab'].includes(k)) return;
+        const k = d.dataset.eng; if (['sig', 'dist'].includes(k)) return;
         o += '## ' + d.querySelector('summary').textContent + '\n';
         d.querySelectorAll('tr').forEach(tr => {
           if (tr.classList.contains('thd')) o += '# ' + tr.textContent + '\n';
@@ -29,7 +29,9 @@ const N = +(process.argv[2] || 300);
       const set = {dists, derate: !!rnd(2), pf: pick([1, 0.9]), pload: pick(PLOAD), ptyp: 40, pmeas: pick([0, 80]), pvolt: 120, proc: pr, fps: pick([30, 60, 120]), bpc: pick([8, 10]),
         ull: !!rnd(2), gOn: !rnd(4), gProc: rnd(4), gTr: rnd(3), gBox: rnd(3),
         zones: [{id: 1, name: 'Stage left', c: '#0aa5c0'}, {id: 3, name: 'FOH', c: '#e08a00'}].slice(0, rnd(3)), zHide: rnd(3) ? [] : [1], zProc: pick([0, 1, 3]),
-        rigOn: !!rnd(2), rparts: {}};
+        rigOn: !!rnd(2), rparts: {},
+        cabOn: !!rnd(2), cunit: pick(['m', 'm', 'ft']), cslack: pick([10, 0, 25]), clenD: pick(['1, 3, 5, 10, 15, 20, 30, 50', '', '5, 100', '2.5 7']), clenP: pick(['1, 3, 5, 10, 15, 25', '', '50']),
+        fibLim: pick([90, 30, 295]), fibBox: pick([4, 10, 16]), fibNat: !!rnd(2), fibTr: pick(['opticalCON DUO', 'opticalCON QUAD']), fibLen: pick(['50, 100, 150, 300', '']), fibTail: pick(['1, 3, 5, 10', ''])};
       dists.forEach(d => d.zone = pick([0, 1, 3]));
       models.slice(0, 40).forEach(m => { if (!rnd(3)) set.rparts[m] = [['Clamp', pick([1, 0.5, 2]), pick(RPER), pick([0, 0.4])], ['Safety', 1, pick(RPER), 0.2]] });
       const ws = [];
@@ -38,7 +40,8 @@ const N = +(process.argv[2] || 300);
           pmode: pick(['Snake', 'Linear', 'Snake', 'None']), pcorner: pick(['Top-left', 'Bottom-right', 'Top-right']), pwdir: pick(['Horizontal', 'Vertical']), pfill: pick(PFILL), pdt: pick(Object.values(OUTK).map(x => x[1])),
           pfeed: pick(['d1', 'h1', '']), pown: !!rnd(3), pcabs: pick([0, 0, 1, 3]), plink: pick([0, 0, 5]), wmode: pick(['Snake', 'Linear', 'None']), wcorner: pick(['Top-left', 'Bottom-left']), wdir: pick(['Horizontal', 'Vertical']),
           wfill: pick(WFILL), wred: pick(RED), wpri: rnd(3), gone: rnd(3) ? [] : [[0, 0]], bmode: [].concat(pick(BMODES))[0], corner: pick(['Top-left', 'Bottom-right']), dir: pick(['Horizontal', 'Vertical']),
-          zone: pick([0, 1, 3, 2]), rbw: pick([1, 2, 4]), rbkg: pick([9, 20]), rpts: pick([1, 2]), rwll: pick([250, 500, 1000]), tsec: pick(['1, 2, 3', '', '2.5, 0.5']), tkgm: pick([8, 0]), thn: pick([2, 3]), tex: pick([0.5, 0]), rgbw: pick([1, 2, 3]), rgkg: pick([14, 30])});
+          zone: pick([0, 1, 3, 2]), rbw: pick([1, 2, 4]), rbkg: pick([9, 20]), rpts: pick([1, 2]), rwll: pick([250, 500, 1000]), tsec: pick(['1, 2, 3', '', '2.5, 0.5']), tkgm: pick([8, 0]), thn: pick([2, 3]), tex: pick([0.5, 0]), rgbw: pick([1, 2, 3]), rgkg: pick([14, 30]),
+          cdD: pick([25, 0, 80, 150, 12.5]), cdP: pick([15, 0, 60]), cin: pick(['Bottom left', 'Bottom centre', 'Bottom right', 'Top left', 'Top centre', 'Top right']), wfib: pick(['Auto', 'Auto', 'Fibre', 'Copper'])});
         const q = P[m]; w.wmm = q[0]; w.hmm = q[1]; w.tw = q[2]; w.th = q[3]; w.pitch = q[4]; w.kg = q[5]; w.wmax = q[6]; w.dmm = q[7] || w.dmm; ws.push(w);
       }
       const cw = pick([1920, 3840]), ch = pick([1080, 2160]);
