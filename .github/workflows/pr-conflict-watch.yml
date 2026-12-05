@@ -1,0 +1,57 @@
+name: PR conflict watch
+# When main changes, find open claude/ PRs that now have a merge conflict and
+# comment on them. The comment wakes the Claude session that opened the PR,
+# which then merges main in and fixes the conflict. Builds nothing.
+on:
+  push:
+    branches: ["main"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: write
+  issues: write
+
+concurrency:
+  group: pr-conflict-watch
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Comment on conflicting Claude PRs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          BASE: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          base_sha=$(gh api "repos/$REPO/branches/$BASE" --jq .commit.sha)
+          short=${base_sha:0:7}
+          prs=$(gh api "repos/$REPO/pulls?state=open&base=$BASE&per_page=100" \
+            --jq ".[] | select(.head.ref | startswith(\"claude/\")) | select(.head.repo.full_name == \"$REPO\") | .number")
+          for n in $prs; do
+            state=""
+            # GitHub works out mergeability in the background; ask until it answers.
+            for i in 1 2 3 4 5 6; do
+              state=$(gh api "repos/$REPO/pulls/$n" --jq '.mergeable_state')
+              [ "$state" != "unknown" ] && break
+              sleep 5
+            done
+            echo "#$n: $state"
+            [ "$state" = "dirty" ] || continue
+            marker="<!-- pr-conflict-watch:$base_sha -->"
+            if gh api "repos/$REPO/issues/$n/comments?per_page=100" --jq '.[].body' | grep -qF "$marker"; then
+              echo "  already flagged for $short"
+              continue
+            fi
+            body="$marker
+          ⚠️ **This PR now has a merge conflict with \`$BASE\`** (\`$BASE\` is at \`$short\`), so it can't be merged.
+
+          **Claude:** merge \`$BASE\` into this branch, fix the conflict, run the repo's checks, and push. Don't rebase or force-push. Then say here what you changed and whether it needs re-testing.
+
+          _Posted automatically by the PR conflict watch whenever \`$BASE\` changes._"
+            gh api "repos/$REPO/issues/$n/comments" -f body="$body" --jq .html_url
+          done
