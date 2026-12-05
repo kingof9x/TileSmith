@@ -306,8 +306,15 @@ component Left inherits VerticalLayout {
 
 // ---------- the viewport: the canvas at zoom V.z (screen px per canvas px), panned to V.x / V.y. The mouse drags
 // walls (snapping), pans empty space, and removes tiles or wires them by hand; Rust (lib.rs, core view.rs) decides.
+// a wall's location in the viewport: outline and name tag, or covered when its location is hidden (canvas pixels)
+export struct ZTag { x: float, y: float, w: float, h: float, c: color, name: string, hidden: bool }
+
 export global V {
     in-out property <float> z: 0;
+    // Locations: tags on the walls, and the chips of the strip above the viewport (a = "zhide", v = id, on = shown)
+    in property <[ZTag]> ztags;
+    in property <[Act]> zchips;
+    in property <bool> zany-hidden;
     in-out property <length> x;
     in-out property <length> y;
     // viewport size (set by the viewport)
@@ -423,6 +430,28 @@ component Toolbar inherits FlexboxLayout {
     Text { text: S.status; color: C.mu; font-size: 12px; vertical-alignment: center; }
 }
 
+// the Locations strip above the viewport: a chip per location hides or shows its walls in the viewport
+component ZStrip inherits Rectangle {
+    background: C.pn;
+    HorizontalLayout {
+        padding: 6px; padding-left: 10px; spacing: 6px; alignment: start;
+        Text { text: "Locations"; color: C.tx; font-weight: 700; font-size: 13px; vertical-alignment: center; }
+        for ch in V.zchips: Rectangle {
+            height: 27px;
+            min-width: zl.preferred-width + 34px;
+            border-radius: 13px;
+            border-width: 1px;
+            border-color: zta.has-hover ? C.ac : C.ln;
+            background: C.btn;
+            opacity: ch.on ? 1 : 0.5;
+            Rectangle { x: 9px; width: 12px; height: 12px; border-radius: 6px; background: ch.col; }
+            zl := Text { x: 26px; text: ch.label; color: C.tx; font-size: 12px; }
+            zta := TouchArea { clicked => { V.keys-req += 1; P.act(ch.a, ch.v); } }
+        }
+        if V.zany-hidden: Btn { text: "Show all"; height: 27px; clicked => { P.act("zshowall", ""); } }
+    }
+}
+
 component Wall inherits Rectangle {
     background: C.view;
     clip: true;
@@ -448,6 +477,26 @@ component Wall inherits Rectangle {
         drop-shadow-offset-y: 6px;
         Image { x: 0; y: 0; width: parent.width; height: parent.height; source: S.canvas; image-rendering: smooth; }
         Rectangle { border-width: 1.5px; border-color: C.ac; }
+    }
+    // location tags, clipped to the canvas like today's app
+    Rectangle {
+        x: V.x; y: V.y; width: cw; height: ch; clip: true;
+        for t in V.ztags: Rectangle {
+            x: t.x * V.z * 1px;
+            y: t.y * V.z * 1px;
+            width: t.w * V.z * 1px;
+            height: t.h * V.z * 1px;
+            background: t.hidden ? #000000 : transparent;
+            border-width: t.hidden ? 1.5px : 0;
+            border-color: #666666;
+            clip: true;
+            if !t.hidden: Rectangle { x: 3px; y: 3px; width: parent.width - 6px; height: parent.height - 6px; border-width: 3px; border-color: t.c; }
+            if !t.hidden: Rectangle {
+                x: 0; y: 0; width: min(parent.width, tl.preferred-width + 10px); height: 17px; background: t.c; clip: true;
+                tl := Text { x: 5px; y: 2px; text: t.name; color: #ffffff; font-size: 11px; font-weight: 600; }
+            }
+            if t.hidden: Text { x: 4px; y: 4px; text: t.name + " · hidden"; color: #8a96a0; font-size: 11px; font-weight: 600; }
+        }
     }
     Path { x: V.x; y: V.y; width: cw; height: ch; viewbox-width: S.cw; viewbox-height: S.ch; commands: V.ol-other; stroke: #ffb30099; stroke-width: 2px; }
     Path { x: V.x; y: V.y; width: cw; height: ch; viewbox-width: S.cw; viewbox-height: S.ch; commands: V.ol-sel; stroke: #ffb300; stroke-width: 3px; }
@@ -553,6 +602,8 @@ export component AppWindow inherits Window {
         VerticalLayout {
             Toolbar { }
             Rectangle { height: 1px; background: C.ln; }
+            if V.zchips.length > 0: ZStrip { }
+            if V.zchips.length > 0: Rectangle { height: 1px; background: C.ln; }
             Wall { }
         }
         Rectangle {

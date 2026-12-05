@@ -139,6 +139,28 @@ fn show_marks(ui: &AppWindow, a: &App) {
     v.set_ol_other(other.into());
     v.set_ol_gone(gone.into());
     v.set_ol_guide(guide.into());
+    // Locations: chips for the strip, and a tag on each wall of this canvas that is in one
+    use tilesmith_core::sets::{hidden, zone_of, zones};
+    let zs = zones(&a.p);
+    let hid = hidden(&a.p);
+    let chips: Vec<Act> = zs.iter().map(|z| Act { a: "zhide".into(), v: z.id.to_string().into(), label: z.name.clone().into(), on: !hid.contains(&z.id), enabled: true, col: panel::hex(&z.c), ..Default::default() }).collect();
+    let tags: Vec<ZTag> = a
+        .p
+        .canvas()
+        .walls
+        .iter()
+        .filter_map(|w| {
+            let z = zs.iter().find(|z| z.id == zone_of(&a.p, w))?;
+            let (ww, wh) = tilesmith_core::actions::wall_size(w);
+            let g = |k: &str| w.get(k).and_then(|v| v.as_f64()).unwrap_or(0.0) as f32;
+            let name = w.get("name").and_then(|v| v.as_str()).filter(|s| !s.is_empty()).unwrap_or("Wall");
+            let hidden = hid.contains(&z.id);
+            Some(ZTag { x: g("ox"), y: g("oy"), w: ww as f32, h: wh as f32, c: panel::hex(&z.c), name: if hidden { name.into() } else { z.name.clone().into() }, hidden })
+        })
+        .collect();
+    v.set_zany_hidden(!hid.is_empty());
+    v.set_zchips(Rc::new(slint::VecModel::from(chips)).into());
+    v.set_ztags(Rc::new(slint::VecModel::from(tags)).into());
 }
 
 /// which hand-wiring mode a press on the selected wall draws in (manWiring())
@@ -268,6 +290,8 @@ fn act_label(a: &App, k: &str, v: &str) -> String {
         "wpat" => return "Data pattern".into(),
         "ppat" => return "Power pattern".into(),
         "sw" => return format!("Border color → {v}"),
+        "zhide" => return "Hide or show a location".into(),
+        "zshowall" => return "Show all locations".into(),
         _ => {}
     }
     a.items.iter().flat_map(|i| i.acts.iter().collect::<Vec<_>>()).find(|x| x.a == k && x.v == v).map(|x| x.label.trim().chars().take(44).collect()).unwrap_or_else(|| "Change".into())
