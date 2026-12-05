@@ -48,7 +48,9 @@ const N = +(process.argv[2] || 300);
       Object.assign(S, set); if (PROC[pr]) applySpec();
       set.ppx = S.ppx; set.pports = S.pports;
       walls = ws; cur = 0; CVS.length = 1; CVS[0].walls = walls; cc = 0; loadWall(0); S.cw = cw; S.ch = ch; info();
-      web.push(txt());
+      const dn = Date.now; Date.now = () => 1000; let x = txt();
+      for (const v of ['One slice per LED wall', 'One slice per tile']) { S.resSl = v; x += resolumeXML() }
+      Date.now = dn; web.push(x);
       cases.push(JSON.stringify({s: set, walls: JSON.parse(JSON.stringify(ws)), cw, ch}));
     }
     return {cases, web};

@@ -1,4 +1,4 @@
-//! Project files (.tilesmith), the autosaved session and PNG export.
+//! Project files (.tilesmith), the autosaved session and the exports.
 //! The session is kept in the same TileSmith settings folder as today's app, but in its own file
 //! (state-rust.json), so the two apps can be tested side by side without overwriting each other.
 use std::path::PathBuf;
@@ -102,6 +102,40 @@ pub fn save(_: &Project) -> Option<Result<String, String>> {
 }
 #[cfg(target_os = "android")]
 pub fn export_png(_: &Project) -> Option<Result<String, String>> {
+    None
+}
+
+fn home() -> Option<PathBuf> {
+    std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(PathBuf::from)
+}
+
+/// exportRes(): a Resolume Arena Advanced Output preset for every canvas. It goes straight into Resolume's presets
+/// folder in Documents when that folder exists, otherwise the user picks where to save it.
+#[cfg(not(target_os = "android"))]
+pub fn export_resolume(p: &Project, per_tile: bool) -> Option<Result<String, String>> {
+    let id0 = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
+    let dir = home().map(|h| h.join("Documents").join("Resolume Arena").join("Presets").join("Advanced Output")).filter(|d| d.is_dir());
+    let mut msg = None;
+    for ci in 0..p.cvs.len() {
+        let (xml, fname) = (tilesmith_core::export::resolume_xml(p, ci, per_tile, id0), tilesmith_core::export::resolume_name(p, ci));
+        let m = if let Some(d) = &dir {
+            let f = d.join(&fname);
+            std::fs::write(&f, xml).map(|_| format!("Saved to your Resolume presets: {}. In Arena open Output > Advanced Output and pick it from the preset list, then assign the screen to your real output.", f.display()))
+        } else {
+            let Some(f) = rfd::FileDialog::new().add_filter("Resolume preset", &["xml"]).set_file_name(&fname).save_file() else { continue };
+            let n = f.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            std::fs::write(&f, xml).map(|_| format!("Saved {n}. Copy it to Documents/Resolume Arena/Presets/Advanced Output, pick it in Arena's Advanced Output preset list, then assign the screen to your real output."))
+        };
+        match m {
+            Ok(t) => msg = Some(Ok(t)),
+            Err(e) => return Some(Err(format!("Could not save {fname}: {e}"))),
+        }
+    }
+    msg
+}
+
+#[cfg(target_os = "android")]
+pub fn export_resolume(_: &Project, _: bool) -> Option<Result<String, String>> {
     None
 }
 

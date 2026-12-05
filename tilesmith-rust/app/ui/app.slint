@@ -48,6 +48,7 @@ export global S {
     callback open-project();
     callback save-project();
     callback export-png();
+    callback export-resolume(string);
     callback next-pattern();
     // undo steps, newest first, and what Redo would redo ("" = nothing)
     in property <[string]> undo-labels;
@@ -424,6 +425,22 @@ component Toolbar inherits FlexboxLayout {
     }
     Btn { text: "Next pattern"; clicked => { S.next-pattern(); } }
     Btn { text: "Export PNG"; clicked => { S.export-png(); } }
+    Btn {
+        text: "Resolume XML ▾";
+        clicked => { res-menu.show(); }
+        res-menu := PopupWindow {
+            x: 0; y: parent.height + 2px;
+            width: 220px;
+            Rectangle {
+                background: C.pn; border-width: 1px; border-color: C.ln; border-radius: 6px;
+                drop-shadow-blur: 12px; drop-shadow-color: #00000060;
+                VerticalLayout {
+                    padding: 4px; spacing: 0;
+                    for o in ["One slice per LED wall", "One slice per tile"]: MenuRow { text: o; clicked => { S.export-resolume(o); } }
+                }
+            }
+        }
+    }
     Btn { text: "Fit"; clicked => { V.fit(); } }
     HorizontalLayout {
         spacing: 8px;
@@ -431,7 +448,7 @@ component Toolbar inherits FlexboxLayout {
         ZoomSlider { width: 130px; }
         Text { text: round(V.z * 100) + "%"; color: C.mu; font-size: 13px; vertical-alignment: center; }
     }
-    Text { text: S.status; color: C.mu; font-size: 12px; vertical-alignment: center; }
+    Text { text: S.status; color: C.mu; font-size: 12px; vertical-alignment: center; wrap: word-wrap; width: min(self.preferred-width, max(200px, V.vw - 12px)); }
 }
 
 // the Locations strip above the viewport: a chip per location hides or shows its walls in the viewport

@@ -8,6 +8,7 @@ pub mod distro;
 pub mod ds;
 pub mod edit;
 pub mod eng;
+pub mod export;
 pub mod fmt;
 pub mod half;
 pub mod info;

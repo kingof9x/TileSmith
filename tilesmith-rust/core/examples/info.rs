@@ -19,6 +19,8 @@ fn main() {
         for (x, _) in info::fit_check(&p) {
             t += &format!("cov {x}\n");
         }
+        t += &tilesmith_core::export::resolume_xml(&p, 0, false, 1000);
+        t += &tilesmith_core::export::resolume_xml(&p, 0, true, 1000);
         println!("{}", serde_json::to_string(&t).unwrap());
     }
 }

@@ -696,6 +696,15 @@ pub fn run() -> Result<(), slint::PlatformError> {
         }
     });
     let (wk, ab) = (ui.as_weak(), a.clone());
+    s.on_export_resolume(move |v| {
+        let ui = wk.unwrap();
+        let per_tile = v.contains("per tile");
+        ab.borrow_mut().p.s.insert("resSl".into(), v.as_str().into());
+        if let Some(r) = files::export_resolume(&ab.borrow().p, per_tile) {
+            ui.global::<S>().set_status(r.unwrap_or_else(|e| e).into());
+        }
+    });
+    let (wk, ab) = (ui.as_weak(), a.clone());
     s.on_export_png(move || {
         let ui = wk.unwrap();
         if let Some(r) = files::export_png(&ab.borrow().p) {
