@@ -21,6 +21,7 @@ pub mod rc;
 pub mod rig;
 pub mod sets;
 pub mod undo;
+pub mod ut;
 pub mod view;
 pub mod wiring;
 

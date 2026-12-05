@@ -444,8 +444,24 @@ fn set_key(a: &mut App, k: &str, t: &str) {
                 a.p.set(k, &h.to_lowercase());
             }
         }
+        "tFind" => {
+            a.ui.find = t.to_string();
+            // an exact name picks it straight away (tFindPick)
+            let v = t.trim();
+            if v != "Custom" && (tables().model(v).is_some() || tilesmith_core::ut::get(&a.ui.ut, v).is_some()) {
+                pick_model(a, v);
+            }
+        }
+        "utName" => a.ui.ut_name = t.to_string(),
+        "preset" => pick_model(a, t),
         _ => {
             a.p.set(k, t);
+            if tilesmith_core::ut::KEYS.contains(&k) {
+                if let Some(m) = tilesmith_core::ut::auto(&mut a.p, &mut a.ui.ut) {
+                    a.ui.note = Some(m);
+                }
+                files::ut_store(&a.ui.ut);
+            }
         }
     }
     if a.ui.edit == Edit::Half && tables().get("HALF").get(a.p.get_s("preset")).is_none() {
@@ -476,6 +492,17 @@ fn man(a: &mut App, key: &str, op: &str) {
     }
     w.insert(key.into(), json!(m));
     a.ui.msg.clear();
+}
+
+/// picks a tile model for the selected wall: a built-in one (applyPreset) or one of your own
+fn pick_model(a: &mut App, t: &str) {
+    a.p.set("preset", t);
+    if let Some(f) = tilesmith_core::ut::get(&a.ui.ut, t).copied() {
+        tilesmith_core::ut::apply(&mut a.p, &f);
+    }
+    tilesmith_core::ut::sync(&mut a.p, &a.ui.ut);
+    a.ui.ut_name.clear();
+    a.ui.find.clear();
 }
 
 /// rcAdd(): adds a NovaStar receiving card file picked by the user to the library, linked to the current tile model,
@@ -519,6 +546,10 @@ fn rc_add(a: &mut App) -> Option<String> {
 
 /// a project was opened: its receiving card files join the library. Returns a line for the status bar, if any.
 fn rc_opened(a: &mut App) -> Option<String> {
+    if tilesmith_core::ut::from_project(&mut a.p, &mut a.ui.ut) {
+        files::ut_store(&a.ui.ut);
+    }
+    tilesmith_core::ut::sync(&mut a.p, &a.ui.ut);
     let (touched, n) = tilesmith_core::rc::from_project(&a.p, &mut a.ui.rc);
     for id in touched {
         if let Some(r) = a.ui.rc.iter().find(|r| r.id == id) {
@@ -631,6 +662,28 @@ fn do_act(a: &mut App, act: &str, v: &str) -> Option<String> {
             return files::export_cid(p).map(|r| r.unwrap_or_else(|e| e));
         }
         "rcadd" => return rc_add(a),
+        "tfpick" => pick_model(a, v),
+        "utsave" => {
+            let name = if a.ui.ut_name.is_empty() { p.get_s("preset") } else { a.ui.ut_name.clone() };
+            let r = tilesmith_core::ut::save_cur(p, &mut a.ui.ut, &mut a.ui.rc, &name);
+            return Some(match r {
+                Ok((m, touched)) => {
+                    files::ut_store(&a.ui.ut);
+                    for r in a.ui.rc.iter().filter(|r| touched.contains(&r.id)) {
+                        let _ = files::rc_store(r);
+                    }
+                    a.ui.ut_name.clear();
+                    m
+                }
+                Err(e) => e,
+            });
+        }
+        "utdel" => {
+            let m = tilesmith_core::ut::del_cur(p, &mut a.ui.ut);
+            files::ut_store(&a.ui.ut);
+            a.ui.ut_name.clear();
+            return m;
+        }
         "rcdel" => {
             let id = p.get_s("rcfg");
             let Some(i) = a.ui.rc.iter().position(|r| r.id == id) else { return None };
@@ -706,6 +759,7 @@ pub fn run() -> Result<(), slint::PlatformError> {
     s.set_version(format!("Rust {}", env!("CARGO_PKG_VERSION")).into());
     ui.global::<P>().set_items(items.into());
     a.borrow_mut().ui.rc = files::rc_load();
+    a.borrow_mut().ui.ut = files::ut_load();
     if let Some(mut p) = files::autoload() {
         tilesmith_core::ds::ds_sync(&mut p);
         let mut a = a.borrow_mut();
@@ -736,11 +790,15 @@ pub fn run() -> Result<(), slint::PlatformError> {
         }
     };
     let pg = ui.global::<P>();
-    let (ab, r) = (a.clone(), refresh.clone());
+    let (ab, r, wk0) = (a.clone(), refresh.clone(), ui.as_weak());
     pg.on_set(move |k, t| {
         let l = set_label(&ab.borrow(), &k, &t);
         set_key(&mut ab.borrow_mut(), &k, &t);
         r(l);
+        let note = ab.borrow_mut().ui.note.take();
+        if let Some(m) = note {
+            wk0.unwrap().global::<S>().set_status(m.into());
+        }
     });
     let (ab, r, wk) = (a.clone(), refresh.clone(), ui.as_weak());
     pg.on_act(move |k, v| {
@@ -837,6 +895,8 @@ pub fn run() -> Result<(), slint::PlatformError> {
             let mut a = ab.borrow_mut();
             let lib = a.ui.rc.clone();
             tilesmith_core::rc::sync(&mut a.p, &lib);
+            let ut = a.ui.ut.clone();
+            tilesmith_core::ut::sync(&mut a.p, &ut);
         }
         if let Some(r) = files::save(&ab.borrow().p) {
             ui.global::<S>().set_status(r.unwrap_or_else(|e| e).into());

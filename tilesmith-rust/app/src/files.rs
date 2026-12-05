@@ -38,6 +38,20 @@ fn settings_dir() -> Option<PathBuf> {
     }
 }
 
+/// your own tile models: tiles.json in the settings folder
+pub fn ut_load() -> tilesmith_core::ut::Ut {
+    settings_dir()
+        .and_then(|d| std::fs::read_to_string(d.join("tiles.json")).ok())
+        .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+        .and_then(|v| v.as_object().map(tilesmith_core::ut::from_json))
+        .unwrap_or_default()
+}
+pub fn ut_store(ut: &tilesmith_core::ut::Ut) {
+    let Some(d) = settings_dir() else { return };
+    let _ = std::fs::create_dir_all(&d);
+    let _ = std::fs::write(d.join("tiles.json"), serde_json::Value::Object(tilesmith_core::ut::to_json(ut)).to_string());
+}
+
 /// the receiving card file library: one JSON file per receiving card file in <settings>/rcfg
 pub fn rc_load() -> Vec<tilesmith_core::rc::RcFile> {
     let Some(d) = settings_dir().map(|d| d.join("rcfg")) else { return vec![] };

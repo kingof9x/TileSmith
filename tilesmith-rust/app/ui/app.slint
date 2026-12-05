@@ -179,9 +179,10 @@ component SelField inherits ComboBox {
     in property <Fld> f;
     min-width: 50px;
     model: f.opts;
-    init => { self.current-index = f.sel; }
-    changed f => { self.current-index = f.sel; }
-    selected(v) => { P.set(f.key, f.vals[self.current-index]); }
+    // a reused row can get another field: set the text as well as the index, and only report real picks
+    init => { self.current-index = f.sel; self.current-value = f.sel >= 0 ? f.opts[f.sel] : ""; }
+    changed f => { self.current-index = f.sel; self.current-value = f.sel >= 0 ? f.opts[f.sel] : ""; }
+    selected(v) => { if self.current-index != f.sel { P.set(f.key, f.vals[self.current-index]); } }
 }
 
 component CheckField inherits Rectangle {

@@ -8,7 +8,7 @@ pub struct Tables {
 }
 
 /// One tile model as the manufacturer prints it: [width mm, height mm, pixels wide, pixels high, pitch mm, kg, max W, depth mm]
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
 pub struct Model {
     pub wmm: f64,
     pub hmm: f64,

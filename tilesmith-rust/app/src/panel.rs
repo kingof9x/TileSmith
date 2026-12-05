@@ -30,6 +30,12 @@ pub struct Ui {
     pub msg: String,
     /// the receiving card file library on this computer
     pub rc: Vec<tilesmith_core::rc::RcFile>,
+    /// your own tile models, the name being typed for one, and the Find a tile text
+    pub ut: tilesmith_core::ut::Ut,
+    pub ut_name: String,
+    pub find: String,
+    /// a line for the status bar after a setting changed
+    pub note: Option<String>,
 }
 
 enum N {
@@ -155,7 +161,7 @@ fn sub(id: &str, title: &str, mark: &str, open: bool, kids: Vec<N>) -> N {
     N::Sub(id.into(), title.into(), mark.into(), open, kids)
 }
 
-const PBR: [&str; 9] = ["ROE", "Absen", "Unilumin", "INFiLED", "AOTO", "Gloshine", "YES TECH", "Owl Vision", "Aluvision"];
+use tilesmith_core::ut::PBR;
 
 pub fn brand_of(k: &str) -> &'static str {
     PBR.iter().find(|b| k.starts_with(&format!("{b} "))).copied().unwrap_or("Custom")
@@ -289,8 +295,35 @@ fn tree(p: &Project, ui: &Ui, icons: &Icons) -> Vec<N> {
     let preset = p.get_s("preset");
     let br = brand_of(&preset);
     let brands: Vec<(String, String)> = PBR.iter().chain(["Custom"].iter()).map(|b| (b.to_string(), b.to_string())).collect();
-    let models: Vec<(String, String)> = tables().model_names().into_iter().filter(|k| brand_of(k) == br).map(|k| (k.to_string(), k.to_string())).collect();
-    let mut tm = vec![N::Row(vec![sel_v("brand", "Brand", br, &brands), sel_v("preset", "Model", &preset, &models)])];
+    let models: Vec<(String, String)> = if br == "Custom" {
+        let mut u: Vec<&String> = ui.ut.iter().map(|x| &x.0).collect();
+        u.sort_by(|a, b| a.to_lowercase().cmp(&b.to_lowercase()).then(a.cmp(b)));
+        std::iter::once("Custom".to_string()).chain(u.into_iter().cloned()).map(|k| (k.clone(), k)).collect()
+    } else {
+        tables().model_names().into_iter().filter(|k| brand_of(k) == br).map(|k| (k.to_string(), k.to_string())).collect()
+    };
+    let mut tm = vec![N::Row(vec![wide(Fld { text: ss(&ui.find), ..fld("tFind", "Find a tile", 3) })])];
+    if !ui.find.trim().is_empty() {
+        let f = tilesmith_core::ut::find(&ui.ut, &ui.find, 8);
+        if f.is_empty() {
+            tm.push(note("No tile matches. Type part of a name, e.g. AR3.9"));
+        } else {
+            tm.push(N::List(f.into_iter().map(|(k, d)| Act { sub: ss(&d), ..act("tfpick", &k, &k) }).collect()));
+        }
+    }
+    tm.push(N::Row(vec![wide(sel_v("brand", "Brand", br, &brands))]));
+    tm.push(N::Row(vec![wide(sel_v("preset", "Model", &preset, &models))]));
+    if br == "Custom" {
+        let mine = tilesmith_core::ut::get(&ui.ut, &preset).is_some();
+        let nm = if !ui.ut_name.is_empty() { ui.ut_name.clone() } else if mine { preset.clone() } else { String::new() };
+        tm.push(N::Row(vec![wide(Fld { text: ss(&nm), ..fld("utName", "Tile name", 3) })]));
+        let mut a = vec![act("utsave", "Save name", "")];
+        if mine {
+            a.push(act("utdel", "Delete", ""));
+        }
+        tm.push(N::Acts(a));
+        tm.push(note("Your own tiles. Open Tile details to change one; every change is saved to it. It stays in this app for future use and is stored inside any project you save."));
+    }
     let pitch = p.get_f("pitch");
     let td = vec![
         N::Row(vec![num(p, "tw", "Tile px W"), num(p, "th", "Tile px H")]),
@@ -298,7 +331,7 @@ fn tree(p: &Project, ui: &Ui, icons: &Icons) -> Vec<N> {
         N::Row(vec![num(p, "wmm", "Width mm"), num(p, "hmm", "Height mm")]),
         N::Row(vec![num(p, "dmm", "Depth mm"), num(p, "kg", "Weight kg")]),
         N::Row(vec![num(p, "wmax", "Max watts"), Fld { text: ss(&format!("{} W", (p.get_f("wmax") * 0.4).round())), ..fld("", "Typical (40%)", 6) }]),
-        note("Changing any detail changes this wall's tile. Saving it as your own model under Custom comes with the tile library."),
+        note("Changing any detail saves the tile as your own model under Custom, kept in this app and in every project that uses it."),
     ];
     let mut td = td;
     td.extend(rc_rows(p, ui, &preset));
