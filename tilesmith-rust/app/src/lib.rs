@@ -40,6 +40,8 @@ enum Drag {
         cy: f64,
     },
     Gone(TileDrag),
+    /// Mark half tiles
+    Half(TileDrag),
     /// hand wiring (true = power)
     Wire(TileDrag, bool),
 }
@@ -159,6 +161,12 @@ fn vp_down(a: &mut App, x: f64, y: f64) -> &'static str {
             a.drag = Some(Drag::Gone(d));
             return "tile";
         }
+        if a.ui.edit == Edit::Half {
+            let mut d = TileDrag::default();
+            a.p.half_drag(&mut d, x, y, true);
+            a.drag = Some(Drag::Half(d));
+            return "tile";
+        }
         if let Some(pw) = man_wiring(a) {
             let mut d = TileDrag::default();
             let (_, m) = a.p.wire_drag(&mut d, x, y, true, pw);
@@ -195,6 +203,9 @@ fn vp_drag(a: &mut App, x: f64, y: f64, alt: bool) {
         Some(Drag::Gone(d)) => {
             a.p.gone_drag(d, x, y, false);
         }
+        Some(Drag::Half(d)) => {
+            a.p.half_drag(d, x, y, false);
+        }
         Some(Drag::Wire(d, pw)) => {
             let pw = *pw;
             let (ch, m) = a.p.wire_drag(d, x, y, false, pw);
@@ -222,6 +233,7 @@ fn vp_up(a: &mut App, x: f64, y: f64, alt: bool, moved: bool) -> String {
             }
         }
         Some(Drag::Gone(_)) => "Removed or restored tiles".into(),
+        Some(Drag::Half(_)) => "Marked half tiles".into(),
         Some(Drag::Wire(_, pw)) => if pw { "Wired power" } else { "Wired data" }.into(),
         None => {
             if !moved {
@@ -261,6 +273,14 @@ fn act_label(a: &App, k: &str, v: &str) -> String {
     a.items.iter().flat_map(|i| i.acts.iter().collect::<Vec<_>>()).find(|x| x.a == k && x.v == v).map(|x| x.label.trim().chars().take(44).collect()).unwrap_or_else(|| "Change".into())
 }
 
+/// long web addresses in a value can wrap: a zero-width space after each / _ - and . in them
+fn breakable(v: &str) -> String {
+    if !v.contains("://") {
+        return v.to_string();
+    }
+    v.split(' ').map(|w| if w.contains("://") { w.chars().flat_map(|c| if "/_-.".contains(c) { vec![c, '\u{200b}'] } else { vec![c] }).collect() } else { w.to_string() }).collect::<Vec<_>>().join(" ")
+}
+
 /// the Engineering data column (info()); sections the user closed stay closed
 fn data(a: &App) -> Vec<DataSection> {
     tilesmith_core::info::sections(&a.p)
@@ -274,7 +294,7 @@ fn data(a: &App) -> Vec<DataSection> {
                     .into_iter()
                     .map(|r| KV {
                         k: r.k.into(),
-                        v: r.v.into(),
+                        v: breakable(&r.v).into(),
                         kind: match r.kind {
                             RowKind::Plain => 0,
                             RowKind::Warn => 1,
@@ -367,6 +387,9 @@ fn set_key(a: &mut App, k: &str, t: &str) {
             a.p.set(k, t);
         }
     }
+    if a.ui.edit == Edit::Half && tables().get("HALF").get(a.p.get_s("preset")).is_none() {
+        a.ui.edit = Edit::None;
+    }
 }
 
 /// the hand-wiring lists (wman / pman): a new empty port or circuit, take off the last tile, or clear
@@ -427,9 +450,12 @@ fn do_act(a: &mut App, act: &str, v: &str) -> Option<String> {
                 }
             }
         }
-        "gedit" | "wedit" | "pedit" => {
+        "hrowb" => p.half_row("bottom"),
+        "hrowt" => p.half_row("top"),
+        "gedit" | "wedit" | "pedit" | "hedit" => {
             let e = match act {
                 "gedit" => Edit::Gone,
+                "hedit" => Edit::Half,
                 "wedit" => Edit::Wire,
                 _ => Edit::PWire,
             };

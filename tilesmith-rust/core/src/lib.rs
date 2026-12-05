@@ -7,6 +7,7 @@ pub mod distro;
 pub mod edit;
 pub mod eng;
 pub mod fmt;
+pub mod half;
 pub mod info;
 pub mod power;
 pub mod project;

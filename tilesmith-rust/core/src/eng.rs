@@ -126,7 +126,7 @@ pub fn lay_on(w: &W) -> bool {
 }
 
 /// layPieces: the layout's pieces fitted to the current grid ([u, v, a, b] in units)
-fn lay_pieces(w: &W, g: &UnitG) -> Vec<[i64; 4]> {
+pub fn lay_pieces(w: &W, g: &UnitG) -> Vec<[i64; 4]> {
     let l = w.m.get("lay").and_then(|v| v.as_object()).unwrap();
     let mut occ = HashSet::new();
     let mut out = vec![];

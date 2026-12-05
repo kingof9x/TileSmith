@@ -18,6 +18,7 @@ pub enum Edit {
     Gone,
     Wire,
     PWire,
+    Half,
 }
 
 /// what the panel needs besides the project
@@ -316,6 +317,24 @@ fn tree(p: &Project, ui: &Ui, icons: &Icons) -> Vec<N> {
         },
         3,
     ));
+    if let Some(h) = tables().get("HALF").get(&preset).and_then(|v| v.as_array()) {
+        let hn = h.first().and_then(|v| v.as_str()).unwrap_or("");
+        let dims = tables().model(hn).map(|q| format!(", {}×{} mm, {}×{} px", js(q.wmm), js(q.hmm), js(q.pxw), js(q.pxh))).unwrap_or_default();
+        let roe = preset.starts_with("ROE ");
+        sz.push(N::Info("Half tiles".into(), String::new()));
+        sz.push(note(format!(
+            "This model also comes as a half tile ({hn}{dims}). The two Convert buttons turn the whole bottom or top row of tiles into half tiles (press again to restore full tiles). For anything else click Mark half tiles, then click in the viewport: click a half of a full tile to keep just that half; click an empty half to put a half tile there; click the line between two half tiles to join them into a full tile{}; click a half tile to take it out. Drag to repeat the first click's action across tiles.",
+            if roe { " (side by side joins it on its side, for ROE frames)" } else { "" }
+        )));
+        let mut ha = vec![];
+        for (a, sd) in [("hrowb", "bottom"), ("hrowt", "top")] {
+            if let Some(st) = p.half_row_state(sd) {
+                ha.push(act(a, &if st { format!("Restore {sd} row to full tiles") } else { format!("Convert {sd} row to half tiles") }, ""));
+            }
+        }
+        ha.push(act_on("hedit", if ui.edit == Edit::Half { "Stop marking" } else { "Mark half tiles" }, "", ui.edit == Edit::Half));
+        sz.push(N::Acts(ha));
+    }
     cv.push(sub("size", "Size of LED Wall", &wn, false, sz));
     // Position
     cv.push(sub(

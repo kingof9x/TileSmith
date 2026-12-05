@@ -15,9 +15,11 @@ fn ni(m: &Map<String, Value>, k: &str) -> i64 {
 /// a drag across tiles (removing tiles or hand wiring): the last point and tile, and whether it takes tiles out
 #[derive(Default)]
 pub struct TileDrag {
-    last: Option<(f64, f64)>,
-    tile: Option<String>,
+    pub(crate) last: Option<(f64, f64)>,
+    pub(crate) tile: Option<String>,
     brush: bool,
+    /// half-tile layouts: what the press does, repeated along the drag
+    pub(crate) act: Option<crate::half::Act>,
 }
 
 /// guide lines to draw while a wall snaps: x of a vertical line, y of a horizontal one (canvas pixels)
@@ -167,12 +169,12 @@ impl Project {
     }
 
     /// goneDrag(): Remove tiles: the first tile pressed decides whether the drag takes tiles out or puts them back.
-    /// x, y are canvas pixels. Returns whether anything changed. (Half-tile layouts come with the half-tile editor.)
+    /// x, y are canvas pixels. Returns whether anything changed. On a half-tile layout a press on a tile takes the whole tile out.
     pub fn gone_drag(&mut self, d: &mut TileDrag, x: f64, y: f64, down: bool) -> bool {
         let w = self.wall().clone();
         let pc = pieces(&W::of(&w));
         if pc.lay {
-            return false;
+            return self.gone_drag_lay(d, x, y, down);
         }
         let (ox, oy, tw, th) = (ni(&w, "ox") as f64, ni(&w, "oy") as f64, ni(&w, "tw").max(1) as f64, ni(&w, "th").max(1) as f64);
         let (cols, rows) = (ni(&w, "cols"), ni(&w, "rows"));
