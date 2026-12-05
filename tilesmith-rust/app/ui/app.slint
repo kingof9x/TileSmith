@@ -29,7 +29,8 @@ export global C {
 
 // an Engineering data row; kind 0 plain, 1 warning, 2 heading
 export struct KV { k: string, v: string, kind: int }
-export struct DataSection { key: string, title: string, open: bool, rows: [KV] }
+// img: a diagram above the rows (ih = its height / width, 0 = none)
+export struct DataSection { key: string, title: string, open: bool, rows: [KV], img: image, txt: image, ih: float }
 
 export global S {
     in property <image> canvas;
@@ -112,8 +113,9 @@ component KVRow inherits Rectangle {
     hl := HorizontalLayout {
         padding-top: 5px; padding-bottom: 5px; spacing: 10px;
         if r.kind == 2: Text { text: r.k; color: C.tx; font-weight: 700; font-size: 13px; wrap: word-wrap; }
-        if r.kind != 2: Text { text: r.k; color: r.kind == 1 ? C.am : C.tx; font-weight: r.kind == 1 ? 700 : 400; font-size: 13px; wrap: word-wrap; vertical-alignment: top; max-width: 150px; horizontal-stretch: 0; }
-        if r.kind != 2: Text { text: r.v; color: r.kind == 1 ? C.am : C.tx; font-size: 13px; wrap: word-wrap; horizontal-alignment: right; vertical-alignment: top; horizontal-stretch: 1; }
+        if r.kind == 3: Text { text: r.k; color: C.mu; font-size: 12px; wrap: word-wrap; }
+        if r.kind < 2: Text { text: r.k; color: r.kind == 1 ? C.am : C.tx; font-weight: r.kind == 1 ? 700 : 400; font-size: 13px; wrap: word-wrap; vertical-alignment: top; max-width: 150px; horizontal-stretch: 0; }
+        if r.kind < 2: Text { text: r.v; color: r.kind == 1 ? C.am : C.tx; font-size: 13px; wrap: word-wrap; horizontal-alignment: right; vertical-alignment: top; horizontal-stretch: 1; }
     }
     Rectangle { y: parent.height - 1px; height: 1px; background: C.row; }
 }
@@ -342,6 +344,8 @@ export global V {
     // zMin(): 25 %, or further when needed to see the whole canvas
     out property <float> zmin: max(0.001, min(0.25, 0.8 * min(vw / (S.cw * 1px), vh / (S.ch * 1px))));
     public function fit() {
+        // before the viewport has a size, leave z at 0 so the first-fit timer does it
+        if vw <= 0 || vh <= 0 { return; }
         z = fz;
         x = (vw - S.cw * z * 1px) / 2;
         y = (vh - S.ch * z * 1px) / 2;
@@ -556,6 +560,12 @@ component Data inherits VerticalLayout {
                 Text { text: sec.title; color: C.ac; font-weight: 700; font-size: 13px; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
             }
             TouchArea { clicked => { S.data-toggle(sec.key); } }
+        }
+        // a diagram (Signal path): lines, and its text tinted in the theme's text colour
+        if sec.open && sec.ih > 0: Rectangle {
+            height: self.width * sec.ih;
+            Image { x: 0; y: 0; width: parent.width; height: parent.height; source: sec.img; }
+            Image { x: 0; y: 0; width: parent.width; height: parent.height; source: sec.txt; colorize: C.tx; }
         }
         if sec.open: VerticalLayout { for r in sec.rows: KVRow { r: r; } }
         Rectangle { height: 1px; background: C.ln; }

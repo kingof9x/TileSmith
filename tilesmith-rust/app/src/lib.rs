@@ -307,7 +307,7 @@ fn breakable(v: &str) -> String {
 
 /// the Engineering data column (info()); sections the user closed stay closed
 fn data(a: &App) -> Vec<DataSection> {
-    tilesmith_core::info::sections(&a.p)
+    let mut out: Vec<DataSection> = tilesmith_core::info::sections(&a.p)
         .into_iter()
         .map(|x| DataSection {
             open: !a.closed.contains(&x.key),
@@ -328,8 +328,18 @@ fn data(a: &App) -> Vec<DataSection> {
                     .collect::<Vec<_>>(),
             ))
             .into(),
+            ..Default::default()
         })
-        .collect()
+        .collect();
+    // the Signal path diagram goes after Redundancy
+    if let Some((pm, tm)) = tilesmith_render::sig::sig_image(&a.p) {
+        let at = out.iter().position(|x| x.key == "red").map(|i| i + 1).unwrap_or(1);
+        let ih = pm.height() as f32 / pm.width() as f32;
+        let im = |p: &tilesmith_render::tiny_skia::Pixmap| slint::Image::from_rgba8_premultiplied(slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(p.data(), p.width(), p.height()));
+        let note = KV { k: "Solid: P# lines. Dashed: R# backup lines. Pink dashes: fibre trunk.".into(), v: "".into(), kind: 3 };
+        out.insert(at, DataSection { key: "sig".into(), title: "Signal path".into(), open: !a.closed.contains("sig"), rows: Rc::new(slint::VecModel::from(vec![note])).into(), img: im(&pm), txt: im(&tm), ih });
+    }
+    out
 }
 
 /// puts the project into the window: panel rows, canvas picture and figures

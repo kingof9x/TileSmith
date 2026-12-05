@@ -167,6 +167,8 @@ pub struct RedPlan {
     pub ports: Vec<(usize, PortPos)>,
     pub lim: bool,
     pub fib_short: bool,
+    /// fibre walls
+    pub fib: Vec<bool>,
     pub loops: usize,
     pub backs: usize,
 }
@@ -326,7 +328,7 @@ pub fn red_plan(s: &Map<String, Value>, walls: &[Map<String, Value>], plan: &[Ve
     }
     mir.sort();
     let backs = ports.iter().filter(|(_, o)| o.r.is_some_and(|r| r.0 == "back")).count();
-    RedPlan { pp, p: pn, main, back: mir.len(), bu: mir, spare, short_p, left: if lim { procs } else { 0 }, got, why, ports, lim, fib_short, loops: q - pn, backs }
+    RedPlan { pp, p: pn, main, back: mir.len(), bu: mir, spare, short_p, left: if lim { procs } else { 0 }, got, why, ports, lim, fib_short, fib, loops: q - pn, backs }
 }
 
 fn red_rows(s: &Map<String, Value>, walls: &[Map<String, Value>], rp: &RedPlan) -> Vec<Row> {
