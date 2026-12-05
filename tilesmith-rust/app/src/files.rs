@@ -201,6 +201,7 @@ pub fn export_labels(_: &Project) -> Option<Result<String, String>> {
     None
 }
 
+#[cfg(not(target_os = "android"))]
 fn save_pdf(name: &str, what: &str, f: impl FnOnce() -> Result<(Vec<u8>, usize), String>) -> Option<Result<String, String>> {
     let path = rfd::FileDialog::new().add_filter("PDF", &["pdf"]).set_file_name(name).save_file()?;
     Some(match f() {
