@@ -5,7 +5,7 @@
 //   - save files where the person picks (system Save dialog), and stream a video recording to a file
 //   - open web and mail links in the system browser / mail app; the window itself only ever shows the app
 //   - keep the computer awake while NDI® or a recording runs
-//   - real NDI® output (ndi.rs)
+//   - real NDI® output (ndi.rs), and Spout output on Windows (spout.rs)
 //   - the displays, "Take over a display" output windows and the other windows the page opens (display.rs)
 // Big data (exports, video, NDI® frames) arrives as raw bytes with its details in x-ts-* headers.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
@@ -14,6 +14,8 @@ mod display;
 mod ndi;
 #[cfg(windows)]
 mod shm;
+#[cfg(windows)]
+mod spout;
 
 use std::collections::HashMap;
 use std::io::Write;
@@ -209,6 +211,47 @@ async fn ndi_send_shared(app: AppHandle, n: State<'_, ndi::Ndi>, id: u32, w: i32
     }
 }
 
+// Spout (Windows): a sender for the page's sender `id` on graphics card `gpu` (-1 = Automatic). Frames go through
+// shared memory like NDI®; see spout.rs.
+#[tauri::command]
+async fn spout_create(app: AppHandle, id: u32, name: String, gpu: i32) -> Result<serde_json::Value, String> {
+    #[cfg(windows)]
+    {
+        let r = app.state::<spout::Spout>().create(res_dir(&app), id, &name, gpu)?;
+        serde_json::to_value(r).map_err(|e| e.to_string())
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (app, id, name, gpu);
+        Err("Spout is only on Windows".into())
+    }
+}
+#[tauri::command]
+async fn spout_send_shared(app: AppHandle, id: u32, w: u32, h: u32) -> Result<bool, String> {
+    #[cfg(windows)]
+    {
+        let len = (w as usize) * (h as usize) * 4;
+        app.state::<shm::Shm>().with(id, len, |px| app.state::<spout::Spout>().send(id, w, h, px))?
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (app, id, w, h);
+        Err("Spout is only on Windows".into())
+    }
+}
+#[tauri::command]
+async fn spout_destroy(app: AppHandle, id: u32) {
+    #[cfg(windows)]
+    {
+        app.state::<spout::Spout>().destroy(id);
+        if let Some(w) = app.get_webview_window("main") {
+            app.state::<shm::Shm>().close(&w, id);
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = (app, id);
+}
+
 // The window only ever shows the app itself (and blank windows the app writes into). A link that would take it
 // anywhere else is stopped; web and mail links open in the system browser / mail app instead.
 fn app_url(u: &tauri::Url) -> bool {
@@ -240,16 +283,30 @@ fn main() {
             ndi_shared,
             ndi_send_shared,
             display::displays,
-            display::output_place
+            display::output_place,
+            spout_create,
+            spout_send_shared,
+            spout_destroy
         ])
         .setup(|app| {
+            // what the page needs to know before its script runs: whether Spout is built in, and its graphics cards
+            #[allow(unused_mut)]
+            let mut share = String::from("null");
             #[cfg(windows)]
-            app.manage(shm::Shm::default());
+            {
+                app.manage(shm::Shm::default());
+                app.manage(spout::Spout::default());
+                let log = app.path().app_data_dir().ok();
+                if let Some(i) = app.state::<spout::Spout>().info(res_dir(app.handle()), log) {
+                    share = serde_json::to_string(&i).unwrap_or(share);
+                }
+            }
             let cfg = app.config().app.windows.first().cloned().ok_or("no window in tauri.conf.json")?;
             let h = app.handle().clone();
             let h2 = app.handle().clone();
             let w = tauri::WebviewWindowBuilder::from_config(app.handle(), &cfg)?
                 .on_new_window(move |u, f| display::on_new_window(&h2, u, f))
+                .initialization_script(format!("window.__TS_SHARE__={share};"))
                 .on_navigation(move |u| {
                     if app_url(u) {
                         return true;
@@ -283,6 +340,8 @@ fn main() {
         .run(|app, ev| {
             if let tauri::RunEvent::ExitRequested { .. } = ev {
                 app.state::<ndi::Ndi>().destroy_all();
+                #[cfg(windows)]
+                app.state::<spout::Spout>().destroy_all();
             }
         });
 }

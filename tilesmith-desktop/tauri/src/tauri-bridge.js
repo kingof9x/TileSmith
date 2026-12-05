@@ -72,7 +72,41 @@
     load: function () { return invoke('ndi_load'); },
     stats: stats
   };
+  // Spout (Windows): same pattern as NDI® (sync create, frames through shared memory, one in flight per sender).
+  // window.__TS_SHARE__ (set by Rust before the page loads) says whether Spout is built in and lists the graphics cards.
+  var SI = window.__TS_SHARE__ || null, sid = 100000;
+  var share = SI && {
+    kind: SI.kind, gpus: SI.gpus || [], log: SI.log || '', gpu: '', err: '',
+    // a sender named `name` on graphics card `gpu` (index into gpus, -1 = Automatic); returns its record
+    create: function (name, gpu) {
+      var r = { id: ++sid, ready: false, dead: false, busy: false, name: name, fail: 0 };
+      invoke('spout_create', { id: r.id, name: String(name), gpu: gpu | 0 })
+        .then(function (x) { r.name = x.name || name; share.gpu = x.gpu || share.gpu; r.ready = true; if (r.dead) invoke('spout_destroy', { id: r.id }); })
+        .catch(function (e) { share.err = String(e); });
+      return r;
+    },
+    // sends one RGBA frame; false = skipped (not ready yet or the last frame is still on its way)
+    send: function (r, d, w, h) {
+      if (share.err) { var e = share.err; share.err = ''; throw Error(e); }
+      if (!shared) throw Error('Spout needs WebView2 shared memory, which this computer\'s WebView2 does not have. Update Microsoft Edge WebView2, then try again.');
+      if (!r.ready || r.busy) return false;
+      var len = w * h * 4;
+      if (!r.sh || r.sh.byteLength < len) { getShared(r.id, r, len); return false; }
+      r.busy = true;
+      new Uint8Array(r.sh, 0, len).set(d.length === len ? d : d.subarray(0, len));
+      invoke('spout_send_shared', { id: r.id, w: w, h: h })
+        .then(function (ok) {
+          if (ok) r.fail = 0;
+          else if (++r.fail >= 120) share.err = 'Spout could not send frames on ' + (share.gpu || 'the graphics card') + '. Pick another card under Spout options › Graphics card, or update the graphics driver.' + (share.log ? ' Details: ' + share.log : '');
+        }, function (e) { share.err = String(e); })
+        .finally(function () { r.busy = false; });
+      return true;
+    },
+    name: function (r) { return r && r.name; },
+    release: function (r) { if (!r || r.dead) return; r.dead = true; if (r.ready) invoke('spout_destroy', { id: r.id }).catch(function () {}); }
+  };
   window.TSM = {
+    share: share,
     platform: 'tauri',
     os: (navigator.userAgent.match(/Windows/) ? 'win32' : /Mac OS X/.test(navigator.userAgent) ? 'darwin' : 'linux'),
     // save a Blob or text to a file the person picks in the system Save dialog; resolves true when saved, false when cancelled

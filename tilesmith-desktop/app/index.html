@@ -6543,10 +6543,10 @@ addEventListener('beforeunload',ndiStop);
 // ---------- Spout (Windows) and Syphon (Mac) output (desktop app): shares the master canvas with other programs on
 // this computer through the graphics card. Spout uses SpoutDX.dll from the Spout SDK (BSD licence) through koffi;
 // Syphon uses node-syphon's syphon.node (MIT) with Syphon.framework (BSD). Both are packed into the app at build time.
-const SHK=DESK?(WIN?'Spout':MAC?'Syphon':''):'',SHN=SHK||'Spout / Syphon';
+const SHK=DESK?(WIN?'Spout':MAC?'Syphon':''):TAURI&&TSM.share?TSM.share.kind:'',SHN=SHK||'Spout / Syphon';
 let shOut=null,SHL=null;
 // the library this copy of TileSmith was built with (or the project's bin folder when run with npm start)
-function shFind(){if(shFind.r!==undefined)return shFind.r;let r=null;
+function shFind(){if(shFind.r!==undefined)return shFind.r;if(TAURI)return shFind.r=TSM.share?'tauri':null;let r=null;
 try{if(SHK){const fs=require('fs'),path=require('path'),rp=process.resourcesPath,cw=process.cwd(),c=[];
  if(SHK=='Spout'){if(rp)c.push([path.join(rp,'spout','SpoutDX.dll')]);c.push([path.join(cw,'bin','spout','SpoutDX.dll')])}
  else{if(rp)c.push([path.join(rp,'syphon.node'),path.join(rp,'..','Frameworks','Syphon.framework')]);c.push([path.join(cw,'bin','mac','syphon','bin','syphon.node'),path.join(cw,'bin','mac','syphon','Frameworks','Syphon.framework')])}
@@ -6564,7 +6564,7 @@ const SH_TXT=(()=>{const a=(h,t)=>`<a class="ext" href="${h}" target="_blank" re
 function shMsg(t,bad){const e=$('#shs');if(e){e.textContent=t;e.className=bad?'bad':'ok'}if(bad)toast(t)}
 // shLoad(): loads the Spout (Windows, through koffi and SpoutLibrary.dll) or Syphon (Mac, through a small native add-
 // on) library once and returns its function table SHL. Throws a plain-words error when this copy has no library.
-function shLoad(){if(SHL)return SHL;const f=shFind();if(!f)throw Error(SHN+' is not built into this copy of TileSmith.');
+function shLoad(){if(SHL)return SHL;const f=shFind();if(!f)throw Error(SHN+' is not built into this copy of TileSmith.');if(TAURI)return SHL=TSM.share;
 if(SHK=='Spout'){const koffi=require('koffi');let lib;try{lib=koffi.load(f)}catch(e){throw Error('SpoutDX.dll failed to load ('+f+'). '+e.message)}
  // SpoutDX is a C++ class: its exported methods are called by their exact (decorated) names with the object as the first argument
  const fn=(n,r,a)=>lib.func(n,r,a),L={ctor:fn('??0spoutDX@@QEAA@XZ','void *',['void *']),setName:fn('?SetSenderName@spoutDX@@QEAA_NPEBD@Z','bool',['void *','const char *']),
@@ -6589,10 +6589,12 @@ if(!A||typeof A.MetalServer!='function')throw Error('Syphon module has no Metal 
 // on another). On laptops with two graphics chips the default card is often the built-in one while Resolume runs on the
 // fast one, and the receiver then shows black. So the sender uses the card chosen under Spout options -> Graphics card:
 // Automatic = Windows' high-performance card (else the first card that is not Intel or Microsoft), or one named card.
-function shGpus(){if(shGpus.r)return shGpus.r;const r=['Automatic'],ix=[-1];
+function shGpus(){if(shGpus.r)return shGpus.r;const r=['Automatic'],ix=[-1];if(TAURI&&TSM.share){TSM.share.gpus.forEach((g,i)=>{r.push(g);ix.push(i)});shGpus.ix=ix;return shGpus.r=r}
  try{if(SHK=='Spout'&&SH_OK){const L=shLoad(),n=L.numAdapters(L.obj),b=Buffer.alloc(256);
   for(let i=0;i<n;i++){b.fill(0);if(!L.adapterName(L.obj,i,b,256))continue;let t=b.toString('latin1').replace(/\0[\s\S]*$/,'').trim()||'Graphics card '+(i+1);if(r.includes(t))t+=' ('+(i+1)+')';r.push(t);ix.push(i)}}}catch(e){console.warn('Spout graphics cards',e)}
  shGpus.ix=ix;return shGpus.r=r}
+// shGpuIx(): the chosen card as an index into the card list (-1 = Automatic), for the Tauri build
+function shGpuIx(){const i=shGpus().indexOf(S.shGpu);return i>0?shGpus.ix[i]:-1}
 // shGpuName(L): the name of the graphics card Spout shares on, or '' if unknown (shown in the status line, because
 // Spout only works between apps on the same GPU).
 function shGpuName(L){try{const b=Buffer.alloc(256);if(L.adapterName(L.obj,L.getAdapter(L.obj),b,256))return b.toString('latin1').replace(/\0[\s\S]*$/,'').trim()}catch(e){}return ''}
@@ -6606,13 +6608,13 @@ function shUseGpu(L){const want=shGpus().includes(S.shGpu)?S.shGpu:'Automatic',G
 // shLabel(): sets the Start/Stop Spout or Syphon button text and lit state.
 function shLabel(){document.querySelectorAll('[data-a=share]').forEach(b=>{b.textContent=(shOut?'Stop ':'Start ')+SHN;b.classList.toggle('live',!!shOut);b.setAttribute('aria-pressed',!!shOut)})}
 // shName(): the sender/server name receivers actually see (Spout may add a number if the name is taken).
-function shName(){try{return shOut.kind=='Spout'?SHL.getName(SHL.obj)||shOut.name:(shOut.srv&&shOut.srv.name)||shOut.name}catch(e){return shOut.name}}
+function shName(){try{return TAURI?SHL.name(shOut.per.get(CVS[0]).T)||shOut.name:shOut.kind=='Spout'?SHL.getName(SHL.obj)||shOut.name:(shOut.srv&&shOut.srv.name)||shOut.name}catch(e){return shOut.name}}
 // shRel(s, r): releases one Spout sender or Syphon server, ignoring errors.
-function shRel(s,r){try{if(s.kind=='Spout')r.L.release(r.L.obj);else if(r.srv)r.srv.dispose()}catch(e){}}
+function shRel(s,r){try{if(r.T)SHL.release(r.T);else if(s.kind=='Spout')r.L.release(r.L.obj);else if(r.srv)r.srv.dispose()}catch(e){}}
 // shMk(i): creates the Spout sender or Syphon server for canvas i, named '<name> - <canvas>' for canvases after the
 // first. Returns its record {L or srv, sent, fail, tot}.
 function shMk(i){const s=shOut,name=outName(s.name,i),r={sent:-1,fail:0,tot:0};
- if(s.kind=='Spout'){const L2=Object.create(SHL);L2.obj=SHL.alloc();L2.want=null;shUseGpu(L2);L2.setFormat(L2.obj,28);L2.setName(L2.obj,name);r.L=L2}else r.srv=new SHL.A.MetalServer(name);return r}
+ if(TAURI)r.T=SHL.create(name,shGpuIx());else if(s.kind=='Spout'){const L2=Object.create(SHL);L2.obj=SHL.alloc();L2.want=null;shUseGpu(L2);L2.setFormat(L2.obj,28);L2.setName(L2.obj,name);r.L=L2}else r.srv=new SHL.A.MetalServer(name);return r}
 // shStop(): stops Spout/Syphon output: releases every per-canvas sender and stops the status timer and, if nothing
 // else sends, the output clock.
 function shStop(){if(!shOut)return;const s=shOut;shOut=null;clearInterval(s.st);s.per.forEach(r=>shRel(s,r));shLabel();outSync()}
@@ -6622,7 +6624,7 @@ function toggleShare(){if(!SHK){shMsg('Spout (Windows) and Syphon (Mac) output i
 if(shOut){shStop();shMsg(SHN+' stopped');toast(SHN+' stopped.',3000);return}
 if(!SH_OK){shMsg(SH_TXT.state,1);return}
 try{const L=shLoad(),name=String(S.shName||'').trim()||'TileSmith',s={kind:SHK,name,n:0,tot:0,per:new Map()},r={sent:-1,fail:0,tot:0};
- if(SHK=='Spout'){shUseGpu(L);L.setFormat(L.obj,28);L.setName(L.obj,name);r.L=L}else r.srv=new L.A.MetalServer(name);s.per.set(CVS[0],r);// 28 = DXGI_FORMAT_R8G8B8A8_UNORM, the canvas byte order
+ if(TAURI)r.T=L.create(name,shGpuIx());else if(SHK=='Spout'){shUseGpu(L);L.setFormat(L.obj,28);L.setName(L.obj,name);r.L=L}else r.srv=new L.A.MetalServer(name);s.per.set(CVS[0],r);// 28 = DXGI_FORMAT_R8G8B8A8_UNORM, the canvas byte order
  shOut=s;s.st=setInterval(shStatus,1000);shLabel();outSync();ocRun();shMsg('● Starting '+SHN+' '+name+'…');toast('● '+SHN+' '+(SHK=='Spout'?'sender':'server')+' '+name+' is live.',4000)}
 catch(e){shOut=null;shLabel();outSync();shMsg(String(e.message||e),1)}}
 // shStatus(): the 1-second status line for Spout/Syphon: name, how many canvases, frame rate and failed frames.
@@ -6634,7 +6636,7 @@ for(let i=0;i<CVS.length&&shOut;i++)withCv(i,()=>{const W=M.width,H=M.height;if(
  if(s.kind=='Syphon'){r.hc=!!r.srv.hasClients;if(i==0)s.hc=r.hc;if(!r.hc&&r.tot>0){r.sent=-1;return}}// Syphon: no app receiving, nothing to send (sent at once when one connects)
  if(S.shIdle&&r.sent===gen)return;
  const im=grabFast(),t0=performance.now();
- if(s.kind=='Spout'){const ok=r.L.send(r.L.obj,Buffer.from(im.data.buffer,im.data.byteOffset,im.data.length),W,H,0);
+ if(TAURI){if(!SHL.send(r.T,im.data,W,H))return}else if(s.kind=='Spout'){const ok=r.L.send(r.L.obj,Buffer.from(im.data.buffer,im.data.byteOffset,im.data.length),W,H,0);
   if(!ok){if(++r.fail>=(r.tot?120:3))throw Error('Spout could not send frames on '+(r.L.gpu||'the graphics card')+'. Pick another card under Spout options › Graphics card, or update the graphics driver.'+(SHL.log?' Details: '+SHL.log:''));return}r.fail=0}
  else r.srv.publishImageData(im.data,{x:0,y:0,width:W,height:H},{width:W,height:H},false);
  ema('shsend',performance.now()-t0);r.tot++;r.sent=gen;any=true});
