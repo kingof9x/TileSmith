@@ -59,6 +59,11 @@ export global S {
     callback lyr-set-fmt(string);
     callback lyr-save();
     callback next-pattern();
+    // toolbar toggles (Data, Power, Phase) and the hidden Engineering data column
+    in property <bool> tog-data;
+    in property <bool> tog-pow;
+    in property <bool> tog-phase;
+    in property <bool> hide-eng;
     // undo steps, newest first, and what Redo would redo ("" = nothing)
     in property <[string]> undo-labels;
     in property <string> redo-label;
@@ -354,6 +359,12 @@ export global V {
     out property <float> fz: max(0.001, min((vw - pad) / (S.cw * 1px), (vh - pad) / (S.ch * 1px)));
     // zMin(): 25 %, or further when needed to see the whole canvas
     out property <float> zmin: max(0.001, min(0.25, 0.8 * min(vw / (S.cw * 1px), vh / (S.ch * 1px))));
+    // centre the canvas in the viewport at the current zoom
+    public function center() {
+        if z <= 0 { fit(); return; }
+        x = (vw - S.cw * z * 1px) / 2;
+        y = (vh - S.ch * z * 1px) / 2;
+    }
     public function fit() {
         // before the viewport has a size, leave z at 0 so the first-fit timer does it
         if vw <= 0 || vh <= 0 { return; }
@@ -433,9 +444,15 @@ component Toolbar inherits FlexboxLayout {
             }
         }
     }
+    Btn { text: "Show entire canvas"; clicked => { V.fit(); } }
+    Btn { text: "Center canvas"; clicked => { V.center(); } }
+    Btn { text: "Data"; on: S.tog-data; clicked => { P.act("dwtog", ""); } }
+    Btn { text: "Power"; on: S.tog-pow; clicked => { P.act("pwtog", ""); } }
+    Btn { text: "Phase"; on: S.tog-phase; clicked => { P.act("phtog", ""); } }
     Btn { text: "Next pattern"; clicked => { S.next-pattern(); } }
     Btn { text: "Export PNG"; clicked => { S.export-png(); } }
     Btn { text: "Export PDF"; clicked => { S.export-pdf(); } }
+    Btn { text: "Export binder"; clicked => { P.act("binder", ""); } }
     Btn {
         text: "Export layers ▾";
         clicked => { S.lyr-open(); lyr-menu.show(); }
@@ -498,7 +515,7 @@ component Toolbar inherits FlexboxLayout {
             }
         }
     }
-    Btn { text: "Fit"; clicked => { V.fit(); } }
+    Btn { text: S.hide-eng ? "Show Engineering Data" : "Hide Engineering Data"; clicked => { P.act("engtog", ""); } }
     HorizontalLayout {
         spacing: 8px;
         Text { text: "Zoom"; color: C.mu; font-size: 11px; vertical-alignment: center; }
@@ -691,7 +708,7 @@ export component AppWindow inherits Window {
             Wall { }
         }
         Rectangle {
-            width: 310px; background: C.pn;
+            width: S.hide-eng ? 0px : 310px; visible: !S.hide-eng; background: C.pn;
             dsv := ScrollView { VerticalLayout { width: dsv.visible-width; padding: 16px; alignment: start; Data { } } }
         }
     }
@@ -705,7 +722,7 @@ export component AppWindow inherits Window {
                 Left { }
                 Toolbar { padding: 0; }
                 Wall { height: self.width * 0.75; }
-                Data { }
+                if !S.hide-eng: Data { }
             }
         }
     }

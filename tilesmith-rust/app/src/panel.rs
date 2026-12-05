@@ -333,6 +333,7 @@ fn tree(p: &Project, ui: &Ui, icons: &Icons) -> Vec<N> {
             }
         }
         ha.push(act_on("hedit", if ui.edit == Edit::Half { "Stop marking" } else { "Mark half tiles" }, "", ui.edit == Edit::Half));
+        ha.push(act("hclr", "Clear half tiles", ""));
         sz.push(N::Acts(ha));
     }
     cv.push(sub("size", "Size of LED Wall", &wn, false, sz));

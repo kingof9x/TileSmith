@@ -356,6 +356,10 @@ fn show(ui: &AppWindow, a: &App) {
     let l: Vec<slint::SharedString> = a.un.labels().into_iter().map(Into::into).collect();
     s.set_undo_labels(Rc::new(slint::VecModel::from(l)).into());
     s.set_redo_label(a.un.redo_label().unwrap_or("").into());
+    s.set_tog_data(a.p.get_b("showData"));
+    s.set_tog_pow(a.p.get_b("showPow"));
+    s.set_tog_phase(a.p.get_b("phaseView"));
+    s.set_hide_eng(a.p.get_b("hideEng"));
 }
 
 /// updates the panel rows in place, so a box being typed in keeps its focus
@@ -469,6 +473,33 @@ fn do_act(a: &mut App, act: &str, v: &str) -> Option<String> {
         "arr" => p.arrange(v),
         "al" => p.align(v),
         "gclr" => p.restore_tiles(),
+        "hclr" => {
+            p.wall_mut().insert("half".into(), json!([]));
+            p.wall_mut().insert("lay".into(), json!({}));
+        }
+        // toolbar toggles: data paths, power paths, phase colours, the Engineering data column
+        "dwtog" => {
+            let on = !p.get_b("showData");
+            p.set_value("showData", json!(on));
+            if !on && a.ui.edit == Edit::Wire {
+                a.ui.edit = Edit::None;
+            }
+        }
+        "pwtog" => {
+            let on = !p.get_b("showPow");
+            p.set_value("showPow", json!(on));
+            if !on && a.ui.edit == Edit::PWire {
+                a.ui.edit = Edit::None;
+            }
+        }
+        "phtog" => {
+            let on = !p.get_b("phaseView");
+            p.set_value("phaseView", json!(on));
+        }
+        "engtog" => {
+            let on = !p.get_b("hideEng");
+            p.set_value("hideEng", json!(on));
+        }
         "sw" => {
             p.set("bc", v);
         }
