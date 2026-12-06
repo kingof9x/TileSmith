@@ -1417,6 +1417,7 @@ fn tree(p: &Project, ui: &Ui, icons: &Icons) -> Vec<N> {
     let gp = vec![
         N::Row(vec![Fld { on: ui.gpu, ..wide(fld("gpuDraw", "Draw with the graphics card (GPU)", 2)) }]),
         note("The canvas and its moving patterns are drawn by the graphics card and kept in its memory (Direct3D 12, Metal or Vulkan), so the CPU and system memory stay free. Turn it off if the window flickers or stays blank on this computer. Takes effect the next time TileSmith starts."),
+        note(&format!("A log of how the canvas is drawn and how fast frames come is saved to {}", crate::files::log_path())),
     ];
     out.push(N::Sec(
         "Animation Options",

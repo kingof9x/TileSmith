@@ -203,10 +203,27 @@ fn draw_canvas(ui: &AppWindow, a: &App) {
             let mut g = g.borrow_mut();
             let g = g.as_mut()?;
             if !g.fits(c) {
+                if g.on_card() {
+                    files::log(&format!("canvas {}x{} too big for the graphics card: drawn on the CPU", c.cw, c.ch));
+                }
+                g.unload();
                 return None;
             }
-            g.load(tilesmith_render::scene::Scene::new(c, &a.p.s, a.p.ac, t));
-            g.draw(c, &a.p.s, t)
+            let t0 = std::time::Instant::now();
+            let sc = tilesmith_render::scene::Scene::new(c, &a.p.s, a.p.ac, t);
+            let t1 = t0.elapsed();
+            let kinds: Vec<String> = sc.walls.iter().map(|w| format!("{:?}", w.kind)).collect();
+            g.load(sc);
+            let img = g.draw(c, &a.p.s, t);
+            files::log(&format!(
+                "canvas {}x{} on the graphics card: still parts {:.1} ms, sent {:.1} ms, moving walls {:?}",
+                c.cw,
+                c.ch,
+                t1.as_secs_f64() * 1000.0,
+                (t0.elapsed() - t1).as_secs_f64() * 1000.0,
+                kinds
+            ));
+            img
         });
         if let Some(img) = pic {
             *a.anim.borrow_mut() = None;
@@ -227,6 +244,75 @@ fn draw_canvas(ui: &AppWindow, a: &App) {
 thread_local! {
     /// the canvas drawing on the graphics card, once the window has set up wgpu
     static GPU: RefCell<Option<gpu::Gpu>> = const { RefCell::new(None) };
+}
+
+/// " · GPU" when the canvas is drawn on the graphics card, " · CPU" otherwise (next to the fps)
+fn where_drawn() -> &'static str {
+    #[cfg(not(target_os = "android"))]
+    if GPU.with(|g| g.borrow().as_ref().is_some_and(|g| g.on_card())) {
+        return " · GPU";
+    }
+    " · CPU"
+}
+
+/// frame timing for the log: gaps between screen refreshes and time spent drawing, written once a second
+#[derive(Default)]
+struct Stats {
+    last: Option<std::time::Instant>,
+    gaps: Vec<f64>,
+    draws: Vec<f64>,
+    since: Option<std::time::Instant>,
+}
+
+impl Stats {
+    fn tick(&mut self) {
+        let now = std::time::Instant::now();
+        if let Some(l) = self.last {
+            self.gaps.push((now - l).as_secs_f64() * 1000.0);
+        }
+        self.last = Some(now);
+    }
+    fn drawn(&mut self, ms: f64) {
+        self.draws.push(ms);
+    }
+    fn report(&mut self, fps: f64, at: &str) {
+        let since = *self.since.get_or_insert_with(std::time::Instant::now);
+        if self.gaps.is_empty() {
+            self.last = None;
+            return;
+        }
+        if since.elapsed().as_secs_f64() < 1.0 {
+            return;
+        }
+        let f = |v: &[f64]| {
+            if v.is_empty() {
+                return "-".to_string();
+            }
+            let mx = v.iter().cloned().fold(0.0, f64::max);
+            let mn = v.iter().cloned().fold(f64::MAX, f64::min);
+            format!(
+                "{:.1}/{:.1}/{:.1}",
+                mn,
+                v.iter().sum::<f64>() / v.len() as f64,
+                mx
+            )
+        };
+        let late = self.gaps.iter().filter(|g| **g > 20.0).count();
+        files::log(&format!(
+            "{fps:.0} fps{at}: refresh gap min/avg/max {} ms ({} refreshes, {late} over 20 ms), canvas draw min/avg/max {} ms ({} drawn)",
+            f(&self.gaps),
+            self.gaps.len(),
+            f(&self.draws),
+            self.draws.len()
+        ));
+        self.gaps.clear();
+        self.draws.clear();
+        self.since = Some(std::time::Instant::now());
+    }
+}
+
+thread_local! {
+    static STATS: RefCell<Stats> = RefCell::new(Stats::default());
 }
 
 thread_local! {
@@ -1175,16 +1261,49 @@ pub fn run() -> Result<(), slint::PlatformError> {
                 .renderer_name(r.into())
                 .select()
         };
-        let wgpu = || {
+        let wgpu = |big: bool| {
+            // the fast graphics card when there are two (a laptop's own chip shares system memory), and textures up to
+            // 8192 pixels so a 4K canvas fits (Slint's default allows only 2048)
+            let mut st = slint::wgpu_30::WGPUSettings::default();
+            if big {
+                st.power_preference = slint::wgpu_30::wgpu::PowerPreference::HighPerformance;
+                st.device_required_limits = slint::wgpu_30::wgpu::Limits::default();
+            }
             slint::BackendSelector::new()
                 .backend_name("winit".into())
                 .renderer_name("skia".into())
-                .require_wgpu_30(slint::wgpu_30::WGPUConfiguration::default())
+                .require_wgpu_30(slint::wgpu_30::WGPUConfiguration::Automatic(st))
                 .select()
         };
-        if !files::gpu_on() || wgpu().is_err() {
-            let _ = sel("software");
+        files::log(&format!(
+            "TileSmith Rust {} on {} {}, Draw with the graphics card: {}",
+            env!("CARGO_PKG_VERSION"),
+            std::env::consts::OS,
+            std::env::consts::ARCH,
+            if files::gpu_on() { "on" } else { "off" }
+        ));
+        let pick = if !files::gpu_on() {
+            "software (turned off)".to_string()
+        } else {
+            match wgpu(true) {
+                Ok(()) => "wgpu, fast graphics card, 8192 px textures".into(),
+                Err(e1) => match wgpu(false) {
+                    Ok(()) => format!("wgpu, Slint defaults (first try failed: {e1})"),
+                    Err(e2) => format!("software (wgpu failed: {e1} / {e2})"),
+                },
+            }
+        };
+        if pick.starts_with("software") {
+            let r = sel("software");
+            files::log(&format!(
+                "window renderer: {pick}{}",
+                if r.is_err() { " - FAILED" } else { "" }
+            ));
+        } else {
+            files::log(&format!("window renderer: {pick}"));
         }
+    } else {
+        files::log("window renderer: set by SLINT_BACKEND");
     }
     let ui = AppWindow::new()?;
     let items = Rc::new(slint::VecModel::<Item>::default());
@@ -1212,12 +1331,26 @@ pub fn run() -> Result<(), slint::PlatformError> {
                 slint::GraphicsAPI::WGPU30 { device, queue, .. },
             ) = (&st, api)
             {
+                let ai = device.adapter_info();
+                files::log(&format!(
+                    "graphics card: {} ({:?}, {:?}, driver {} {}), largest texture {} px",
+                    ai.name,
+                    ai.device_type,
+                    ai.backend,
+                    ai.driver,
+                    ai.driver_info,
+                    device.limits().max_texture_dimension_2d
+                ));
+                device.on_uncaptured_error(std::sync::Arc::new(|e| {
+                    files::log(&format!("GPU error: {e}"))
+                }));
                 GPU.with(|g| *g.borrow_mut() = Some(gpu::Gpu::new(device, queue)));
                 if let (Some(ui), Ok(a)) = (wk.upgrade(), ab.try_borrow()) {
                     draw_canvas(&ui, &a);
                 }
             }
             if let slint::RenderingState::RenderingTeardown = &st {
+                files::log("graphics card released");
                 GPU.with(|g| *g.borrow_mut() = None);
             }
         });
@@ -1527,10 +1660,21 @@ pub fn run() -> Result<(), slint::PlatformError> {
         // per 60th of a second, like a 60 Hz screen
         let prev = std::cell::Cell::new(std::time::Instant::now());
         ui.global::<V>().on_frame(move || {
-            if prev.get().elapsed().as_secs_f64() < 1.0 / 60.0 - 0.0012 {
-                return;
+            // on the graphics card every screen refresh is drawn (60, 120, 165 Hz...); on the CPU at most 60 a second,
+            // keeping an even beat (the next frame is due 1/60 s after the last one was due, not after it came)
+            #[cfg(not(target_os = "android"))]
+            let card = GPU.with(|g| g.borrow().as_ref().is_some_and(|g| g.on_card()));
+            #[cfg(target_os = "android")]
+            let card = false;
+            STATS.with(|st| st.borrow_mut().tick());
+            if !card {
+                let (now, due) = (std::time::Instant::now(), prev.get());
+                if now < due {
+                    return;
+                }
+                let step = std::time::Duration::from_micros(16_667);
+                prev.set(if now - due > step { now } else { due } + step);
             }
-            prev.set(std::time::Instant::now());
             FRAMES.with(|f| f.set(f.get() + 1));
             let Ok(a) = ab.try_borrow() else { return };
             if a.drag.is_some() {
@@ -1547,7 +1691,9 @@ pub fn run() -> Result<(), slint::PlatformError> {
             }
             last.set(k);
             if let Some(ui) = wk.upgrade() {
+                let t0 = std::time::Instant::now();
                 step_canvas(&ui, &a);
+                STATS.with(|st| st.borrow_mut().drawn(t0.elapsed().as_secs_f64() * 1000.0));
             }
         });
     }
@@ -1584,6 +1730,7 @@ pub fn run() -> Result<(), slint::PlatformError> {
                 let dt = t0.get().elapsed().as_secs_f64().max(0.001);
                 t0.set(std::time::Instant::now());
                 let n = FRAMES.with(|f| f.replace(0));
+                STATS.with(|st| st.borrow_mut().report(n as f64 / dt, where_drawn()));
                 if log_fps {
                     eprintln!("fps {:.1}", n as f64 / dt);
                 }
@@ -1593,7 +1740,7 @@ pub fn run() -> Result<(), slint::PlatformError> {
                     .unwrap_or(false);
                 if let Some(ui) = wk.upgrade() {
                     ui.global::<S>().set_fps(if moving {
-                        format!(" · {} fps", (n as f64 / dt).round()).into()
+                        format!(" · {} fps{}", (n as f64 / dt).round(), where_drawn()).into()
                     } else {
                         " · still".into()
                     });

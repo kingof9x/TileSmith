@@ -532,3 +532,37 @@ mod tests {
         assert_eq!(super::civil(20427), (2025, 12, 5));
     }
 }
+
+/// tilesmith-rust.log in the settings folder: what the app picked for drawing and how fast frames come, for tracing
+/// performance problems. Started fresh each run (the last run is kept as tilesmith-rust.old.log).
+pub fn log(line: &str) {
+    use std::io::Write;
+    use std::sync::{Mutex, OnceLock};
+    static F: OnceLock<Mutex<Option<std::fs::File>>> = OnceLock::new();
+    static T0: OnceLock<std::time::Instant> = OnceLock::new();
+    let t = T0
+        .get_or_init(std::time::Instant::now)
+        .elapsed()
+        .as_secs_f64();
+    let f = F.get_or_init(|| {
+        let f = settings_dir().and_then(|d| {
+            let _ = std::fs::create_dir_all(&d);
+            let p = d.join("tilesmith-rust.log");
+            let _ = std::fs::rename(&p, d.join("tilesmith-rust.old.log"));
+            std::fs::File::create(p).ok()
+        });
+        Mutex::new(f)
+    });
+    if let Ok(mut g) = f.lock() {
+        if let Some(f) = g.as_mut() {
+            let _ = writeln!(f, "{t:9.3}  {line}");
+        }
+    }
+}
+
+/// where the log is, for the panel
+pub fn log_path() -> String {
+    settings_dir()
+        .map(|d| d.join("tilesmith-rust.log").display().to_string())
+        .unwrap_or_default()
+}

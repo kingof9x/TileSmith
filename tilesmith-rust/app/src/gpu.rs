@@ -382,6 +382,18 @@ impl Gpu {
         self.scene = Some(sc);
     }
 
+    /// the canvas is drawn on the card (not too big for it)
+    pub fn on_card(&self) -> bool {
+        self.scene.is_some()
+    }
+
+    /// forget the loaded canvas (the next one is drawn on the CPU)
+    pub fn unload(&mut self) {
+        self.scene = None;
+        self.draws.clear();
+        self.out = None;
+    }
+
     /// is anything on the loaded canvas moving
     pub fn moving(&self) -> bool {
         self.scene.as_ref().is_some_and(|s| !s.walls.is_empty())
