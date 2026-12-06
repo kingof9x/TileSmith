@@ -568,7 +568,8 @@ pub fn log_path() -> String {
 }
 
 /// the file that keeps the way that worked; renamed when the ways change, so every computer tries the first one again
-const GPU_WAY: &str = "gpu-way-2.txt";
+const GPU_WAY: &str = "gpu-way-3.txt";
+const GPU_START: &str = "gpu-start-3.txt";
 
 /// gpu-start.txt holds the way of starting with the graphics card being tried (0 the fast card with 4K textures, 1 the
 /// system's default card with 4K textures, 2 Slint's defaults). Still there at the next start, that way crashed or
@@ -580,8 +581,8 @@ pub fn gpu_way() -> u8 {
             .ok()
             .and_then(|t| t.trim().parse::<u8>().ok())
     };
-    if let Some(w) = rd("gpu-start.txt") {
-        let _ = std::fs::remove_file(d.join("gpu-start.txt"));
+    if let Some(w) = rd(GPU_START) {
+        let _ = std::fs::remove_file(d.join(GPU_START));
         let n = (w + 1).min(3);
         let _ = std::fs::write(d.join(GPU_WAY), n.to_string());
         return n;
@@ -592,7 +593,7 @@ pub fn gpu_way() -> u8 {
 /// starting with way `w` (None: the start worked)
 pub fn gpu_trial(w: Option<u8>) {
     let Some(d) = settings_dir() else { return };
-    let p = d.join("gpu-start.txt");
+    let p = d.join(GPU_START);
     match w {
         Some(w) => {
             let _ = std::fs::create_dir_all(&d);
@@ -608,6 +609,6 @@ pub fn gpu_trial(w: Option<u8>) {
 pub fn gpu_way_reset() {
     if let Some(d) = settings_dir() {
         let _ = std::fs::remove_file(d.join(GPU_WAY));
-        let _ = std::fs::remove_file(d.join("gpu-start.txt"));
+        let _ = std::fs::remove_file(d.join(GPU_START));
     }
 }

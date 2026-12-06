@@ -1377,6 +1377,9 @@ pub fn run() -> Result<(), slint::PlatformError> {
         }
         if way == 3 {
             files::gpu_trial(None);
+            if files::gpu_on() {
+                files::log("the graphics card did not work in earlier starts: drawing on the CPU (turn Draw with the graphics card off and on again to retry)");
+            }
             let r = sel("software");
             files::log(&format!(
                 "window renderer: CPU (software){}",
