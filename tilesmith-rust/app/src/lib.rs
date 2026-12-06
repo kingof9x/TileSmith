@@ -13,6 +13,8 @@ use tilesmith_core::{tables, Project};
 
 mod accent;
 mod files;
+#[cfg(not(target_os = "android"))]
+mod gpu;
 mod icons;
 mod panel;
 mod tray;
@@ -193,14 +195,38 @@ fn draw_canvas(ui: &AppWindow, a: &App) {
     let c = a.p.canvas();
     s.set_cw(c.cw as i32);
     s.set_ch(c.ch as i32);
-    // a canvas with moving patterns keeps what does not move, so each frame only redraws the moving walls
     let t = clock();
+    // on the graphics card when it is ready: the still parts go to the card once and it draws the moving patterns
+    #[cfg(not(target_os = "android"))]
+    {
+        let pic = GPU.with(|g| {
+            let mut g = g.borrow_mut();
+            let g = g.as_mut()?;
+            if !g.fits(c) {
+                return None;
+            }
+            g.load(tilesmith_render::scene::Scene::new(c, &a.p.s, a.p.ac, t));
+            g.draw(c, &a.p.s, t)
+        });
+        if let Some(img) = pic {
+            *a.anim.borrow_mut() = None;
+            s.set_canvas(img);
+            return;
+        }
+    }
+    // a canvas with moving patterns keeps what does not move, so each frame only redraws the moving walls
     let an = tilesmith_render::Anim::new(c, &a.p.s, a.p.ac, t);
     match &an {
         Some(x) => put_canvas(ui, &x.frame),
         None => put_canvas(ui, &tilesmith_render::render_at(c, &a.p.s, a.p.ac, t)),
     }
     *a.anim.borrow_mut() = an;
+}
+
+#[cfg(not(target_os = "android"))]
+thread_local! {
+    /// the canvas drawing on the graphics card, once the window has set up wgpu
+    static GPU: RefCell<Option<gpu::Gpu>> = const { RefCell::new(None) };
 }
 
 thread_local! {
@@ -220,6 +246,18 @@ fn put_canvas(ui: &AppWindow, pm: &tilesmith_render::tiny_skia::Pixmap) {
 
 /// the next frame of the moving patterns
 fn step_canvas(ui: &AppWindow, a: &App) {
+    #[cfg(not(target_os = "android"))]
+    {
+        let pic = GPU.with(|g| {
+            let mut g = g.borrow_mut();
+            let g = g.as_mut().filter(|g| g.moving())?;
+            g.draw(a.p.canvas(), &a.p.s, clock())
+        });
+        if let Some(img) = pic {
+            ui.global::<S>().set_canvas(img);
+            return;
+        }
+    }
     let mut an = a.anim.borrow_mut();
     match an.as_mut() {
         Some(x) => {
@@ -1126,8 +1164,9 @@ fn do_act(a: &mut App, act: &str, v: &str) -> Option<String> {
 }
 
 pub fn run() -> Result<(), slint::PlatformError> {
-    // the window is drawn by the graphics card with Skia (Direct3D / Metal / OpenGL), or on the CPU by Slint's software
-    // renderer when that is turned off or the graphics card cannot be used (SLINT_BACKEND still overrides both)
+    // with "Draw with the graphics card" on, the window uses wgpu (Direct3D 12 / Metal / Vulkan) and the canvas is drawn
+    // on the card too (gpu.rs); otherwise, or when the card can't be used, Slint's software renderer draws on the CPU
+    // (SLINT_BACKEND still overrides both)
     #[cfg(not(target_os = "android"))]
     if std::env::var_os("SLINT_BACKEND").is_none() {
         let sel = |r: &str| {
@@ -1136,7 +1175,14 @@ pub fn run() -> Result<(), slint::PlatformError> {
                 .renderer_name(r.into())
                 .select()
         };
-        if !files::gpu_on() || sel("skia").is_err() {
+        let wgpu = || {
+            slint::BackendSelector::new()
+                .backend_name("winit".into())
+                .renderer_name("skia".into())
+                .require_wgpu_30(slint::wgpu_30::WGPUConfiguration::default())
+                .select()
+        };
+        if !files::gpu_on() || wgpu().is_err() {
             let _ = sel("software");
         }
     }
@@ -1155,6 +1201,27 @@ pub fn run() -> Result<(), slint::PlatformError> {
         tray_pick: String::new(),
         anim: Default::default(),
     }));
+    // the window has set up wgpu: draw the canvas on the same device from now on
+    #[cfg(not(target_os = "android"))]
+    {
+        use slint::ComponentHandle;
+        let (ab, wk) = (a.clone(), ui.as_weak());
+        let _ = ui.window().set_rendering_notifier(move |st, api| {
+            if let (
+                slint::RenderingState::RenderingSetup,
+                slint::GraphicsAPI::WGPU30 { device, queue, .. },
+            ) = (&st, api)
+            {
+                GPU.with(|g| *g.borrow_mut() = Some(gpu::Gpu::new(device, queue)));
+                if let (Some(ui), Ok(a)) = (wk.upgrade(), ab.try_borrow()) {
+                    draw_canvas(&ui, &a);
+                }
+            }
+            if let slint::RenderingState::RenderingTeardown = &st {
+                GPU.with(|g| *g.borrow_mut() = None);
+            }
+        });
+    }
     // for screenshots only: MOCK_SCHEME=dark or light overrides the system setting
     match std::env::var("MOCK_SCHEME").as_deref() {
         Ok("dark") => ui.set_force_scheme(1),

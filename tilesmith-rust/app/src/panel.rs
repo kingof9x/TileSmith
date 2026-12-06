@@ -1415,8 +1415,8 @@ fn tree(p: &Project, ui: &Ui, icons: &Icons) -> Vec<N> {
     )]));
     bs.push(note("Start, Stop, Reset and Pause come with the build animation in milestone 2. These settings already shape the Engineering figures."));
     let gp = vec![
-        N::Row(vec![Fld { on: ui.gpu, ..wide(fld("gpuDraw", "Draw the window with the graphics card (GPU)", 2)) }]),
-        note("Smoother zooming and moving patterns. Turn it off if the window flickers or stays blank on this computer. Takes effect the next time TileSmith starts."),
+        N::Row(vec![Fld { on: ui.gpu, ..wide(fld("gpuDraw", "Draw with the graphics card (GPU)", 2)) }]),
+        note("The canvas and its moving patterns are drawn by the graphics card and kept in its memory (Direct3D 12, Metal or Vulkan), so the CPU and system memory stay free. Turn it off if the window flickers or stays blank on this computer. Takes effect the next time TileSmith starts."),
     ];
     out.push(N::Sec(
         "Animation Options",

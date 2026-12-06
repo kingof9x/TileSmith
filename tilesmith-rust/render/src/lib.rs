@@ -12,6 +12,7 @@ pub mod img;
 pub mod layers;
 mod overlay;
 pub mod pdf;
+pub mod scene;
 pub mod sig;
 pub mod text;
 pub use img::pat;
@@ -256,7 +257,7 @@ pub fn render_layers(
 }
 
 /// `skip`: walls whose pattern is left out
-fn render_layers_at(
+pub(crate) fn render_layers_at(
     c: &Canvas,
     s: &Map<String, Value>,
     cc: usize,
@@ -321,7 +322,7 @@ fn render_layers_at(
     pm
 }
 
-fn num(m: &Map<String, Value>, k: &str) -> f64 {
+pub(crate) fn num(m: &Map<String, Value>, k: &str) -> f64 {
     m.get(k).and_then(|v| v.as_f64()).unwrap_or(0.0)
 }
 
@@ -358,7 +359,7 @@ pub fn fill_rect(pm: &mut Pixmap, x: f64, y: f64, w: f64, h: f64, c: Color, t: T
 }
 
 /// the wall's tiles as a mask in wall pixels (the pattern shows only on real tiles)
-fn wall_mask(p: &tilesmith_core::eng::Pieces) -> Option<tiny_skia::Mask> {
+pub(crate) fn wall_mask(p: &tilesmith_core::eng::Pieces) -> Option<tiny_skia::Mask> {
     let mut mask = tiny_skia::Mask::new(p.bw.max(1) as u32, p.bh.max(1) as u32)?;
     let mut pb = PathBuilder::new();
     for t in &p.list {
@@ -517,7 +518,7 @@ pub fn pattern_at(c: &mut Pixmap, m: &Map<String, Value>, p: &str, w: f64, h: f6
                 id,
             );
         }
-        "tileshade-cycle" => tileshade_at(c, m, false, true, w, h, t),
+        "tileshade-cycle" => tileshade_at(c, m, false, true, true, w, h, t),
         "ramp" => {
             for i in 0..16 {
                 let g = (i as f64 * 255.0 / 15.0).round() as u8;
@@ -533,7 +534,7 @@ pub fn pattern_at(c: &mut Pixmap, m: &Map<String, Value>, p: &str, w: f64, h: f6
             }
         }
         "tileshade" | "tileshade-clean" => {
-            tileshade_at(c, m, p == "tileshade-clean", false, w, h, t)
+            tileshade_at(c, m, p == "tileshade-clean", false, true, w, h, t)
         }
         "white" | "red" | "green" | "blue" | "black" | "gray50" => {
             let col = match p {
@@ -552,11 +553,13 @@ pub fn pattern_at(c: &mut Pixmap, m: &Map<String, Value>, p: &str, w: f64, h: f6
 
 /// the tile-shade pattern: tiles in the wall's shade and the shade mixed half way to white, a cross and a circle,
 /// the wall name and size in the middle and the footer line
-fn tileshade_at(
+/// `tiles` false leaves the tiles out (the graphics card draws the colour-cycle tiles under the rest)
+pub(crate) fn tileshade_at(
     c: &mut Pixmap,
     m: &Map<String, Value>,
     clean: bool,
     cyc: bool,
+    tiles: bool,
     w: f64,
     h: f64,
     t: f64,
@@ -585,7 +588,7 @@ fn tileshade_at(
         0.0
     };
     let sp = ep * ep * (3.0 - 2.0 * ep);
-    for r in 0..wl.rows {
+    for r in 0..if tiles { wl.rows } else { 0 } {
         for q in 0..wl.cols {
             let (x, y) = (q as f64 * tw - gx, r as f64 * th - gy);
             if cyc {
@@ -706,8 +709,8 @@ pub fn foot_pad(m: &Map<String, Value>, h: f64) -> f64 {
 }
 
 const TCYC: [&str; 3] = ["#ff0000", "#00ff00", "#0000ff"];
-const TC_STEP: f64 = 2.5;
-const TC_SLIDE: f64 = 1.5;
+pub(crate) const TC_STEP: f64 = 2.5;
+pub(crate) const TC_SLIDE: f64 = 1.5;
 
 /// tcycTile: one tile of the colour-cycle pattern: colour i, with colour i+1 sliding in from the left as p goes 0 to 1
 fn tcyc_tile(c: &mut Pixmap, i: i64, x: f64, y: f64, tw: f64, th: f64, p: f64) {
@@ -757,7 +760,7 @@ fn stroke(c: &mut Pixmap, pb: PathBuilder, width: f64, col: Color) {
 }
 
 /// CSS hsl(h, 100%, 50%)
-fn hsl(h: f64) -> Color {
+pub(crate) fn hsl(h: f64) -> Color {
     let f = |n: f64| {
         let k = (n + h / 30.0) % 12.0;
         0.5 - 0.5 * (k - 3.0).min(9.0 - k).clamp(-1.0, 1.0)

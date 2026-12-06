@@ -55,7 +55,7 @@ pub(crate) fn scrolls(m: &Map<String, Value>) -> bool {
 }
 
 /// how far a scrolling pattern has moved at time t, wrapped to the pattern size (scrollOff)
-fn scroll_off(m: &Map<String, Value>, w: f64, h: f64, t: f64) -> (f64, f64) {
+pub(crate) fn scroll_off(m: &Map<String, Value>, w: f64, h: f64, t: f64) -> (f64, f64) {
     let v = scrv(s(m, "pdir")).unwrap_or((0.0, 0.0));
     let sp = n(m, "pspd") * w.min(h) * 0.2;
     (((v.0 * t * sp) % w + w) % w, ((v.1 * t * sp) % h + h) % h)
