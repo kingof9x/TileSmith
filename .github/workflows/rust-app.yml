@@ -1,0 +1,96 @@
+# The Rust version of TileSmith (tilesmith-rust/): tests, then a build for Windows, Mac, Linux and Android on every
+# push that changes it. Separate from the Electron app's workflows; it publishes nothing and makes no releases.
+# Downloads: the run's artifacts (Actions › Rust app › the run).
+name: Rust app
+
+on:
+  push:
+    paths: ['tilesmith-rust/**', '.github/workflows/rust-app.yml']
+  pull_request:
+    paths: ['tilesmith-rust/**', '.github/workflows/rust-app.yml']
+  workflow_dispatch:
+
+concurrency:
+  group: rust-app-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    working-directory: tilesmith-rust
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: sudo apt-get update -q && sudo apt-get install -y -q libxkbcommon-dev libfontconfig1-dev
+      - run: cargo test --release
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo build --release -p tilesmith
+      - shell: bash
+        run: mkdir out && cp target/release/tilesmith.exe out/TileSmith-Rust.exe
+      - uses: actions/upload-artifact@v4
+        with: { name: TileSmith-Rust-windows, path: tilesmith-rust/out/*.exe }
+
+  mac:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with: { targets: 'aarch64-apple-darwin,x86_64-apple-darwin' }
+      - name: Build a universal app (Apple silicon and Intel)
+        run: |
+          cargo build --release -p tilesmith --target aarch64-apple-darwin
+          cargo build --release -p tilesmith --target x86_64-apple-darwin
+          A=out/TileSmith-Rust.app/Contents; mkdir -p $A/MacOS
+          lipo -create target/aarch64-apple-darwin/release/tilesmith target/x86_64-apple-darwin/release/tilesmith -output $A/MacOS/TileSmith
+          cat > $A/Info.plist <<'PL'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+          <key>CFBundleName</key><string>TileSmith Rust</string><key>CFBundleExecutable</key><string>TileSmith</string>
+          <key>CFBundleIdentifier</key><string>com.tilesmith.rust</string><key>CFBundlePackageType</key><string>APPL</string>
+          <key>NSHighResolutionCapable</key><true/></dict></plist>
+          PL
+          cd out && ditto -c -k --keepParent TileSmith-Rust.app TileSmith-Rust-mac.zip
+      - uses: actions/upload-artifact@v4
+        with: { name: TileSmith-Rust-mac, path: tilesmith-rust/out/TileSmith-Rust-mac.zip }
+
+  linux:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: sudo apt-get update -q && sudo apt-get install -y -q libxkbcommon-dev libfontconfig1-dev
+      - run: cargo build --release -p tilesmith && mkdir out && cp target/release/tilesmith out/TileSmith-Rust-linux-x64
+      - uses: actions/upload-artifact@v4
+        with: { name: TileSmith-Rust-linux, path: tilesmith-rust/out/* }
+
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with: { targets: aarch64-linux-android }
+      - run: cargo install cargo-apk --locked
+      - name: Android SDK platform
+        run: |
+          SDKM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          [ -x "$SDKM" ] || SDKM="$(ls -d $ANDROID_HOME/cmdline-tools/*/bin/sdkmanager | head -1)"
+          yes | "$SDKM" --licenses > /dev/null || true
+          "$SDKM" "platforms;android-34" "build-tools;34.0.0" > /dev/null
+      - name: Build the APK (signed with a throwaway test key, for trying it out only)
+        run: |
+          export ANDROID_SDK_ROOT="$ANDROID_HOME" ANDROID_NDK_ROOT="$ANDROID_NDK_LATEST_HOME"
+          keytool -genkeypair -keystore "$RUNNER_TEMP/test.keystore" -alias androiddebugkey -storepass android -keypass android -keyalg RSA -keysize 2048 -validity 3650 -dname "CN=Android Debug,O=Android,C=US"
+          export CARGO_APK_RELEASE_KEYSTORE="$RUNNER_TEMP/test.keystore" CARGO_APK_RELEASE_KEYSTORE_PASSWORD=android
+          cargo apk build --release --lib -p tilesmith
+          mkdir -p out && find target -name 'TileSmith.apk' -exec cp {} out/TileSmith-Rust-android.apk \;
+      - uses: actions/upload-artifact@v4
+        with: { name: TileSmith-Rust-android, path: tilesmith-rust/out/*.apk }

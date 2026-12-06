@@ -1,0 +1,46 @@
+[package]
+name = "tilesmith"
+version.workspace = true
+edition.workspace = true
+
+[lib]
+crate-type = ["lib", "cdylib"]
+
+[[bin]]
+name = "tilesmith"
+path = "src/main.rs"
+
+[dependencies]
+tilesmith-core.workspace = true
+tilesmith-render.workspace = true
+serde_json.workspace = true
+slint = "1.19"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+sys-locale = "0.3"
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
+rfd = "0.15"
+# Skia on wgpu draws the window and the canvas with the graphics card: Direct3D 12 on Windows, Metal on a Mac,
+# Vulkan on Linux (gpu.rs)
+slint = { version = "1.19", features = ["renderer-skia", "unstable-wgpu-30"] }
+
+[target.'cfg(windows)'.dependencies]
+winreg = "0.56"
+
+[target.'cfg(target_os = "android")'.dependencies]
+slint = { version = "1.19", features = ["backend-android-activity-06"] }
+
+[build-dependencies]
+slint-build = "1.19"
+
+[package.metadata.android]
+package = "com.tilesmith.app"
+apk_name = "TileSmith"
+build_targets = ["aarch64-linux-android"]
+
+[package.metadata.android.sdk]
+min_sdk_version = 26
+target_sdk_version = 34
+
+[package.metadata.android.application]
+label = "TileSmith"

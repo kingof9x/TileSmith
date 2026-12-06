@@ -1,0 +1,19 @@
+[workspace]
+members = ["core", "render", "app"]
+resolver = "2"
+
+[workspace.package]
+version = "4.0.0-dev"
+edition = "2021"
+license-file = "../LICENSE"
+
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+tilesmith-core = { path = "core" }
+tilesmith-render = { path = "render" }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+strip = true
