@@ -1291,7 +1291,9 @@ pub fn run() -> Result<(), slint::PlatformError> {
                 st.power_preference = slint::wgpu_30::wgpu::PowerPreference::HighPerformance;
             }
             if way < 2 {
-                st.device_required_limits = slint::wgpu_30::wgpu::Limits::default();
+                // only the picture size is raised; wgpu's full default limits ask for more than some cards give (the
+                // Radeon 780M closed the app at start)
+                st.device_required_limits.max_texture_dimension_2d = 8192;
             }
             slint::BackendSelector::new()
                 .backend_name("winit".into())
@@ -1324,8 +1326,46 @@ pub fn run() -> Result<(), slint::PlatformError> {
                 ));
             }
         }
+        // asks the card for a device the way the window will, without a window, so a refusal is logged and skipped
+        // instead of closing the app
+        let probe = |way: u8| -> Result<(), String> {
+            use slint::wgpu_30::wgpu;
+            let inst = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+            let ad = poll_now(inst.request_adapter(&wgpu::RequestAdapterOptions {
+                power_preference: if way == 0 {
+                    wgpu::PowerPreference::HighPerformance
+                } else {
+                    wgpu::PowerPreference::default()
+                },
+                ..Default::default()
+            }))
+            .ok_or("no answer from the card")?
+            .map_err(|e| e.to_string())?;
+            let mut lim = wgpu::Limits::downlevel_webgl2_defaults();
+            if way < 2 {
+                lim.max_texture_dimension_2d = 8192;
+            }
+            let i = ad.get_info();
+            files::log(&format!(
+                "  card for way {way}: {} ({:?})",
+                i.name, i.backend
+            ));
+            poll_now(ad.request_device(&wgpu::DeviceDescriptor {
+                required_features: ad.features() - wgpu::Features::all_experimental_mask(),
+                required_limits: lim.using_resolution(ad.limits()),
+                ..Default::default()
+            }))
+            .ok_or("no answer from the card")?
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+        };
         while way < 3 {
             files::log(&format!("trying the graphics card, way {way}"));
+            if let Err(e) = probe(way) {
+                files::log(&format!("  the card refused: {e}"));
+                way += 1;
+                continue;
+            }
             files::gpu_trial(Some(way));
             match wgpu(way) {
                 Ok(()) => break,
@@ -1901,7 +1941,12 @@ pub fn run() -> Result<(), slint::PlatformError> {
         }
     });
     accent::follow(&ui);
-    ui.run()
+    let r = ui.run();
+    match &r {
+        Ok(()) => files::log("closed"),
+        Err(e) => files::log(&format!("the window stopped with an error: {e}")),
+    }
+    r
 }
 
 #[cfg(target_os = "android")]
