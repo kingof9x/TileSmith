@@ -38,6 +38,9 @@ pub struct Ui {
     pub note: Option<String>,
     /// draw the window with the graphics card (read at start, applies after a restart)
     pub gpu: bool,
+    /// what the last click on a header closed, and when (a double-click opens them again)
+    pub closed: Vec<String>,
+    pub closed_at: Option<std::time::Instant>,
 }
 
 enum N {
@@ -2138,29 +2141,44 @@ pub fn items(p: &Project, ui: &Ui, icons: &Icons) -> Vec<Item> {
     out
 }
 
-/// opening a sub-menu closes the other open sub-menus beside it (same parent), like today's app
+/// opening a section or sub-menu closes the other open ones beside it (same parent), like today's app; top-level
+/// sections close each other too
 pub fn toggle(ui: &mut Ui, items: &[Item], id: &str) {
     let open = items
         .iter()
         .find(|i| i.id == id)
         .map(|i| i.open)
         .unwrap_or(false);
+    let parent = |x: &str| x.rsplit_once('/').map(|p| p.0.to_string());
+    ui.closed.clear();
     if !open {
-        if let Some((parent, _)) = id.rsplit_once('/') {
-            let sib: Vec<String> = items
-                .iter()
-                .filter(|i| {
-                    i.kind == 1
-                        && i.open
-                        && i.id != id
-                        && i.id.rsplit_once('/').map(|x| x.0) == Some(parent)
-                })
-                .map(|i| i.id.to_string())
-                .collect();
-            for s in sib {
-                ui.open.insert(s, false);
-            }
+        let me = parent(id);
+        let kind = items
+            .iter()
+            .find(|i| i.id == id)
+            .map(|i| i.kind)
+            .unwrap_or(1);
+        let sib: Vec<String> = items
+            .iter()
+            .filter(|i| i.kind == kind && i.open && i.id != id && parent(&i.id) == me)
+            .map(|i| i.id.to_string())
+            .collect();
+        for s in &sib {
+            ui.open.insert(s.clone(), false);
+        }
+        ui.closed = sib;
+    }
+    ui.closed_at = Some(std::time::Instant::now());
+    ui.open.insert(id.to_string(), !open);
+}
+
+/// a double-click on a header: it stays open and the ones its first click closed open again
+pub fn keep(ui: &mut Ui, id: &str) {
+    if ui.closed_at.is_some_and(|t| t.elapsed().as_millis() < 600) {
+        for s in std::mem::take(&mut ui.closed) {
+            ui.open.insert(s, true);
         }
     }
-    ui.open.insert(id.to_string(), !open);
+    ui.open.insert(id.to_string(), true);
+    ui.closed_at = None;
 }

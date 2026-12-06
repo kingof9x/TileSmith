@@ -162,6 +162,8 @@ export struct Item { kind: int, depth: int, title: string, open: bool, id: strin
 export global P {
     in property <[Item]> items;
     callback toggle(string);
+    // a double-click on a header opens it again with the ones its first click closed (keep several open)
+    callback keep(string);
     callback set(string, string);
     callback act(string, string);
 }
@@ -252,7 +254,7 @@ component ItemView inherits VerticalLayout {
             Text { text: it.open ? "▾" : "▸"; color: C.ac; vertical-alignment: center; font-size: 14px; }
             Text { text: it.title; color: C.ac; font-weight: 700; font-size: 14px; vertical-alignment: center; horizontal-stretch: 1; }
         }
-        TouchArea { clicked => { P.toggle(it.id); } }
+        TouchArea { clicked => { P.toggle(it.id); } double-clicked => { P.keep(it.id); } }
     }
     if it.kind == 1: Rectangle {
         height: 30px;
@@ -264,7 +266,7 @@ component ItemView inherits VerticalLayout {
             Text { text: it.title; color: C.tx; font-weight: 700; font-size: 13px; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
             if it.text != "": Text { text: it.text; color: C.am; font-size: 11px; vertical-alignment: center; overflow: elide; max-width: 120px; }
         }
-        sta := TouchArea { clicked => { P.toggle(it.id); } }
+        sta := TouchArea { clicked => { P.toggle(it.id); } double-clicked => { P.keep(it.id); } }
     }
     if it.kind == 2: HorizontalLayout {
         spacing: 10px;
@@ -333,6 +335,9 @@ export struct ZTag { x: float, y: float, w: float, h: float, c: color, name: str
 
 export global V {
     in-out property <float> z: 0;
+    // a test pattern moves: the window then asks for a frame every time the screen refreshes (frame() draws it)
+    in property <bool> moving;
+    callback frame();
     // Locations: tags on the walls, and the chips of the strip above the viewport (a = "zhide", v = id, on = shown)
     in property <[ZTag]> ztags;
     in property <[Act]> zchips;
@@ -875,6 +880,9 @@ export component AppWindow inherits Window {
     default-font-family: "JetBrains Mono";
     // for screenshots only: MOCK_SCHEME=dark or light overrides the system setting (1 = dark, 2 = light)
     in property <int> force-scheme;
+    // moving patterns are drawn in step with the screen's refresh, not on a timer of our own
+    property <duration> tick: V.moving ? animation-tick() : 0ms;
+    changed tick => { V.frame(); }
     changed force-scheme => { Palette.color-scheme = force-scheme == 1 ? ColorScheme.dark : ColorScheme.light; }
     // Ctrl+Z undoes, Ctrl+Y or Ctrl+Shift+Z redoes (Cmd on a Mac). A text box being typed in keeps its own undo.
     keys := FocusScope {

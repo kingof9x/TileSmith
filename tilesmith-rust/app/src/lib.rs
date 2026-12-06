@@ -204,12 +204,11 @@ fn draw_canvas(ui: &AppWindow, a: &App) {
 }
 
 thread_local! {
-    /// canvas pictures shown since the frame rate was last read (the fps next to the zoom)
+    /// window frames drawn while a pattern moves, since the frame rate was last read (the fps next to the zoom)
     static FRAMES: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
 }
 
 fn put_canvas(ui: &AppWindow, pm: &tilesmith_render::tiny_skia::Pixmap) {
-    FRAMES.with(|f| f.set(f.get() + 1));
     let buf = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(
         pm.data(),
         pm.width(),
@@ -1227,6 +1226,12 @@ pub fn run() -> Result<(), slint::PlatformError> {
         panel::toggle(&mut a.ui, &cur, &id);
         show(&wk.unwrap(), &a);
     });
+    let (ab, wk) = (a.clone(), ui.as_weak());
+    pg.on_keep(move |id| {
+        let mut a = ab.borrow_mut();
+        panel::keep(&mut a.ui, &id);
+        show(&wk.unwrap(), &a);
+    });
     // the viewport
     let vg = ui.global::<V>();
     let (ab, wk) = (a.clone(), ui.as_weak());
@@ -1445,30 +1450,55 @@ pub fn run() -> Result<(), slint::PlatformError> {
     });
     // moving test patterns (animNow / tick in today's app): about 60 frames a second while a pattern moves; a pattern
     // that steps (RGB cycle) is only drawn again when its step changes; with nothing moving the timer does nothing
-    let anim = slint::Timer::default();
+    // moving test patterns (animNow / tick in today's app): while one moves the window draws a frame every time the
+    // screen refreshes (V.frame, from animation-tick), so frames line up with the display instead of a timer of our own;
+    // a pattern that steps (RGB cycle) only renders again when its step changes, but the window still counts each frame
     {
         let (ab, wk) = (a.clone(), ui.as_weak());
         let last = std::cell::Cell::new(i64::MIN);
+        // a screen without vsync (the CPU renderer) can ask for frames far faster than 60 a second: take at most one
+        // per 60th of a second, like a 60 Hz screen
+        let prev = std::cell::Cell::new(std::time::Instant::now());
+        ui.global::<V>().on_frame(move || {
+            if prev.get().elapsed().as_secs_f64() < 1.0 / 60.0 - 0.0012 {
+                return;
+            }
+            prev.set(std::time::Instant::now());
+            FRAMES.with(|f| f.set(f.get() + 1));
+            let Ok(a) = ab.try_borrow() else { return };
+            if a.drag.is_some() {
+                return;
+            }
+            let c = a.p.canvas();
+            let k = match tilesmith_render::anim_kind(c) {
+                0 => return,
+                1 => tilesmith_render::step_key(c, clock()),
+                _ => (clock() * 1000.0) as i64,
+            };
+            if k == last.get() {
+                return;
+            }
+            last.set(k);
+            if let Some(ui) = wk.upgrade() {
+                step_canvas(&ui, &a);
+            }
+        });
+    }
+    // turns the frame-by-frame drawing on while a pattern moves (and off during a wall drag, which draws itself)
+    let anim = slint::Timer::default();
+    {
+        let (ab, wk) = (a.clone(), ui.as_weak());
         anim.start(
             slint::TimerMode::Repeated,
-            std::time::Duration::from_millis(16),
+            std::time::Duration::from_millis(100),
             move || {
                 let Ok(a) = ab.try_borrow() else { return };
-                if a.drag.is_some() {
-                    return;
-                }
-                let c = a.p.canvas();
-                let k = match tilesmith_render::anim_kind(c) {
-                    0 => return,
-                    1 => tilesmith_render::step_key(c, clock()),
-                    _ => (clock() * 60.0) as i64,
-                };
-                if k == last.get() {
-                    return;
-                }
-                last.set(k);
+                let on = a.drag.is_none() && tilesmith_render::anim_kind(a.p.canvas()) > 0;
                 if let Some(ui) = wk.upgrade() {
-                    step_canvas(&ui, &a);
+                    let v = ui.global::<V>();
+                    if v.get_moving() != on {
+                        v.set_moving(on);
+                    }
                 }
             },
         );
@@ -1478,6 +1508,8 @@ pub fn run() -> Result<(), slint::PlatformError> {
     {
         let (ab, wk) = (a.clone(), ui.as_weak());
         let t0 = std::cell::Cell::new(std::time::Instant::now());
+        // TS_FPS_LOG=1 prints the frame rate to the console (for measuring)
+        let log_fps = std::env::var_os("TS_FPS_LOG").is_some();
         fps_t.start(
             slint::TimerMode::Repeated,
             std::time::Duration::from_millis(500),
@@ -1485,6 +1517,9 @@ pub fn run() -> Result<(), slint::PlatformError> {
                 let dt = t0.get().elapsed().as_secs_f64().max(0.001);
                 t0.set(std::time::Instant::now());
                 let n = FRAMES.with(|f| f.replace(0));
+                if log_fps {
+                    eprintln!("fps {:.1}", n as f64 / dt);
+                }
                 let moving = ab
                     .try_borrow()
                     .map(|a| tilesmith_render::anim_kind(a.p.canvas()) > 0)
@@ -1624,6 +1659,27 @@ mod tests {
             tray_pick: String::new(),
             anim: Default::default(),
         }
+    }
+
+    #[test]
+    fn one_section_open() {
+        let mut a = app();
+        let it = |a: &App| panel::items(&a.p, &a.ui, &a.icons);
+        let secs: Vec<String> = it(&a).iter().map(|i| i.id.to_string()).collect();
+        assert!(secs.len() >= 2);
+        let cur = it(&a);
+        panel::toggle(&mut a.ui, &cur, &secs[0]);
+        let cur = it(&a);
+        panel::toggle(&mut a.ui, &cur, &secs[1]);
+        let open: Vec<String> = it(&a)
+            .iter()
+            .filter(|i| i.kind == 0 && i.open)
+            .map(|i| i.id.to_string())
+            .collect();
+        assert_eq!(open, vec![secs[1].clone()]);
+        // a double-click keeps both open
+        panel::keep(&mut a.ui, &secs[1]);
+        assert_eq!(it(&a).iter().filter(|i| i.kind == 0 && i.open).count(), 2);
     }
 
     #[test]
