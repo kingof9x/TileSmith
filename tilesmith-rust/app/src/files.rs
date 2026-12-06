@@ -566,3 +566,45 @@ pub fn log_path() -> String {
         .map(|d| d.join("tilesmith-rust.log").display().to_string())
         .unwrap_or_default()
 }
+
+/// gpu-start.txt holds the way of starting with the graphics card being tried (0 the fast card with 4K textures, 1 the
+/// system's default card with 4K textures, 2 Slint's defaults). Still there at the next start, that way crashed or
+/// closed itself early, and the next way is tried; 3 means the CPU. gpu-way.txt keeps the way that worked.
+pub fn gpu_way() -> u8 {
+    let Some(d) = settings_dir() else { return 0 };
+    let rd = |f: &str| {
+        std::fs::read_to_string(d.join(f))
+            .ok()
+            .and_then(|t| t.trim().parse::<u8>().ok())
+    };
+    if let Some(w) = rd("gpu-start.txt") {
+        let _ = std::fs::remove_file(d.join("gpu-start.txt"));
+        let n = (w + 1).min(3);
+        let _ = std::fs::write(d.join("gpu-way.txt"), n.to_string());
+        return n;
+    }
+    rd("gpu-way.txt").unwrap_or(0).min(3)
+}
+
+/// starting with way `w` (None: the start worked)
+pub fn gpu_trial(w: Option<u8>) {
+    let Some(d) = settings_dir() else { return };
+    let p = d.join("gpu-start.txt");
+    match w {
+        Some(w) => {
+            let _ = std::fs::create_dir_all(&d);
+            let _ = std::fs::write(p, w.to_string());
+        }
+        None => {
+            let _ = std::fs::remove_file(p);
+        }
+    }
+}
+
+/// turning the setting on again starts over with the fast card
+pub fn gpu_way_reset() {
+    if let Some(d) = settings_dir() {
+        let _ = std::fs::remove_file(d.join("gpu-way.txt"));
+        let _ = std::fs::remove_file(d.join("gpu-start.txt"));
+    }
+}

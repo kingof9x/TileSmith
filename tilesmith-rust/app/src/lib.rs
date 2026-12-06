@@ -817,6 +817,7 @@ fn set_key(a: &mut App, k: &str, t: &str) {
         "gpuDraw" => {
             a.ui.gpu = t == "true";
             files::gpu_set(a.ui.gpu);
+            files::gpu_way_reset();
             a.ui.note = Some(format!(
                 "Drawing with the {} from the next start.",
                 if a.ui.gpu { "graphics card" } else { "CPU" }
@@ -1249,7 +1250,28 @@ fn do_act(a: &mut App, act: &str, v: &str) -> Option<String> {
     None
 }
 
+/// runs a future that is already finished or finishes without waiting (wgpu's adapter list on desktop)
+#[cfg(not(target_os = "android"))]
+fn poll_now<F: std::future::Future>(f: F) -> Option<F::Output> {
+    use std::task::{Context, Poll, Waker};
+    let mut f = std::pin::pin!(f);
+    let mut cx = Context::from_waker(Waker::noop());
+    for _ in 0..1000 {
+        if let Poll::Ready(v) = f.as_mut().poll(&mut cx) {
+            return Some(v);
+        }
+        std::thread::yield_now();
+    }
+    None
+}
+
 pub fn run() -> Result<(), slint::PlatformError> {
+    // a crash goes into the log too (the Windows app has no console to show it)
+    let dflt = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |i| {
+        files::log(&format!("CRASH: {i}"));
+        dflt(i);
+    }));
     // with "Draw with the graphics card" on, the window uses wgpu (Direct3D 12 / Metal / Vulkan) and the canvas is drawn
     // on the card too (gpu.rs); otherwise, or when the card can't be used, Slint's software renderer draws on the CPU
     // (SLINT_BACKEND still overrides both)
@@ -1261,12 +1283,14 @@ pub fn run() -> Result<(), slint::PlatformError> {
                 .renderer_name(r.into())
                 .select()
         };
-        let wgpu = |big: bool| {
-            // the fast graphics card when there are two (a laptop's own chip shares system memory), and textures up to
-            // 8192 pixels so a 4K canvas fits (Slint's default allows only 2048)
+        // way 0: the fast graphics card when there are two, way 1: the system's default card, both with textures up to
+        // 8192 pixels so a 4K canvas fits; way 2: Slint's defaults (2048 px: big canvases are drawn on the CPU)
+        let wgpu = |way: u8| {
             let mut st = slint::wgpu_30::WGPUSettings::default();
-            if big {
+            if way == 0 {
                 st.power_preference = slint::wgpu_30::wgpu::PowerPreference::HighPerformance;
+            }
+            if way < 2 {
                 st.device_required_limits = slint::wgpu_30::wgpu::Limits::default();
             }
             slint::BackendSelector::new()
@@ -1282,30 +1306,62 @@ pub fn run() -> Result<(), slint::PlatformError> {
             std::env::consts::ARCH,
             if files::gpu_on() { "on" } else { "off" }
         ));
-        let pick = if !files::gpu_on() {
-            "software (turned off)".to_string()
-        } else {
-            match wgpu(true) {
-                Ok(()) => "wgpu, fast graphics card, 8192 px textures".into(),
-                Err(e1) => match wgpu(false) {
-                    Ok(()) => format!("wgpu, Slint defaults (first try failed: {e1})"),
-                    Err(e2) => format!("software (wgpu failed: {e1} / {e2})"),
-                },
+        let mut way = if files::gpu_on() { files::gpu_way() } else { 3 };
+        if files::gpu_on() {
+            // every graphics card wgpu can see, for the log
+            let inst = slint::wgpu_30::wgpu::Instance::new(
+                slint::wgpu_30::wgpu::InstanceDescriptor::new_without_display_handle(),
+            );
+            let ads = poll_now(inst.enumerate_adapters(slint::wgpu_30::wgpu::Backends::all()));
+            for a in ads.unwrap_or_default() {
+                let i = a.get_info();
+                files::log(&format!(
+                    "  card: {} ({:?}, {:?}), largest texture {} px",
+                    i.name,
+                    i.device_type,
+                    i.backend,
+                    a.limits().max_texture_dimension_2d
+                ));
             }
-        };
-        if pick.starts_with("software") {
+        }
+        while way < 3 {
+            files::log(&format!("trying the graphics card, way {way}"));
+            files::gpu_trial(Some(way));
+            match wgpu(way) {
+                Ok(()) => break,
+                Err(e) => {
+                    files::log(&format!("  failed: {e}"));
+                    way += 1;
+                }
+            }
+        }
+        if way == 3 {
+            files::gpu_trial(None);
             let r = sel("software");
             files::log(&format!(
-                "window renderer: {pick}{}",
+                "window renderer: CPU (software){}",
                 if r.is_err() { " - FAILED" } else { "" }
             ));
         } else {
-            files::log(&format!("window renderer: {pick}"));
+            files::log(&format!("window renderer: graphics card, way {way}"));
         }
     } else {
         files::log("window renderer: set by SLINT_BACKEND");
     }
-    let ui = AppWindow::new()?;
+    files::log("creating the window");
+    let ui = match AppWindow::new() {
+        Ok(u) => u,
+        Err(e) => {
+            files::log(&format!("the window could not be created: {e}"));
+            return Err(e);
+        }
+    };
+    files::log("window created");
+    // the start counts as working once the app has run 5 seconds
+    slint::Timer::single_shot(std::time::Duration::from_secs(5), || {
+        files::gpu_trial(None);
+        files::log("running for 5 s");
+    });
     let items = Rc::new(slint::VecModel::<Item>::default());
     let a = Rc::new(RefCell::new(App {
         p: Project::default(),
