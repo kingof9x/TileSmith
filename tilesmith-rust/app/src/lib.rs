@@ -12,6 +12,8 @@ use tilesmith_core::view::{Guides, TileDrag};
 use tilesmith_core::{tables, Project};
 
 mod accent;
+#[cfg(windows)]
+mod crash;
 mod files;
 #[cfg(not(target_os = "android"))]
 mod gpu;
@@ -1266,6 +1268,8 @@ fn poll_now<F: std::future::Future>(f: F) -> Option<F::Output> {
 }
 
 pub fn run() -> Result<(), slint::PlatformError> {
+    #[cfg(windows)]
+    crash::catch();
     // a crash goes into the log too (the Windows app has no console to show it)
     let dflt = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |i| {
@@ -1311,10 +1315,12 @@ pub fn run() -> Result<(), slint::PlatformError> {
         let mut way = if files::gpu_on() { files::gpu_way() } else { 3 };
         if files::gpu_on() {
             // every graphics card wgpu can see, for the log
-            let inst = slint::wgpu_30::wgpu::Instance::new(
-                slint::wgpu_30::wgpu::InstanceDescriptor::new_without_display_handle(),
-            );
-            let ads = poll_now(inst.enumerate_adapters(slint::wgpu_30::wgpu::Backends::all()));
+            let inst =
+                slint::wgpu_30::wgpu::Instance::new(slint::wgpu_30::wgpu::InstanceDescriptor {
+                    backends: slint::wgpu_30::wgpu::Backends::PRIMARY,
+                    ..slint::wgpu_30::wgpu::InstanceDescriptor::new_without_display_handle()
+                });
+            let ads = poll_now(inst.enumerate_adapters(slint::wgpu_30::wgpu::Backends::PRIMARY));
             for a in ads.unwrap_or_default() {
                 let i = a.get_info();
                 files::log(&format!(
@@ -1330,7 +1336,11 @@ pub fn run() -> Result<(), slint::PlatformError> {
         // instead of closing the app
         let probe = |way: u8| -> Result<(), String> {
             use slint::wgpu_30::wgpu;
-            let inst = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+            files::log("  checking the card");
+            let inst = wgpu::Instance::new(wgpu::InstanceDescriptor {
+                backends: wgpu::Backends::PRIMARY,
+                ..wgpu::InstanceDescriptor::new_without_display_handle()
+            });
             let ad = poll_now(inst.request_adapter(&wgpu::RequestAdapterOptions {
                 power_preference: if way == 0 {
                     wgpu::PowerPreference::HighPerformance
@@ -1350,14 +1360,16 @@ pub fn run() -> Result<(), slint::PlatformError> {
                 "  card for way {way}: {} ({:?})",
                 i.name, i.backend
             ));
-            poll_now(ad.request_device(&wgpu::DeviceDescriptor {
+            let r = poll_now(ad.request_device(&wgpu::DeviceDescriptor {
                 required_features: ad.features() - wgpu::Features::all_experimental_mask(),
                 required_limits: lim.using_resolution(ad.limits()),
                 ..Default::default()
             }))
             .ok_or("no answer from the card")?
             .map(|_| ())
-            .map_err(|e| e.to_string())
+            .map_err(|e| e.to_string());
+            files::log("  the card answered");
+            r
         };
         while way < 3 {
             files::log(&format!("trying the graphics card, way {way}"));
@@ -1424,7 +1436,16 @@ pub fn run() -> Result<(), slint::PlatformError> {
     {
         use slint::ComponentHandle;
         let (ab, wk) = (a.clone(), ui.as_weak());
-        let _ = ui.window().set_rendering_notifier(move |st, api| {
+        let shown = std::cell::Cell::new(false);
+        let r = ui.window().set_rendering_notifier(move |st, api| {
+            if let slint::RenderingState::AfterRendering = &st {
+                if !shown.replace(true) {
+                    files::log("first frame shown");
+                }
+            }
+            if let slint::RenderingState::RenderingSetup = &st {
+                files::log(&format!("window drawing set up: {api:?}"));
+            }
             if let (
                 slint::RenderingState::RenderingSetup,
                 slint::GraphicsAPI::WGPU30 { device, queue, .. },
@@ -1444,6 +1465,7 @@ pub fn run() -> Result<(), slint::PlatformError> {
                     files::log(&format!("GPU error: {e}"))
                 }));
                 GPU.with(|g| *g.borrow_mut() = Some(gpu::Gpu::new(device, queue)));
+                files::log("canvas drawing on the card ready");
                 if let (Some(ui), Ok(a)) = (wk.upgrade(), ab.try_borrow()) {
                     draw_canvas(&ui, &a);
                 }
@@ -1453,6 +1475,9 @@ pub fn run() -> Result<(), slint::PlatformError> {
                 GPU.with(|g| *g.borrow_mut() = None);
             }
         });
+        if let Err(e) = r {
+            files::log(&format!("no window drawing notices: {e:?}"));
+        }
     }
     // for screenshots only: MOCK_SCHEME=dark or light overrides the system setting
     match std::env::var("MOCK_SCHEME").as_deref() {

@@ -4652,6 +4652,7 @@ dependencies = [
  "sys-locale",
  "tilesmith-core",
  "tilesmith-render",
+ "windows-sys 0.61.2",
  "winreg",
 ]
 

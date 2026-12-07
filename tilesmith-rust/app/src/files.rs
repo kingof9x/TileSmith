@@ -534,7 +534,7 @@ mod tests {
 }
 
 /// tilesmith-rust.log in the settings folder: what the app picked for drawing and how fast frames come, for tracing
-/// performance problems. Started fresh each run (the last run is kept as tilesmith-rust.old.log).
+/// performance problems and crashes.
 pub fn log(line: &str) {
     use std::io::Write;
     use std::sync::{Mutex, OnceLock};
@@ -545,11 +545,27 @@ pub fn log(line: &str) {
         .elapsed()
         .as_secs_f64();
     let f = F.get_or_init(|| {
+        // every start is added to the end, so a start that crashed stays in the log; when the log passes 300 KB the
+        // older half is dropped
         let f = settings_dir().and_then(|d| {
             let _ = std::fs::create_dir_all(&d);
             let p = d.join("tilesmith-rust.log");
-            let _ = std::fs::rename(&p, d.join("tilesmith-rust.old.log"));
-            std::fs::File::create(p).ok()
+            if let Ok(old) = std::fs::read(&p) {
+                if old.len() > 300_000 {
+                    let _ = std::fs::write(&p, &old[old.len() - 150_000..]);
+                }
+            }
+            let mut f = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(p)
+                .ok()?;
+            let _ = writeln!(
+                f,
+                "\n===== start {} =====",
+                chrono::Local::now().format("%Y-%m-%d %H:%M:%S")
+            );
+            Some(f)
         });
         Mutex::new(f)
     });
@@ -568,8 +584,8 @@ pub fn log_path() -> String {
 }
 
 /// the file that keeps the way that worked; renamed when the ways change, so every computer tries the first one again
-const GPU_WAY: &str = "gpu-way-3.txt";
-const GPU_START: &str = "gpu-start-3.txt";
+const GPU_WAY: &str = "gpu-way-4.txt";
+const GPU_START: &str = "gpu-start-4.txt";
 
 /// gpu-start.txt holds the way of starting with the graphics card being tried (0 the fast card with 4K textures, 1 the
 /// system's default card with 4K textures, 2 Slint's defaults). Still there at the next start, that way crashed or
@@ -582,6 +598,9 @@ pub fn gpu_way() -> u8 {
             .and_then(|t| t.trim().parse::<u8>().ok())
     };
     if let Some(w) = rd(GPU_START) {
+        log(&format!(
+            "the last start, with the graphics card way {w}, closed before running 5 s"
+        ));
         let _ = std::fs::remove_file(d.join(GPU_START));
         let n = (w + 1).min(3);
         let _ = std::fs::write(d.join(GPU_WAY), n.to_string());
