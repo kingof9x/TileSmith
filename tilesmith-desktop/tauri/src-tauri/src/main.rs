@@ -5,13 +5,20 @@
 //   - save files where the person picks (system Save dialog), and stream a video recording to a file
 //   - open web and mail links in the system browser / mail app; the window itself only ever shows the app
 //   - keep the computer awake while NDI® or a recording runs
-//   - real NDI® output (ndi.rs)
+//   - real NDI® output (ndi.rs), and Spout output on Windows (spout.rs)
+//   - the displays, "Take over a display" output windows and the other windows the page opens (display.rs)
 // Big data (exports, video, NDI® frames) arrives as raw bytes with its details in x-ts-* headers.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod addons;
+mod display;
+mod update;
+mod ff;
 mod ndi;
 #[cfg(windows)]
 mod shm;
+#[cfg(windows)]
+mod spout;
 
 use std::collections::HashMap;
 use std::io::Write;
@@ -19,7 +26,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Mutex;
 use tauri::ipc::{InvokeBody, Request};
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
 
@@ -131,6 +138,17 @@ fn keep_awake(aw: State<'_, Awake>, on: bool) -> Result<(), String> {
     Ok(())
 }
 
+// TSM.openManual: the user manual that ships with the app (in the language chosen, when that one ships), opened in the
+// system's PDF viewer so it works offline. false = no manual here (the page then opens the latest one on GitHub).
+#[tauri::command]
+fn open_manual(app: AppHandle, lang: String) -> bool {
+    let Some(dir) = res_dir(&app).map(|d| d.join("manual")) else { return false };
+    let ok = |l: &str| !l.is_empty() && l.len() <= 10 && l.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
+    let tr = dir.join(format!("TileSmith-Manual-{lang}.pdf"));
+    let pdf = if lang != "en" && ok(&lang) && tr.exists() { tr } else { dir.join("TileSmith-Manual.pdf") };
+    pdf.exists() && app.opener().open_path(pdf.to_string_lossy(), None::<&str>).is_ok()
+}
+
 fn res_dir(app: &AppHandle) -> Option<PathBuf> {
     app.path().resource_dir().ok()
 }
@@ -196,6 +214,70 @@ async fn ndi_send_shared(app: AppHandle, n: State<'_, ndi::Ndi>, id: u32, w: i32
     }
 }
 
+// Spout (Windows): a sender for the page's sender `id` on graphics card `gpu` (-1 = Automatic). Frames go through
+// shared memory like NDI®; see spout.rs.
+#[tauri::command]
+async fn spout_create(app: AppHandle, id: u32, name: String, gpu: i32) -> Result<serde_json::Value, String> {
+    #[cfg(windows)]
+    {
+        let r = app.state::<spout::Spout>().create(res_dir(&app), id, &name, gpu)?;
+        serde_json::to_value(r).map_err(|e| e.to_string())
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (app, id, name, gpu);
+        Err("Spout is only on Windows".into())
+    }
+}
+#[tauri::command]
+async fn spout_send_shared(app: AppHandle, id: u32, w: u32, h: u32) -> Result<bool, String> {
+    #[cfg(windows)]
+    {
+        let len = (w as usize) * (h as usize) * 4;
+        app.state::<shm::Shm>().with(id, len, |px| app.state::<spout::Spout>().send(id, w, h, px))?
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (app, id, w, h);
+        Err("Spout is only on Windows".into())
+    }
+}
+#[tauri::command]
+async fn spout_destroy(app: AppHandle, id: u32) {
+    #[cfg(windows)]
+    {
+        app.state::<spout::Spout>().destroy(id);
+        if let Some(w) = app.get_webview_window("main") {
+            app.state::<shm::Shm>().close(&w, id);
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = (app, id);
+}
+
+// Windows: write the frame the page has just put in shared memory `id` to ffmpeg, `count` times (see ff.rs)
+#[tauri::command]
+async fn ff_write_shared(app: AppHandle, id: u32, len: usize, count: u32) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        app.state::<shm::Shm>().with(id, len, |px| app.state::<ff::Ff>().write(id, px, count))?
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (app, id, len, count);
+        Err("shared memory is only used on Windows".into())
+    }
+}
+#[tauri::command]
+async fn shm_close(app: AppHandle, id: u32) {
+    #[cfg(windows)]
+    if let Some(w) = app.get_webview_window("main") {
+        app.state::<shm::Shm>().close(&w, id);
+    }
+    #[cfg(not(windows))]
+    let _ = (app, id);
+}
+
 // The window only ever shows the app itself (and blank windows the app writes into). A link that would take it
 // anywhere else is stopped; web and mail links open in the system browser / mail app instead.
 fn app_url(u: &tauri::Url) -> bool {
@@ -211,6 +293,8 @@ fn main() {
         .manage(ndi::Ndi::default())
         .manage(Streams::default())
         .manage(Awake::default())
+        .manage(display::Opened::default())
+        .manage(ff::Ff::default())
         .invoke_handler(tauri::generate_handler![
             save_file,
             stream_open,
@@ -218,19 +302,55 @@ fn main() {
             stream_finish,
             open_url,
             keep_awake,
+            open_manual,
             ndi_load,
             ndi_create,
             ndi_send,
             ndi_destroy,
             ndi_shared,
-            ndi_send_shared
+            ndi_send_shared,
+            display::displays,
+            display::output_place,
+            spout_create,
+            spout_send_shared,
+            spout_destroy,
+            ff::ff_find,
+            ff::ff_out,
+            ff::ff_remove,
+            ff::ff_reveal,
+            ff::ff_spawn,
+            ff::ff_write,
+            ff_write_shared,
+            ff::ff_end,
+            ff::ff_kill,
+            shm_close,
+            addons::addon_scan,
+            addons::addon_get_ff,
+            addons::addon_get_ndi,
+            update::update_install
         ])
         .setup(|app| {
+            // what the page needs to know before its script runs: whether Spout is built in, and its graphics cards
+            #[allow(unused_mut)]
+            let mut share = String::from("null");
             #[cfg(windows)]
-            app.manage(shm::Shm::default());
+            {
+                app.manage(shm::Shm::default());
+                app.manage(spout::Spout::default());
+                let log = app.path().app_data_dir().ok();
+                if let Some(i) = app.state::<spout::Spout>().info(res_dir(app.handle()), log) {
+                    share = serde_json::to_string(&i).unwrap_or(share);
+                }
+            }
             let cfg = app.config().app.windows.first().cloned().ok_or("no window in tauri.conf.json")?;
             let h = app.handle().clone();
-            tauri::WebviewWindowBuilder::from_config(app.handle(), &cfg)?
+            let h2 = app.handle().clone();
+            let w = tauri::WebviewWindowBuilder::from_config(app.handle(), &cfg)?
+                .on_new_window(move |u, f| display::on_new_window(&h2, u, f))
+                .initialization_script(format!(
+                    "window.__TS_SHARE__={share};window.__TS_UPDATE__={};",
+                    serde_json::to_string(&update::info()).unwrap_or("null".into())
+                ))
                 .on_navigation(move |u| {
                     if app_url(u) {
                         return true;
@@ -241,6 +361,22 @@ fn main() {
                     false
                 })
                 .build()?;
+            // tell the page when the window is minimised or back, so it pauses drawing while nothing is shown
+            let (w2, was) = (w.clone(), std::sync::atomic::AtomicBool::new(false));
+            let h3 = app.handle().clone();
+            w.on_window_event(move |e| {
+                // closing the TileSmith window closes its output windows and the rest of the app too
+                if let tauri::WindowEvent::Destroyed = e {
+                    h3.exit(0);
+                }
+                if matches!(e, tauri::WindowEvent::Resized(_) | tauri::WindowEvent::Focused(_)) {
+                    let m = w2.is_minimized().unwrap_or(false) || !w2.is_visible().unwrap_or(true);
+                    if was.swap(m, Ordering::Relaxed) != m {
+                        let _ = w2.emit("ts-minimized", m);
+                    }
+                }
+            });
+            display::watch(app.handle().clone());
             Ok(())
         })
         .build(tauri::generate_context!())
@@ -248,6 +384,9 @@ fn main() {
         .run(|app, ev| {
             if let tauri::RunEvent::ExitRequested { .. } = ev {
                 app.state::<ndi::Ndi>().destroy_all();
+                ff::kill_all(app);
+                #[cfg(windows)]
+                app.state::<spout::Spout>().destroy_all();
             }
         });
 }

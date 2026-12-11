@@ -1,0 +1,134 @@
+# Tauri release files: after "Build and release" publishes a release, this builds the Tauri version of TileSmith
+# (tilesmith-desktop/tauri) from that release's tag and adds its files to the same release, so the Tauri version can
+# find and install updates ("Update now"). The Build and release workflow itself is not changed.
+# By hand: Actions > Tauri release files > Run workflow > type the tag (for example v3.13; empty = the latest release).
+# Files added: TileSmith-Tauri-windows-setup.exe, TileSmith-Tauri-windows-portable.exe,
+# TileSmith-Tauri-mac-universal.dmg, TileSmith-Tauri-linux-x64.AppImage, TileSmith-Tauri-linux-x64.deb
+
+name: Tauri release files
+
+on:
+  workflow_run:
+    workflows: ['Build and release']
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to add the Tauri files to, for example v3.13 (empty = the latest release)'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+  actions: read
+
+concurrency:
+  group: tauri-release
+  cancel-in-progress: false
+
+jobs:
+  tag:
+    if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.rel.outputs.tag }}
+      skip: ${{ steps.rel.outputs.skip }}
+    steps:
+      # Started by a finished build: the build left the release tag as an artifact (a test build leaves none).
+      - name: Get the tag from the build
+        id: gettag
+        if: ${{ github.event_name == 'workflow_run' }}
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: release-tag
+          path: from-build
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
+      - name: Work out which release
+        id: rel
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+          GOT_TAG: ${{ steps.gettag.outcome }}
+        run: |
+          if [ "$EVENT" = "workflow_run" ]; then
+            if [ "$GOT_TAG" != "success" ]; then echo "This build did not publish a release (a test build), so there is nothing to add."; echo "skip=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+            TAG=$(cat from-build/release-tag.txt)
+          else
+            TAG="$INPUT_TAG"
+            [ -n "$TAG" ] || TAG=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName -q .tagName)
+            case "$TAG" in v*) ;; *) TAG="v$TAG" ;; esac
+          fi
+          echo "Adding the Tauri files to release $TAG"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "skip=false" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: tag
+    if: ${{ needs.tag.outputs.skip != 'true' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            name: windows
+            args: --bundles nsis
+          - os: macos-latest
+            name: mac-universal
+            args: --target universal-apple-darwin --bundles dmg
+          - os: ubuntu-22.04
+            name: linux-x64
+            args: --bundles appimage,deb
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: tilesmith-desktop/tauri
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.tag.outputs.tag }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.name == 'mac-universal' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+      - name: Linux libraries (WebKitGTK and friends)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev libxdo-dev libssl-dev patchelf
+      - name: Put the release version into the app and the Tauri settings
+        shell: bash
+        env:
+          TAG: ${{ needs.tag.outputs.tag }}
+        run: |
+          node ../scripts/set-version.js "$TAG"
+          V="${TAG#v}"; case "$V" in *.*.*) ;; *) V="$V.0" ;; esac
+          node -e "const f='src-tauri/tauri.conf.json',c=JSON.parse(require('fs').readFileSync(f));c.version=process.argv[1];require('fs').writeFileSync(f,JSON.stringify(c,null,2)+'\n')" "$V"
+      - run: npm install --no-audit --no-fund --include=optional
+      - name: Build
+        run: npx tauri build ${{ matrix.args }}
+      - name: Add the files to the release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.tag.outputs.tag }}
+        run: |
+          mkdir -p out
+          B=src-tauri/target
+          case "${{ matrix.name }}" in
+            windows)
+              cp "$(find $B -path '*/bundle/nsis/*.exe' | head -1)" out/TileSmith-Tauri-windows-setup.exe
+              cp $B/release/TileSmith-Tauri-Trial.exe out/TileSmith-Tauri-windows-portable.exe ;;
+            mac-universal)
+              cp "$(find $B -path '*/bundle/dmg/*.dmg' | head -1)" out/TileSmith-Tauri-mac-universal.dmg ;;
+            linux-x64)
+              cp "$(find $B -path '*/bundle/appimage/*.AppImage' | head -1)" out/TileSmith-Tauri-linux-x64.AppImage
+              cp "$(find $B -path '*/bundle/deb/*.deb' | head -1)" out/TileSmith-Tauri-linux-x64.deb ;;
+          esac
+          ls -la out
+          gh release upload "$TAG" out/* --clobber --repo "$GITHUB_REPOSITORY"
