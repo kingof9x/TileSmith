@@ -9,6 +9,7 @@ serde_json.workspace = true
 tiny-skia = "0.12"
 ab_glyph = "0.2"
 base64 = "0.22"
+miniz_oxide = "0.8"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif", "bmp"] }
 
 [dev-dependencies]

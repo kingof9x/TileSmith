@@ -1645,7 +1645,7 @@ fn tech_rows(p: &Project) -> Vec<N> {
     let mut v = vec![N::Row(vec![wide(sel(p, "tstyle", "Character style", &["Classic", "Hand-drawn", "Backlit", "Pixel"]))])];
     // crewNote(): what the chosen style is and whether it is ready
     match st.as_str() {
-        "Hand-drawn" => v.push(N::Note("Hand-drawn is not part of the Rust version yet: the crew are drawn in the Classic style for now.".into(), 1)),
+        "Hand-drawn" => v.push(note("Realistic workers from Microsoft Rocketbox (MIT licence), drawn with ink lines and flat colour.")),
         "Backlit" => v.push(note("A dark figure against the lit wall, with the reflective tape catching the light.")),
         "Pixel" => {
             v.push(note("Pixel-art workers with an ink outline, making the same moves as the other styles."));

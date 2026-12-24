@@ -8,6 +8,19 @@ const {chromium} = require('playwright'), path = require('path'), fs = require('
   const b = await chromium.launch(), p = await b.newPage({viewport: {width: 1400, height: 900}});
   await p.goto('file://' + path.resolve(__dirname, '../../tilesmith-desktop/app/index.html')); await p.waitForTimeout(1500);
   const o = JSON.parse(fs.readFileSync(proj, 'utf8'));
+  // the Hand-drawn crew loads its 3D files the first time it is drawn: wait for both figures
+  if ((o.S || {}).tstyle == 'Hand-drawn') {
+    process.env.TS_INK_T = '0';
+    await p.evaluate(o => { applyState(o); CX.want() }, o);
+    for (let i = 0; i < 120; i++) {
+      const r = await p.evaluate(() => { CX.want(); const k = CX._rk(); if (!k || !k.ok) return 'no';
+        // asking for figure 1 (the woman) starts its load once figure 0 is in
+        if (k.models[0].state == 'ready') try { CX.drawActor(document.createElement('canvas').getContext('2d'), {o: {}, ix: 1}, 'Hand-drawn') } catch (e) {}
+        return k.models.map(m => m.state).join() });
+      if (r == 'ready,ready' || /fail/.test(r)) { console.log('Hand-drawn models: ' + r); break }
+      await p.waitForTimeout(500);
+    }
+  }
   for (const u of times) {
     const rp = path.join(out, `b${u}.rust.png`);
     const st = JSON.parse(execFileSync('cargo', ['run', '-q', '--release', '-p', 'tilesmith-render', '--example', 'canvas', '--', proj, rp, String(u)]).toString() || 'null');

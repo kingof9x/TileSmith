@@ -270,6 +270,8 @@ struct Act {
     yy: f64,
     /// walking weight (walk.w)
     mv: f64,
+    /// distance walked (walk.dist), in technician heights
+    dist: f64,
     o: Po,
     tile: Option<(V3, f64, f64)>,
     rope: bool,
@@ -284,6 +286,7 @@ fn gait(a: &mut Act, x0: f64, x1: f64, e: f64, sz: f64, stop: bool) {
     let d = (x - x0).abs() / sz;
     let rem = dist - d;
     a.x = x;
+    a.dist = d;
     a.o.step = ls;
     if stop {
         a.o.phi = 0.6 * PI - PI * rem / ls;
@@ -676,6 +679,7 @@ fn act_b(g: &G, t: f64, sz: f64) -> Option<Act> {
 /// and the sparkle of the tile just fixed, into `pm` whose (0, 0) is canvas point (ox, oy). Clipped to the wall.
 #[allow(clippy::too_many_arguments)]
 pub fn draw(pm: &mut Pixmap, ox: f64, oy: f64, s: &Map<String, Value>, c: &Canvas, cc: usize, i: usize, t: f64) {
+    crate::hd::set_time(t);
     let Some((q, _, Some((k, rt, _, a)))) = at(c, cc, i, t) else { return };
     let Some(m) = c.walls.get(i) else { return };
     let pc = pieces(&W::of(m));
@@ -698,7 +702,7 @@ pub fn draw(pm: &mut Pixmap, ox: f64, oy: f64, s: &Map<String, Value>, c: &Canva
     // each technician's height (Backlit and Pixel bodies differ) and pose
     let mk = |j: i64, f: fn(&G, f64, f64) -> Option<Act>| -> Option<(Act, f64)> {
         let bd = crate::cx::bd_of(ixo(j));
-        let sz = g.base * if cx3 { bd.h } else { 1.0 };
+        let sz = g.base * if cx3 { crate::cx::height_of(st, ixo(j)) } else { 1.0 };
         let mut a = f(&g, rt, sz)?;
         a.o.bd = bd;
         Some((a, sz))
@@ -772,7 +776,8 @@ pub fn draw(pm: &mut Pixmap, ox: f64, oy: f64, s: &Map<String, Value>, c: &Canva
     let fig = |cx: &mut C2, a: &Act, sz: f64, j: i64| -> Option<[(f64, f64); 2]> {
         if cx3 {
             let tl = a.tile.map(|(c, s, yaw)| crate::cx::Tl { c, yaw, s, tw: g.tw, th: g.th });
-            let jj = crate::cx::draw_actor(cx, st, det, &a.o, a.x, a.yy, sz, mem(j), &lk, tl);
+            let wk = (a.mv > 0.0).then_some((a.mv, a.dist));
+            let jj = crate::cx::draw_actor(cx, st, det, &a.o, ixo(j), wk, a.x, a.yy, sz, mem(j), &lk, tl);
             return Some([pp(a, sz, jj.hd[0]), pp(a, sz, jj.hd[1])]);
         }
         let hands = a.o.hands.filter(|h| h.iter().any(|q| q.1 > 0.4)).map(|h| [pp(a, sz, h[0].0), pp(a, sz, h[1].0)]);

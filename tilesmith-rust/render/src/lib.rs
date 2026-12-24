@@ -31,6 +31,7 @@ pub mod glitch;
 pub mod repair;
 pub mod wfx;
 pub(crate) mod cx;
+mod hd;
 mod pxsculpt;
 
 /// an RGBA picture of the whole canvas `cc` of the project, as render() draws it in today's app (a still frame of a
@@ -586,6 +587,7 @@ pub(crate) fn build_sprites(
         if cx::style_on(st) {
             if ws.ph != build::Ph::Hoist && ws.ph != build::Ph::Wait && ws.ph != build::Ph::Done && ws.n > 0 {
                 let det = cx::px_of(s);
+                hd::set_time(t);
                 cx::draw_build(pm, ox, oy, &wall, ws, &crew::Look::of(s), &crew::crew(), st, det, crew::tech_box(&wall).0);
             }
         } else {

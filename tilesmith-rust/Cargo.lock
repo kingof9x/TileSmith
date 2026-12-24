@@ -4857,6 +4857,7 @@ dependencies = [
  "ab_glyph",
  "base64 0.22.1",
  "image",
+ "miniz_oxide 0.8.9",
  "serde_json",
  "tilesmith-core",
  "tiny-skia 0.12.0",

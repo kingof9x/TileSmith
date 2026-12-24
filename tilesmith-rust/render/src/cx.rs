@@ -98,7 +98,7 @@ pub(crate) fn rp_hands(
 
 /// ik(): two-bone inverse kinematics: where the elbow (or knee) goes so a limb of lengths l1 and l2 from s reaches t,
 /// bending towards the pole direction; a target out of reach is pulled in. Returns (joint, end).
-fn ik(s: V3, t: V3, l1: f64, l2: f64, pole: V3) -> (V3, V3) {
+pub(crate) fn ik(s: V3, t: V3, l1: f64, l2: f64, pole: V3) -> (V3, V3) {
     let mut d = sub(t, s);
     let mut l = len(d);
     let mx = (l1 + l2) * 0.999;
@@ -170,16 +170,20 @@ const BUILDS: [Bd; 6] = [
 pub(crate) fn bd_of(i: i64) -> Bd {
     BUILDS[i.rem_euclid(BUILDS.len() as i64) as usize]
 }
-// the skeleton's lengths
-const UA: f64 = 0.165;
-const FA: f64 = 0.15;
-const TH: f64 = 0.245;
-const SH: f64 = 0.245;
-const K_HIP: f64 = 0.53;
-const K_ANK: f64 = 0.04;
-const K_SP: f64 = 0.285;
-const SHW: f64 = 0.118;
-const HIPW: f64 = 0.052;
+/// the skeleton's lengths and widths (1 = the technician's height). The Hand-drawn crew uses its 3D model's own.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct K {
+    pub ua: f64,
+    pub fa: f64,
+    pub th: f64,
+    pub sh: f64,
+    pub hip: f64,
+    pub ank: f64,
+    pub sp: f64,
+    pub shw: f64,
+    pub hipw: f64,
+}
+pub(crate) const K0: K = K { ua: 0.165, fa: 0.15, th: 0.245, sh: 0.245, hip: 0.53, ank: 0.04, sp: 0.285, shw: 0.118, hipw: 0.052 };
 
 /// a pose description for solve(): facing, walk phase and step length, crouch, lean, hand targets, body build
 #[derive(Clone, Copy, Debug)]
@@ -196,6 +200,8 @@ pub(crate) struct Po {
     pub head_yaw: f64,
     pub hands: Option<Hands>,
     pub bd: Bd,
+    /// the skeleton's proportions (None = the standard ones)
+    pub k: Option<K>,
 }
 impl Default for Po {
     fn default() -> Po {
@@ -212,6 +218,7 @@ impl Default for Po {
             head_yaw: 0.0,
             hands: None,
             bd: BUILDS[0],
+            k: None,
         }
     }
 }
@@ -235,11 +242,19 @@ pub(crate) struct J {
     pub(crate) el: [V3; 2],
     pub(crate) wr: [V3; 2],
     pub(crate) hd: [V3; 2],
+    pub(crate) psi: f64,
+    pub(crate) lean: f64,
+    /// each foot's facing and pitch, and how strongly each hand holds its target (the Hand-drawn crew)
+    pub(crate) fy: [f64; 2],
+    pub(crate) fp: [f64; 2],
+    pub(crate) grip: [f64; 2],
 }
 
 /// solve(o): the skeleton for one moment: feet planted for 60 % of the walk cycle, hips and spine, then arms and legs
 pub(crate) fn solve(o: &Po) -> J {
-    let leg = TH + SH - 0.002;
+    let k = o.k.unwrap_or(K0);
+    let (ua, fa, th, sh_l) = (k.ua, k.fa, k.th, k.sh);
+    let leg = th + sh_l - 0.002;
     let (psi, phi, l, lift, amp, cr, lean, spread, bd) = (
         o.psi, o.phi, o.step, o.lift, o.amp, o.crouch, o.lean, o.spread, o.bd,
     );
@@ -274,16 +289,16 @@ pub(crate) fn solve(o: &Po) -> J {
         (f, y, p)
     };
     let ft = [foot(phi / TAU), foot(phi / TAU + 0.5)];
-    let ds = (K_HIP - (K_ANK + (leg * leg - a0 * a0).max(0.0).sqrt() * 0.99)).max(0.0);
-    let hip_y = K_HIP - cr - (0.004 + ds * (0.5 + 0.5 * (2.0 * phi).cos())) * wk;
+    let ds = (k.hip - (k.ank + (leg * leg - a0 * a0).max(0.0).sqrt() * 0.99)).max(0.0);
+    let hip_y = k.hip - cr - (0.004 + ds * (0.5 + 0.5 * (2.0 * phi).cos())) * wk;
     let sway = -0.016 * (phi - 0.1 * PI).sin() * wk;
     let tp = 0.13 * (phi - PI).cos() * wk;
     let tc = -0.1 * (phi - PI).cos() * wk * if o.hands.is_some() { 0.3 } else { 1.0 };
     let p = loc(-cr * 0.55, hip_y, sway, psi);
     let sp = loc(lean.sin(), lean.cos(), 0.0, psi);
     let (yaw_p, yaw_c) = (psi + tp, psi + tc);
-    let c = add(p, mul(sp, K_SP));
-    let n = add(p, mul(sp, K_SP + 0.04));
+    let c = add(p, mul(sp, k.sp));
+    let n = add(p, mul(sp, k.sp + 0.04));
     let hp = o.head_pitch;
     let yaw_h = psi + o.head_yaw;
     let hc = add(
@@ -312,6 +327,11 @@ pub(crate) fn solve(o: &Po) -> J {
         el: [z; 2],
         wr: [z; 2],
         hd: [z; 2],
+        psi,
+        lean,
+        fy: [0.0; 2],
+        fp: [0.0; 2],
+        grip: [0.0; 2],
     };
     for i in 0..2 {
         let s = if i == 1 { 1.0 } else { -1.0 };
@@ -320,19 +340,19 @@ pub(crate) fn solve(o: &Po) -> J {
         let (cp, sn) = (fp.cos(), fp.sin());
         let mut a = loc(
             ff,
-            (K_ANK + fy0)
+            (k.ank + fy0)
                 .max(-(-0.115 * sn - 0.04 * cp))
                 .max(-(0.035 * sn - 0.04 * cp)),
             s * (0.045 * bd.hip + spread),
             psi,
         );
-        let h = add(p, loc(0.0, 0.0, s * HIPW * bd.hip, yaw_p));
+        let h = add(p, loc(0.0, 0.0, s * k.hipw * bd.hip, yaw_p));
         let d = sub(a, h);
         let dl = len(d);
         if dl > leg {
             a = add(h, mul(d, leg / dl));
         }
-        let (kn, _) = ik(h, a, TH, SH, loc(1.0, 0.1, s * 0.18, psi));
+        let (kn, _) = ik(h, a, th, sh_l, loc(1.0, 0.1, s * 0.18, psi));
         j.hip[i] = h;
         j.kn[i] = kn;
         j.an[i] = a;
@@ -345,12 +365,14 @@ pub(crate) fn solve(o: &Po) -> J {
                 ),
             )
         };
+        j.fy[i] = fy;
+        j.fp[i] = fp;
         j.heel[i] = pt(-0.035, -0.04);
         j.toe[i] = pt(0.115, -0.04);
         // arms: swing opposite the legs, or reach for a target
         let sh = add(
             add(c, mul(sp, -0.012)),
-            loc(0.0, 0.0, s * SHW * bd.w, yaw_c),
+            loc(0.0, 0.0, s * k.shw * bd.w, yaw_c),
         );
         let sw = (phi - PI).cos() * wk * amp * -s;
         let aa = 0.42 * sw + lean * 0.3;
@@ -359,18 +381,19 @@ pub(crate) fn solve(o: &Po) -> J {
             sh,
             mul(
                 loc(aa.sin(), -aa.cos(), s * 0.1, yaw_c),
-                UA / (1.0f64).hypot(0.1),
+                ua / (1.0f64).hypot(0.1),
             ),
         );
         let wr0 = add(
             el,
-            mul(loc((aa + e).sin(), -(aa + e).cos(), s * 0.02, yaw_c), FA),
+            mul(loc((aa + e).sin(), -(aa + e).cos(), s * 0.02, yaw_c), fa),
         );
         let (mut el2, mut wr) = (el, wr0);
         if let Some(ht) = o.hands.map(|h| h[i]) {
+            j.grip[i] = ht.1;
             if ht.1 > 0.0 {
                 let t2 = lerp3(wr0, ht.0, ht.1);
-                let q = ik(sh, t2, UA, FA, loc(-0.5, -1.0, s * 0.7, yaw_c));
+                let q = ik(sh, t2, ua, fa, loc(-0.5, -1.0, s * 0.7, yaw_c));
                 el2 = q.0;
                 wr = q.1;
             }
@@ -1156,16 +1179,28 @@ pub(crate) fn px_of(s: &serde_json::Map<String, serde_json::Value>) -> (f64, u8)
 
 /// is this Character style drawn here (not Classic)
 pub fn style_on(st: &str) -> bool {
-    st == "Backlit" || st == "Pixel"
+    st == "Backlit" || st == "Pixel" || st == "Hand-drawn"
 }
 
-/// drawActor(): one technician in the Backlit or Pixel style, feet at (x, yy), sz tall; returns the skeleton
+/// the height of crew member ix in this style (the Hand-drawn figures have their own; Backlit and Pixel bodies differ)
+pub(crate) fn height_of(st: &str, ix: i64) -> f64 {
+    if st == "Hand-drawn" {
+        crate::hd::height(ix)
+    } else {
+        bd_of(ix).h
+    }
+}
+
+/// drawActor(): one technician (crew member ix) in the Hand-drawn, Backlit or Pixel style, feet at (x, yy), sz tall,
+/// with the motion-captured walk blended in by `walk` (Hand-drawn only); returns the skeleton
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_actor(
     c: &mut C2,
     st: &str,
     px: (f64, u8),
     o: &Po,
+    ix: i64,
+    walk: crate::hd::Walk,
     x: f64,
     yy: f64,
     sz: f64,
@@ -1173,6 +1208,15 @@ pub(crate) fn draw_actor(
     lk: &Look,
     tile: Option<Tl>,
 ) -> J {
+    if st == "Hand-drawn" {
+        if let Some(k) = crate::hd::k_of(ix) {
+            let o2 = Po { k: Some(k), bd: Bd { h: 1.0, w: 1.0, hip: 1.0, pony: false }, ..*o };
+            let j = solve(&o2);
+            if crate::hd::draw(c, ix, &j, x, yy, sz, m, lk, tile, walk) {
+                return j;
+            }
+        }
+    }
     let j = solve(o);
     if st == "Pixel" {
         pixel(c, &j, x, yy, sz, m, lk, px.0, px.1, tile);
@@ -1217,7 +1261,7 @@ pub fn draw_build(
     };
     let bd = bd_of(ix);
     let base = 6f64.max(sz_box.min((b0 - t0) / 1.12));
-    let sz = base * bd.h;
+    let sz = base * height_of(st, ix);
     let cs = 1f64.min(base / (w.th * 2.4)).min(0.45 * base / w.tw);
     let sx = l0 + rx + tw / 2.0;
     let cy = t0 + ry + th / 2.0;
@@ -1253,6 +1297,7 @@ pub fn draw_build(
         ..Default::default()
     };
     let mut tile: Option<(V3, f64, f64, bool)> = None;
+    let mut walk: crate::hd::Walk = None;
     match ws.ph {
         Ph::Walkin | Ph::Move => {
             let tau = ((if ws.ph == Ph::Walkin { 0.0 } else { D[0] }) + ws.pt) / (D[0] + D[1]);
@@ -1266,6 +1311,7 @@ pub fn draw_build(
             o.lift = (rem / (0.5 * ls)).min(1.0);
             o.lean = -0.05;
             o.head_yaw = -ef * 0.3;
+            walk = Some(((rem / 0.22).min(1.0), dist - rem));
             let tc = add(
                 carry_at(wy),
                 v3(0.0, -0.012 * (2.0 * o.phi).cos() * o.lift, 0.0),
@@ -1336,6 +1382,7 @@ pub fn draw_build(
             o.lift = (tr / (0.3 * ls)).min(1.0);
             o.amp = (p / 0.35).min(1.0);
             o.head_yaw = ef * 0.3 * ss((p - 0.3) / 0.3);
+            walk = Some((ss((p - 0.22) / 0.22), tr));
         }
         _ => return,
     }
@@ -1364,5 +1411,5 @@ pub fn draw_build(
         );
         tl = None;
     }
-    draw_actor(&mut c, st, px, &o, x, yy, sz, m, lk, tl);
+    draw_actor(&mut c, st, px, &o, ix, walk, x, yy, sz, m, lk, tl);
 }
