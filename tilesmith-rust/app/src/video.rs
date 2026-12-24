@@ -295,7 +295,7 @@ impl Enc {
 
 /// one frame of canvas c at pattern clock t, through `anim` (set up again when the walls being built change)
 fn frame(anim: &mut Option<(u64, tilesmith_render::Anim)>, c: &Canvas, s: &Map<String, Value>, cc: usize, t: f64) -> Vec<u8> {
-    let sig = tilesmith_render::build::sig(c, cc, t);
+    let sig = tilesmith_render::sig(c, s, cc, t);
     if let Some((k, a)) = anim.as_mut() {
         if *k == sig {
             a.step(c, s, t);

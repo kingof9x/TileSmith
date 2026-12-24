@@ -3,7 +3,8 @@
 //! by what the graphics card changes per frame (a colour, the sweep, the colour-cycle tiles, a scroll offset), so no
 //! picture has to be sent to the card while a pattern moves. Patterns that can't be split that way (moving pictures,
 //! a scrolling moving pattern) are drawn on the CPU each frame (`Kind::Cpu`).
-use crate::{build, img, num, render_layers_at, rgb, wall_mask, Ctx, BLD_DRAW, BLD_EXCL};
+use crate::{img, num, render_layers_at, rgb, wall_mask, Ctx, BLD_DRAW, BLD_EXCL};
+use crate::SpPic;
 use crate::{L_BG, L_DATA, L_GRID, L_LAB, L_PAT, L_POW};
 use serde_json::{Map, Value};
 use tilesmith_core::eng::{pieces, W};
@@ -37,9 +38,9 @@ pub struct SWall {
     pub kind: Kind,
     /// the still picture the kind needs (Tcyc, Scroll), premultiplied RGBA w x h
     pub tex: Option<Pixmap>,
-    /// a wall being built (Kind::Cpu): its picture without the crew, and what it was drawn for
+    /// a wall drawn whole each frame (Kind::Cpu: being built, tile faults, a repair)
     pub bld: bool,
-    base: std::sync::Mutex<Option<(i64, Pixmap)>>,
+    base: std::sync::Mutex<Option<SpPic>>,
 }
 
 /// what a moving wall looks like at one moment (uniforms for the shader)
@@ -101,23 +102,24 @@ fn kind_of(m: &Map<String, Value>) -> Kind {
 impl Scene {
     /// splits canvas cc at clock t
     pub fn new(c: &Canvas, s: &Map<String, Value>, cc: usize, t: f64) -> Scene {
-        let bsig = build::sig(c, cc, t);
-        // walls being built are drawn on the CPU each frame while the build plays (crew walking); paused, the
-        // picture is drawn once with them in it
-        let busy: Vec<usize> = if build::playing() {
-            build::state(c, cc, t)
-                .map(|(_, v)| v.iter().enumerate().filter(|(_, w)| !w.done()).map(|(i, _)| i).collect())
-                .unwrap_or_default()
-        } else {
-            vec![]
-        };
-        let mv: Vec<usize> = c
+        let bsig = crate::sig(c, s, cc, t);
+        // walls being built are drawn on the CPU each frame while the build plays (crew walking), and so are walls
+        // with moving tile faults or a repair; paused, with nothing else moving, the picture is drawn once
+        let busy: Vec<usize> = crate::special(c, s, cc, t, true);
+        let mut mv: Vec<usize> = c
             .walls
             .iter()
             .enumerate()
             .filter(|(i, w)| crate::moves_in(w, s) || busy.contains(i))
             .map(|(i, _)| i)
             .collect();
+        // something moves: a wall being built (paused) is drawn whole too, since the split leaves it out
+        let busy = if mv.is_empty() { busy } else { crate::special(c, s, cc, t, false) };
+        for &i in &busy {
+            if !mv.contains(&i) {
+                mv.push(i);
+            }
+        }
         let (cw, ch) = (c.cw.max(1) as u32, c.ch.max(1) as u32);
         if mv.is_empty() {
             return Scene {
@@ -209,21 +211,8 @@ impl Scene {
         let (w, h) = (sw.w as f64, sw.h as f64);
         let mut f = Frame::default();
         if sw.bld {
-            let Some((pl, v)) = build::state(c, self.cc, t) else { return (f, None) };
-            let Some(ws) = v.get(sw.i).filter(|x| !x.done()) else { return (f, None) };
-            let key = (ws.cnt as i64)
-                .wrapping_mul(1_000_003)
-                .wrapping_add((ws.fdy * 4.0).round() as i64)
-                .wrapping_mul(1_000_003)
-                .wrapping_add(if crate::moves_in(m, s) { (t * 1000.0) as i64 } else { 0 });
             let mut b = sw.base.lock().unwrap();
-            if b.as_ref().is_none_or(|b| b.0 != key) {
-                let ps = crate::plans(c, s, self.cc);
-                *b = crate::build_pic(c, s, self.cc, sw.i, &pl, ws, t, 0xff, &ps).map(|p| (key, p));
-            }
-            let Some(mut pic) = b.as_ref().map(|x| x.1.clone()) else { return (f, None) };
-            crate::build_sprites(&mut pic, 0.0, 0.0, c, s, &pl, sw.i, ws, t);
-            return (f, Some(pic));
+            return (f, crate::special_frame(c, s, self.cc, sw.i, t, &mut b));
         }
         match sw.kind {
             Kind::Solid => {

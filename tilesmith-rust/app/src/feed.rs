@@ -246,7 +246,7 @@ fn run() {
                 1 => tilesmith_render::step_key(c, t),
                 _ => (t * 1000.0) as i64,
             };
-            let bsig = tilesmith_render::build::sig(c, i, t);
+            let bsig = tilesmith_render::sig(c, &snap.s, i, t);
             if cv.gen != snap.gen || cv.bsig != bsig {
                 cv.gen = snap.gen;
                 cv.bsig = bsig;

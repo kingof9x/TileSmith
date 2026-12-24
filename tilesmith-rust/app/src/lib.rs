@@ -58,6 +58,8 @@ enum Drag {
     Half(TileDrag),
     /// hand wiring (true = power)
     Wire(TileDrag, bool),
+    /// picking faulty tiles: last point, last tile, adding (true) or taking away
+    Glk(Option<(f64, f64)>, Option<String>, Option<bool>),
 }
 
 fn n2(v: f64) -> String {
@@ -103,7 +105,8 @@ fn rect_path(o: &mut String, x: f64, y: f64, w: f64, h: f64, d: Option<(f64, f64
 
 /// the viewport's marks over the canvas (vpDraw): wall outlines (the selected one solid when there are several),
 /// removed tiles while removing tiles, and the snap guides of a wall being dragged
-fn overlay(a: &App) -> [String; 4] {
+/// and the picked faulty tiles while picking them: fill, dashed outline
+fn overlay_all(a: &App) -> ([String; 4], [String; 2]) {
     let z = a.z.max(0.001);
     let c = a.p.canvas();
     let (mut sel, mut other, mut gone, mut guide) =
@@ -178,11 +181,26 @@ fn overlay(a: &App) -> [String; 4] {
             dash(&mut guide, (-e, h), (cw + e, h), 6.0 / z, 4.0 / z);
         }
     }
-    [sel, other, gone, guide].map(|s| if s.is_empty() { "M 0 0".to_string() } else { s })
+    let (mut gf, mut gs) = (String::new(), String::new());
+    if a.ui.edit == Edit::Glk {
+        if let Some(w) = c.walls.get(c.cur) {
+            let g = |k: &str| w.get(k).and_then(|v| v.as_f64()).unwrap_or(0.0);
+            let pc = tilesmith_core::eng::pieces(&tilesmith_core::eng::W::of(w));
+            for (k, _) in tilesmith_render::glitch::arr(w) {
+                let Some(&j) = tilesmith_render::glitch::key_of(&k).and_then(|e| pc.by.get(&e)) else { continue };
+                let p = &pc.list[j];
+                let (x, y, pw, ph) = (g("ox") + p.x as f64, g("oy") + p.y as f64, p.w as f64, p.h as f64);
+                rect_path(&mut gf, x, y, pw, ph, None);
+                rect_path(&mut gs, x + 2.0 / z, y + 2.0 / z, pw - 4.0 / z, ph - 4.0 / z, Some((7.0 / z, 5.0 / z)));
+            }
+        }
+    }
+    let e = |s: String| if s.is_empty() { "M 0 0".to_string() } else { s };
+    ([sel, other, gone, guide].map(e), [gf, gs].map(e))
 }
 
 /// the animation clock in seconds (T in today's app)
-fn clock() -> f64 {
+pub fn clock() -> f64 {
     use std::sync::OnceLock;
     static T0: OnceLock<std::time::Instant> = OnceLock::new();
     T0.get_or_init(std::time::Instant::now)
@@ -371,7 +389,9 @@ fn step_canvas(ui: &AppWindow, a: &App) {
 
 fn show_marks(ui: &AppWindow, a: &App) {
     let v = ui.global::<V>();
-    let [sel, other, gone, guide] = overlay(a);
+    let ([sel, other, gone, guide], [gf, gs]) = overlay_all(a);
+    v.set_ol_glkf(gf.into());
+    v.set_ol_glk(gs.into());
     v.set_ol_sel(sel.into());
     v.set_ol_other(other.into());
     v.set_ol_gone(gone.into());
@@ -446,6 +466,12 @@ fn vp_down(a: &mut App, x: f64, y: f64) -> &'static str {
     let hit = a.p.hit_wall(x, y);
     let cur = a.p.canvas().cur;
     if hit == Some(cur) {
+        if a.ui.edit == Edit::Glk {
+            let mut d = Drag::Glk(None, None, None);
+            gl_drag(a, &mut d, x, y);
+            a.drag = Some(d);
+            return "tile";
+        }
         if a.ui.edit == Edit::Gone {
             let mut d = TileDrag::default();
             a.p.gone_drag(&mut d, x, y, true);
@@ -509,6 +535,11 @@ fn vp_drag(a: &mut App, x: f64, y: f64, alt: bool) {
         Some(Drag::Half(d)) => {
             a.p.half_drag(d, x, y, false);
         }
+        Some(Drag::Glk(..)) => {
+            let mut d = a.drag.take().unwrap();
+            gl_drag(a, &mut d, x, y);
+            a.drag = Some(d);
+        }
         Some(Drag::Wire(d, pw)) => {
             let pw = *pw;
             let (ch, m) = a.p.wire_drag(d, x, y, false, pw);
@@ -518,6 +549,64 @@ fn vp_drag(a: &mut App, x: f64, y: f64, alt: bool) {
         }
         None => {}
     }
+}
+
+/// glDrag(): picking faulty tiles along the drag from the last point to x, y on the selected wall
+fn gl_drag(a: &mut App, d: &mut Drag, x: f64, y: f64) {
+    let Drag::Glk(last, tile, brush) = d else { return };
+    let (cc, i) = (a.p.ac, a.p.canvas().cur);
+    let m = a.p.wall().clone();
+    let pc = tilesmith_core::eng::pieces(&tilesmith_core::eng::W::of(&m));
+    let g = |k: &str| m.get(k).and_then(|v| v.as_f64()).unwrap_or(0.0);
+    let (x0, y0) = last.unwrap_or((x, y));
+    let q = g("tw").min(g("th")).max(1.0) / 4.0;
+    let n = ((x - x0).hypot(y - y0) / q).ceil().max(1.0) as usize;
+    for k in 1..=n {
+        let (px, py) = (x0 + (x - x0) * k as f64 / n as f64, y0 + (y - y0) * k as f64 / n as f64);
+        let Some((_, j)) = tilesmith_core::view::piece_at(&m, &pc, px - g("ox"), py - g("oy")) else { continue };
+        let key = pc.list[j].key.clone();
+        if tile.as_deref() == Some(key.as_str()) {
+            continue;
+        }
+        tilesmith_render::glitch::pick(a.p.wall_mut(), cc, i, &key, brush);
+        *tile = Some(key);
+    }
+    *last = Some((x, y));
+}
+
+/// glGo(): Start / Stop tile faults (panel and toolbar)
+fn gl_go(a: &mut App) -> Option<String> {
+    use tilesmith_render::glitch;
+    let p = &mut a.p;
+    if p.get_b("glOn") {
+        p.set_value("glOn", json!(false));
+        glitch::reset();
+        return None;
+    }
+    let random = p.get_s("glPick") == "Random";
+    if !random && !p.canvas().walls.iter().any(|w| !glitch::arr(w).is_empty()) {
+        return Some("Pick the faulty tiles first: click Pick tiles under Tile faults, then click tiles in the viewport.".into());
+    }
+    if a.ui.edit == Edit::Glk {
+        a.ui.edit = Edit::None;
+    }
+    p.set_value("glOn", json!(true));
+    gl_on_change(p, true);
+    None
+}
+
+/// glOnChange(): tile faults switched on or off: the old faults and repairs are forgotten, and new random tiles are
+/// rolled when switched on and set to Random
+fn gl_on_change(p: &mut Project, on: bool) {
+    tilesmith_render::glitch::reset();
+    if on && p.get_s("glPick") == "Random" {
+        gl_roll(p);
+    }
+}
+
+fn gl_roll(p: &mut Project) {
+    let n = p.get_f("glN").max(1.0) as usize;
+    tilesmith_render::glitch::roll(&mut p.cvs, n);
 }
 
 /// the press ended: a moved wall is pushed clear of the others; a click on a wall selects it
@@ -537,6 +626,7 @@ fn vp_up(a: &mut App, x: f64, y: f64, alt: bool, moved: bool) -> String {
         }
         Some(Drag::Gone(_)) => "Removed or restored tiles".into(),
         Some(Drag::Half(_)) => "Marked half tiles".into(),
+        Some(Drag::Glk(..)) => "Picked faulty tiles".into(),
         Some(Drag::Wire(_, pw)) => if pw { "Wired power" } else { "Wired data" }.into(),
         None => {
             if !moved {
@@ -707,6 +797,7 @@ fn keep_sync(p: &Project) {
         .map(|(i, c)| if i == p.ac { tilesmith_render::build::end_of(p.canvas(), i) } else { tilesmith_render::build::end_of(c, i) })
         .fold(0.0, f64::max);
     tilesmith_render::build::sync(clock(), &p.s, end);
+    tilesmith_render::repair::sync(clock(), &p.s);
 }
 
 fn show(ui: &AppWindow, a: &App) {
@@ -741,6 +832,15 @@ fn show(ui: &AppWindow, a: &App) {
     s.set_tog_phase(a.p.get_b("phaseView"));
     s.set_dvd_on(a.p.get_b("dvdOn"));
     s.set_bld_on(tilesmith_render::build::active(clock()));
+    s.set_gl_on(a.p.get_b("glOn"));
+    // the buttons over the viewport: stop picking faulty tiles, Fix glitch
+    s.set_gl_pick(a.ui.edit == Edit::Glk);
+    s.set_gl_fix(
+        a.p.get_b("glOn")
+            && a.ui.edit != Edit::Glk
+            && !tilesmith_render::repair::any()
+            && tilesmith_render::glitch::count(&a.p.s, a.p.canvas(), a.p.ac, clock()) > 0,
+    );
     s.set_hide_eng(a.p.get_b("hideEng"));
     tray::show(ui, &a.p, &a.tray_pick);
 }
@@ -876,6 +976,26 @@ fn set_key(a: &mut App, k: &str, t: &str) {
             ));
         }
         "preset" => pick_model(a, t),
+        // Tile faults
+        "glOn" => {
+            let was = a.p.get_b("glOn");
+            a.p.set(k, t);
+            let on = a.p.get_b("glOn");
+            if on != was {
+                gl_on_change(&mut a.p, on);
+            }
+        }
+        "glPick" => {
+            a.p.set(k, t);
+            if t == "Random" && a.p.get_b("glOn") {
+                tilesmith_render::glitch::reset();
+                gl_roll(&mut a.p);
+            }
+        }
+        "glType" => {
+            a.p.set(k, t);
+            tilesmith_render::glitch::bump();
+        }
         _ => {
             a.p.set(k, t);
             if tilesmith_core::ut::KEYS.contains(&k) {
@@ -1073,9 +1193,10 @@ fn do_act(a: &mut App, act: &str, v: &str) -> Option<String> {
         }
         "hrowb" => p.half_row("bottom"),
         "hrowt" => p.half_row("top"),
-        "gedit" | "wedit" | "pedit" | "hedit" => {
+        "gedit" | "wedit" | "pedit" | "hedit" | "gledit" => {
             let e = match act {
                 "gedit" => Edit::Gone,
+                "gledit" => Edit::Glk,
                 "hedit" => Edit::Half,
                 "wedit" => Edit::Wire,
                 _ => Edit::PWire,
@@ -1342,6 +1463,23 @@ fn do_act(a: &mut App, act: &str, v: &str) -> Option<String> {
                 _ => cr = vec![],
             }
             p.keep.insert("crew".into(), json!(cr));
+        }
+        // Tile faults: Start / Stop, Clear picked tiles, New random tiles, Fix glitch
+        "glgo" => return gl_go(a),
+        "glclr" => {
+            p.wall_mut().insert("glk".into(), json!([]));
+            tilesmith_render::glitch::reset();
+        }
+        "glrnd" => gl_roll(p),
+        "glfix" => {
+            let t = clock();
+            if p.cvs.iter().enumerate().any(|(i, c)| tilesmith_render::build::state(c, i, t).is_some()) {
+                return Some("Let the LED build finish (or press Stop) before fixing tiles.".into());
+            }
+            if a.ui.edit == Edit::Glk {
+                a.ui.edit = Edit::None;
+            }
+            tilesmith_render::repair::fix(t, &a.p.s, &a.p.cvs);
         }
         // the LED build: Start, Stop, Reset, Play / Pause, and the top-bar Start / Stop LED Build
         "rs" => tilesmith_render::build::start(clock()),
@@ -2290,20 +2428,33 @@ pub fn run() -> Result<(), slint::PlatformError> {
             slint::TimerMode::Repeated,
             std::time::Duration::from_millis(100),
             move || {
-                let Ok(a) = ab.try_borrow() else { return };
                 let t = clock();
+                // Fix glitch: finished repairs; when every faulty tile is fixed the faults switch off
+                {
+                    let Ok(mut am) = ab.try_borrow_mut() else { return };
+                    let am = &mut *am;
+                    if tilesmith_render::repair::tick(t, &am.p.s, &am.p.cvs) {
+                        am.p.set_value("glOn", json!(false));
+                        tilesmith_render::glitch::reset();
+                        files::autosave(&am.p);
+                        if let Some(ui) = wk.upgrade() {
+                            show(&ui, am);
+                        }
+                    }
+                }
+                let Ok(a) = ab.try_borrow() else { return };
                 let on = a.drag.is_none() && tilesmith_render::anim_kind(a.p.canvas(), &a.p.s, a.p.ac, t) > 0;
                 out::set_moving(&a.p, a.drag.is_some());
                 // the LED build: walls starting or finishing, pause and play set the picture up again; the toolbar
                 // button follows the build, and whether it runs is remembered for the next start
-                let sig = tilesmith_render::build::sig(a.p.canvas(), a.p.ac, t);
+                let sig = tilesmith_render::sig(a.p.canvas(), &a.p.s, a.p.ac, t);
                 let others = a
                     .p
                     .cvs
                     .iter()
                     .enumerate()
                     .filter(|(i, _)| *i != a.p.ac)
-                    .fold(0u64, |k, (i, c)| k.wrapping_mul(31).wrapping_add(tilesmith_render::build::sig(c, i, t)));
+                    .fold(0u64, |k, (i, c)| k.wrapping_mul(31).wrapping_add(tilesmith_render::sig(c, &a.p.s, i, t)));
                 let run = tilesmith_render::build::active(t);
                 if let Some(ui) = wk.upgrade() {
                     if bsig.get() != (sig, others) {

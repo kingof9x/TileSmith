@@ -41,6 +41,10 @@ export global S {
     in property <bool> phone;
     in property <bool> dvd-on;
     in-out property <bool> bld-on;
+    // Tile faults: on, picking tiles, Fix glitch can be pressed (the buttons over the viewport)
+    in property <bool> gl-on;
+    in property <bool> gl-pick;
+    in property <bool> gl-fix;
     in property <image> canvas;
     in property <int> cw: 1920;
     in property <int> ch: 1080;
@@ -359,6 +363,9 @@ export global V {
     in property <string> ol-other: "M 0 0";
     in property <string> ol-gone: "M 0 0";
     in property <string> ol-guide: "M 0 0";
+    // the faulty tiles picked on the selected wall, while picking them (fill, dashed outline)
+    in property <string> ol-glkf: "M 0 0";
+    in property <string> ol-glk: "M 0 0";
     // the tiles of the cable picked or dragged in the power tray
     in property <string> ol-hi: "M 0 0";
     // mouse cursor over the viewport: 0 grab (pan), 1 move (a wall), 2 crosshair (editing tiles)
@@ -473,6 +480,7 @@ component Toolbar inherits FlexboxLayout {
     if !S.phone && S.sh-name != "": Btn { text: (S.sh-on ? "Stop " : "Start ") + S.sh-name; on: S.sh-on; clicked => { P.act("share", ""); } }
     Btn { text: S.bld-on ? "Stop LED Build" : "Start LED Build"; on: S.bld-on; clicked => { P.act("bldgo", ""); } }
     Btn { text: S.dvd-on ? "Stop DVD Screensaver" : "Start DVD Screensaver"; on: S.dvd-on; clicked => { P.act("dvdgo", ""); } }
+    Btn { text: S.gl-on ? "Stop Tile Faults" : "Start Tile Faults"; on: S.gl-on; clicked => { P.act("glgo", ""); } }
     Btn { text: "Export PNG"; clicked => { S.export-png(); } }
     Btn { text: "Export PDF"; clicked => { S.export-pdf(); } }
     Btn { text: "Export binder"; clicked => { P.act("binder", ""); } }
@@ -818,6 +826,8 @@ component Wall inherits Rectangle {
     Path { x: V.x; y: V.y; width: cw; height: ch; viewbox-width: S.cw; viewbox-height: S.ch; commands: V.ol-gone; stroke: #ff5a5ad9; stroke-width: 1.5px; }
     Path { x: V.x; y: V.y; width: cw; height: ch; viewbox-width: S.cw; viewbox-height: S.ch; commands: V.ol-guide; stroke: #ff2bd6; stroke-width: 1.5px; }
     Path { x: V.x; y: V.y; width: cw; height: ch; viewbox-width: S.cw; viewbox-height: S.ch; commands: V.ol-hi; fill: #22d3ee4d; stroke: #22d3ee; stroke-width: 2px; }
+    Path { x: V.x; y: V.y; width: cw; height: ch; viewbox-width: S.cw; viewbox-height: S.ch; commands: V.ol-glkf; fill: #ffb3002e; }
+    Path { x: V.x; y: V.y; width: cw; height: ch; viewbox-width: S.cw; viewbox-height: S.ch; commands: V.ol-glk; stroke: #ffb300; stroke-width: 3px; }
     TouchArea {
         property <string> mode;
         property <length> lx;
@@ -855,6 +865,22 @@ component Wall inherits Rectangle {
             if e.delta-y != 0 { V.zoom-at(e.delta-y > 0 ? 1.1 : 0.9, self.mouse-x, self.mouse-y); }
             accept
         }
+    }
+    // over the viewport: stop picking faulty tiles, Fix glitch (.vpf in today's app)
+    if S.gl-pick || S.gl-fix: Rectangle {
+        y: 10px;
+        x: (parent.width - self.width) / 2;
+        width: vpl.preferred-width + 36px;
+        height: vpl.preferred-height + 18px;
+        background: #e5484d;
+        border-width: 2px;
+        border-color: #ffffff;
+        border-radius: 8px;
+        drop-shadow-blur: 10px;
+        drop-shadow-color: #00000080;
+        drop-shadow-offset-y: 2px;
+        vpl := Text { text: S.gl-pick ? "STOP PICKING FAULTY TILES" : "FIX GLITCH"; color: #ffffff; font-weight: 800; font-size: 13px; letter-spacing: 0.5px; }
+        TouchArea { mouse-cursor: pointer; clicked => { P.act(S.gl-pick ? "gledit" : "glfix", ""); } }
     }
 }
 

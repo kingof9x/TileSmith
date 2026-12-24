@@ -27,6 +27,8 @@ pub mod build;
 mod c2d;
 pub mod crew;
 pub mod dvd;
+pub mod glitch;
+pub mod repair;
 
 /// an RGBA picture of the whole canvas `cc` of the project, as render() draws it in today's app (a still frame of a
 /// finished build): background, then per wall its pattern, tile borders and labels, data and power paths
@@ -71,11 +73,96 @@ struct AnimWall {
     under: Pixmap,
     over: Pixmap,
     mask: Option<tiny_skia::Mask>,
-    /// a wall being built: its picture without the crew, and what it was drawn for
-    bld: Option<(i64, Pixmap)>,
+    /// a wall drawn whole each frame (being built, tile faults, a repair): its picture without what moves, what it
+    /// was drawn for, and the paths drawn over the faults
+    bld: Option<SpPic>,
 }
 
-fn crop(src: &Pixmap, x: i32, y: i32, w: u32, h: u32) -> Option<Pixmap> {
+/// special_frame()'s cache: key, the wall's picture up to the tile borders and labels, the data and power paths
+pub(crate) type SpPic = (i64, Pixmap, Option<Pixmap>);
+
+/// walls drawn whole each frame on canvas cc at clock t: walls being built (only while the build plays when `play`),
+/// and walls whose tile faults move or that have a fault over a moving pattern
+pub(crate) fn special(c: &Canvas, s: &Map<String, Value>, cc: usize, t: f64, play: bool) -> Vec<usize> {
+    let mut v: Vec<usize> = if !play || build::playing() {
+        build::state(c, cc, t)
+            .map(|(_, v)| v.iter().enumerate().filter(|(_, w)| !w.done()).map(|(i, _)| i).collect())
+            .unwrap_or_default()
+    } else {
+        vec![]
+    };
+    for i in 0..c.walls.len() {
+        if !v.contains(&i) && fx_special(c, s, cc, i, t) {
+            v.push(i);
+        }
+    }
+    v
+}
+
+/// tile faults that make wall i drawn whole each frame
+pub(crate) fn fx_special(c: &Canvas, s: &Map<String, Value>, cc: usize, i: usize, t: f64) -> bool {
+    if !glitch::on(s) {
+        return false;
+    }
+    let Some(m) = c.walls.get(i) else { return false };
+    let pc = pieces(&W::of(m));
+    glitch::wall_moves(s, c, cc, i, &pc, t) || (moves_in(m, s) && glitch::wall_on(s, c, cc, i, &pc, t))
+}
+
+/// what the moving parts of canvas cc were set up for: the walls being built and the walls drawn whole for tile
+/// faults (a change means setting up again)
+pub fn sig(c: &Canvas, s: &Map<String, Value>, cc: usize, t: f64) -> u64 {
+    let mut k = build::sig(c, cc, t);
+    if glitch::on(s) || repair::any() {
+        k = k.wrapping_mul(31).wrapping_add(7);
+        for i in 0..c.walls.len() {
+            let pc = pieces(&W::of(&c.walls[i]));
+            k = k
+                .wrapping_mul(131)
+                .wrapping_add(fx_special(c, s, cc, i, t) as u64 * 2 + glitch::wall_on(s, c, cc, i, &pc, t) as u64);
+        }
+    }
+    k
+}
+
+/// one frame of a wall drawn whole (see `special`), in a picture of the wall's rectangle: the wall as built so far,
+/// its tile faults, the paths, then the crew (LED build, Fix glitch). `cache` keeps what does not change each frame.
+pub(crate) fn special_frame(c: &Canvas, s: &Map<String, Value>, cc: usize, i: usize, t: f64, cache: &mut Option<SpPic>) -> Option<Pixmap> {
+    let m = c.walls.get(i)?;
+    let bw = build::state(c, cc, t).and_then(|(pl, v)| v.get(i).filter(|w| !w.done()).cloned().map(|w| (pl, w)));
+    let pc: std::rc::Rc<tilesmith_core::eng::Pieces> = match &bw {
+        Some((pl, _)) => pl.walls.get(i)?.pc.clone(),
+        None => std::rc::Rc::new(pieces(&W::of(m))),
+    };
+    let (cnt, fdy) = bw.as_ref().map(|(_, w)| (w.cnt, w.fdy)).unwrap_or((pc.list.len(), 0.0));
+    let gl = glitch::wall_on(s, c, cc, i, &pc, t);
+    let key = (cnt as i64)
+        .wrapping_mul(1_000_003)
+        .wrapping_add((fdy * 4.0).round() as i64)
+        .wrapping_mul(1_000_003)
+        .wrapping_add(if moves_in(m, s) { (t * 1000.0) as i64 } else { 0 })
+        .wrapping_mul(3)
+        .wrapping_add(gl as i64);
+    if cache.as_ref().is_none_or(|b| b.0 != key) {
+        let ps = plans(c, s, cc);
+        *cache = build_pic(c, s, cc, i, &pc, cnt, fdy, t, 0xff, &ps, true).map(|(a, b)| (key, a, b));
+    }
+    let (_, a, b) = cache.as_ref()?;
+    let mut pic = a.clone();
+    if gl {
+        glitch::draw(&mut pic, s, c, cc, i, &pc, cnt, 0.0, fdy.round(), t);
+    }
+    if let Some(b) = b {
+        over_at(&mut pic, b, 0, 0);
+    }
+    if let Some((pl, ws)) = &bw {
+        build_sprites(&mut pic, 0.0, 0.0, c, s, pl, i, ws, t);
+    }
+    repair::draw(&mut pic, num(m, "ox"), num(m, "oy"), s, c, cc, i, t);
+    Some(pic)
+}
+
+pub(crate) fn crop(src: &Pixmap, x: i32, y: i32, w: u32, h: u32) -> Option<Pixmap> {
     let mut o = Pixmap::new(w, h)?;
     o.draw_pixmap(
         -x,
@@ -91,9 +178,7 @@ fn crop(src: &Pixmap, x: i32, y: i32, w: u32, h: u32) -> Option<Pixmap> {
 impl Anim {
     /// draws canvas cc at clock t and keeps what the next frames need; None when nothing on it moves
     pub fn new(c: &Canvas, s: &Map<String, Value>, cc: usize, t: f64) -> Option<Anim> {
-        let busy: Vec<usize> = build::state(c, cc, t)
-            .map(|(_, v)| v.iter().enumerate().filter(|(_, w)| !w.done()).map(|(i, _)| i).collect())
-            .unwrap_or_default();
+        let busy: Vec<usize> = special(c, s, cc, t, false);
         let mv: Vec<usize> = c
             .walls
             .iter()
@@ -156,7 +241,7 @@ impl Anim {
             Transform::identity(),
             None,
         );
-        let mut a = Anim { frame, walls, cc, bsig: build::sig(c, cc, t) };
+        let mut a = Anim { frame, walls, cc, bsig: sig(c, s, cc, t) };
         a.step(c, s, t);
         Some(a)
     }
@@ -172,36 +257,13 @@ impl Anim {
         } else {
             vec![]
         };
-        let bs = if self.walls.iter().any(|w| w.mask.is_none()) {
-            build::state(c, self.cc, t)
-        } else {
-            None
-        };
-        let mut ps: Option<Plans> = None;
         let (fw, fh) = (self.frame.width() as i32, self.frame.height() as i32);
         // plain loops: tiny-skia's draw_pixmap goes through its general pipeline, several times slower for this
         for aw in &mut self.walls {
             let Some(w) = c.walls.get(aw.i) else { continue };
             let Some(mask) = &aw.mask else {
-                // a wall being built: its picture (drawn again when a tile goes in, the wall is raised or the pattern
-                // moves), then the crew on top, over what is under the wall
-                let Some((pl, v)) = &bs else { continue };
-                let Some(ws) = v.get(aw.i).filter(|x| !x.done()) else { continue };
-                let still = !moves_in(w, s);
-                let key = (ws.cnt as i64)
-                    .wrapping_mul(1_000_003)
-                    .wrapping_add((ws.fdy * 4.0).round() as i64)
-                    .wrapping_mul(1_000_003)
-                    .wrapping_add(if still { 0 } else { (t * 1000.0) as i64 });
-                if aw.bld.as_ref().is_none_or(|b| b.0 != key) {
-                    let ps = ps.get_or_insert_with(|| plans(c, s, self.cc));
-                    if let Some(p) = build_pic(c, s, self.cc, aw.i, pl, ws, t, 0xff, ps) {
-                        aw.bld = Some((key, p));
-                    }
-                }
-                let Some((_, base)) = &aw.bld else { continue };
-                let mut pic = base.clone();
-                build_sprites(&mut pic, 0.0, 0.0, c, s, pl, aw.i, ws, t);
+                // a wall drawn whole (being built, tile faults, a repair) over what is under the wall
+                let Some(pic) = special_frame(c, s, self.cc, aw.i, t, &mut aw.bld) else { continue };
                 let (ww, wh) = (pic.width() as i32, pic.height() as i32);
                 let (u, pq) = (aw.under.data(), pic.data());
                 let fd = self.frame.data_mut();
@@ -292,6 +354,9 @@ impl Anim {
 /// (animNow(): moving patterns and scrolling)
 pub fn anim_kind(c: &Canvas, s: &Map<String, Value>, cc: usize, t: f64) -> u8 {
     if !c.walls.is_empty() && (dvd::on(s) || build::moving(c, cc, t)) {
+        return 2;
+    }
+    if (glitch::on(s) || repair::any()) && (0..c.walls.len()).any(|i| fx_special(c, s, cc, i, t)) {
         return 2;
     }
     let mut k = 0;
@@ -400,24 +465,24 @@ pub(crate) fn build_pic(
     s: &Map<String, Value>,
     cc: usize,
     i: usize,
-    pl: &build::CPlan,
-    ws: &build::WS,
+    pc: &tilesmith_core::eng::Pieces,
+    cnt: usize,
+    fdy: f64,
     t: f64,
     bits: u8,
     ps: &Plans,
-) -> Option<Pixmap> {
+    split: bool,
+) -> Option<(Pixmap, Option<Pixmap>)> {
     let m = c.walls.get(i)?;
-    let wp = pl.walls.get(i)?;
-    let pc = &*wp.pc;
+    let n = pc.list.len();
     let (ww, wh) = (pc.bw.max(1) as u32, pc.bh.max(1) as u32);
     let mut pic = Pixmap::new(ww, wh)?;
     let w = W::of(m);
     let (ox, oy) = (num(m, "ox"), num(m, "oy"));
-    let fdy = ws.fdy;
     let _keep = overlay::LYR.with(|l| l.replace(bits));
-    if ws.cnt < ws.n && bits & L_GRID != 0 {
+    if cnt < n && bits & L_GRID != 0 {
         let mut pb = PathBuilder::new();
-        for p in pc.list.iter().filter(|p| p.b >= ws.cnt) {
+        for p in pc.list.iter().filter(|p| p.b >= cnt) {
             if let Some(r) = Rect::from_xywh(p.x as f32 + 0.5, p.y as f32 + 0.5, p.w as f32 - 1.0, p.h as f32 - 1.0) {
                 pb.push_rect(r);
             }
@@ -431,7 +496,7 @@ pub(crate) fn build_pic(
     let mut lit = tiny_skia::Mask::new(ww, wh)?;
     {
         let mut pb = PathBuilder::new();
-        for p in pc.list.iter().filter(|p| p.b < ws.cnt) {
+        for p in pc.list.iter().filter(|p| p.b < cnt) {
             if let Some(r) = Rect::from_xywh(p.x as f32, p.y as f32, p.w as f32, p.h as f32) {
                 pb.push_rect(r);
             }
@@ -440,7 +505,7 @@ pub(crate) fn build_pic(
             lit.fill_path(&path, FillRule::Winding, false, Transform::identity());
         }
     }
-    if ws.cnt > 0 && bits & L_PAT != 0 {
+    if cnt > 0 && bits & L_PAT != 0 {
         if let Some(mut q) = Pixmap::new(ww, wh) {
             let ctx = Ctx {
                 s,
@@ -459,10 +524,16 @@ pub(crate) fn build_pic(
     m2.insert("oy".into(), Value::from(fdy.round()));
     m2.insert("lox".into(), Value::from(ox));
     m2.insert("loy".into(), Value::from(oy));
-    let _lit = overlay::LIT.with(|l| l.replace(ws.cnt));
+    let _lit = overlay::LIT.with(|l| l.replace(cnt.min(n)));
     overlay::borders_labels(&mut pic, s, &m2, pc, i, c.walls.len() > 1, &lit, img::scrolls(m));
+    // tile faults go between the labels and the paths; `split` leaves them out and keeps the paths apart
+    let gl = bits & L_PAT != 0 && glitch::wall_on(s, c, cc, i, pc, t);
+    if gl && !split {
+        glitch::draw(&mut pic, s, c, cc, i, pc, cnt, 0.0, fdy.round(), t);
+    }
+    let mut b = if gl && split { Pixmap::new(ww, wh) } else { None };
     overlay::paths(
-        &mut pic,
+        b.as_mut().unwrap_or(&mut pic),
         s,
         &m2,
         pc,
@@ -473,7 +544,7 @@ pub(crate) fn build_pic(
     );
     overlay::LIT.with(|l| l.set(usize::MAX));
     overlay::LYR.with(|l| l.set(0xff));
-    Some(pic)
+    Some((pic, b))
 }
 
 /// the crew of a wall being built and the lock sparkle, drawn into the wall's picture (placed at ox, oy in pm)
@@ -553,7 +624,7 @@ pub(crate) fn render_layers_at(
         if let Some((pl, v)) = &bs {
             if v.get(i).is_some_and(|x| !x.done()) {
                 if bld == BLD_DRAW {
-                    if let Some(mut pic) = build_pic(c, s, cc, i, pl, &v[i], t, bits, &ps) {
+                    if let Some((mut pic, _)) = build_pic(c, s, cc, i, &pl.walls[i].pc, v[i].cnt, v[i].fdy, t, bits, &ps, false) {
                         if bits & L_PAT != 0 {
                             build_sprites(&mut pic, 0.0, 0.0, c, s, pl, i, &v[i], t);
                         }
@@ -568,12 +639,18 @@ pub(crate) fn render_layers_at(
             s,
             cids: cids.get(i).map(|v| v.as_slice()).unwrap_or(&[]),
         };
+        if bld == BLD_EXCL && fx_special(c, s, cc, i, t) {
+            continue;
+        }
         let pc = pieces(&W::of(w));
         let Some(mask) = wall_mask(&pc) else { continue };
         if bits & L_PAT != 0 && !skip.contains(&i) {
             wall(&mut pm, &ctx, w, &mask, t, (cc, i, c.cw as f64, c.ch as f64));
         }
         overlay::borders_labels(&mut pm, s, w, &pc, i, multi, &mask, img::scrolls(w));
+        if bits & L_PAT != 0 && glitch::wall_on(s, c, cc, i, &pc, t) {
+            glitch::draw(&mut pm, s, c, cc, i, &pc, usize::MAX, num(w, "ox"), num(w, "oy"), t);
+        }
         overlay::paths(
             &mut pm,
             s,
@@ -586,6 +663,14 @@ pub(crate) fn render_layers_at(
         );
     }
     overlay::LYR.with(|l| l.set(0xff));
+    // the technicians of a tile repair
+    if bld == BLD_DRAW && bits & L_PAT != 0 && repair::any() {
+        for i in 0..c.walls.len() {
+            if only.is_none_or(|o| o == i) {
+                repair::draw(&mut pm, 0.0, 0.0, s, c, cc, i, t);
+            }
+        }
+    }
     pm
 }
 

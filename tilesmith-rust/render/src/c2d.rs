@@ -15,6 +15,7 @@ struct St {
     stroke: Color,
     lw: f32,
     round: bool,
+    cap: bool,
     dash: Vec<f32>,
     dash_off: f32,
     clip: Option<Rc<Mask>>,
@@ -63,6 +64,7 @@ impl<'a> C2<'a> {
                 stroke: Color::BLACK,
                 lw: 1.0,
                 round: false,
+                cap: false,
                 dash: vec![],
                 dash_off: 0.0,
                 clip: None,
@@ -117,6 +119,13 @@ impl<'a> C2<'a> {
     }
     pub fn line_to(&mut self, x: f64, y: f64) {
         self.pb.line_to(x as f32, y as f32);
+    }
+    /// lineCap = 'round' (true) or 'butt'
+    pub fn round_caps(&mut self, on: bool) {
+        self.st.cap = on;
+    }
+    pub fn quad_to(&mut self, cx: f64, cy: f64, x: f64, y: f64) {
+        self.pb.quad_to(cx as f32, cy as f32, x as f32, y as f32);
     }
     pub fn close(&mut self) {
         self.pb.close();
@@ -209,7 +218,7 @@ impl<'a> C2<'a> {
         if self.st.round {
             st.line_join = LineJoin::Round;
         }
-        st.line_cap = LineCap::Butt;
+        st.line_cap = if self.st.cap { LineCap::Round } else { LineCap::Butt };
         if !self.st.dash.is_empty() {
             let per: f32 = self.st.dash.iter().sum::<f32>() * if self.st.dash.len() % 2 == 1 { 2.0 } else { 1.0 };
             let mut d = self.st.dash.clone();

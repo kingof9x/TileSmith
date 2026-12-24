@@ -19,6 +19,8 @@ pub enum Edit {
     Wire,
     PWire,
     Half,
+    /// picking faulty tiles (Tile faults)
+    Glk,
 }
 
 /// what the panel needs besides the project
@@ -1481,6 +1483,7 @@ fn tree(p: &Project, ui: &Ui, icons: &Icons) -> Vec<N> {
         vec![
             sub("dvd", "DVD screensaver", "", false, dv),
             sub("build", "LED build", "", true, bs),
+            sub("gl", "Tile faults", "", false, gl_rows(p, ui)),
             sub("tech", "Technicians", "", false, tech_rows(p)),
             sub("vid", "Video export", "", false, video_rows(p, ui)),
             sub("gpu", "Display", "", false, gp),
@@ -1516,6 +1519,95 @@ pub fn crew_list(p: &Project) -> Vec<serde_json::Value> {
         .map(|((n, s), h)| serde_json::json!([n, s, null, h, ""]))
         .collect(),
     }
+}
+
+/// Animation Options › Tile faults: the fault, which tiles, picking them, Start tile faults and Fix glitch
+fn gl_rows(p: &Project, ui: &Ui) -> Vec<N> {
+    use tilesmith_render::glitch::{self, GLD, GLMIX, GLT};
+    let mut faults: Vec<&str> = GLT.to_vec();
+    faults.push(GLMIX);
+    let ty = p.get_s("glType");
+    let pk = p.get_s("glPick") != "Random";
+    let mut v = vec![N::Row(vec![wide(sel(p, "glType", "Fault", &faults)), wide(sel(p, "glPick", "Faulty tiles", &["Tiles I pick", "Random"]))])];
+    v.push(note(if ty == GLMIX {
+        "Each faulty tile gets its own fault, picked at random."
+    } else {
+        GLT.iter().position(|x| *x == ty).map(|i| GLD[i]).unwrap_or("")
+    }));
+    if pk {
+        v.push(note("Click Pick tiles, then click tiles in the viewport to make them faulty or take the fault away. Drag to do the same to every tile you cross."));
+        let picking = ui.edit == Edit::Glk;
+        v.push(N::Acts(vec![act_on("gledit", if picking { "Stop picking" } else { "Pick tiles" }, "", picking), act("glclr", "Clear picked tiles", "")]));
+    } else {
+        v.push(N::Row(vec![num(p, "glN", "How many tiles")]));
+        v.push(N::Acts(vec![act("glrnd", "New random tiles", "")]));
+    }
+    v.push(note("Technician style, hard hat, vest, logo and crew details are under Technicians, below."));
+    // the status line (glStat)
+    let t = crate::clock();
+    let c = p.canvas();
+    let on = p.get_b("glOn");
+    let rp = tilesmith_render::repair::any();
+    let n = glitch::count(&p.s, c, p.ac, t);
+    let pl = |k: usize| if k > 1 { "s" } else { "" };
+    let st = if !on {
+        if pk {
+            let k: usize = c.walls.iter().map(|w| glitch::arr(w).len()).sum();
+            if k > 0 {
+                format!("{k} tile{} picked. Press Start tile faults.", pl(k))
+            } else {
+                "No tiles picked yet. Click Pick tiles, then click tiles in the viewport.".into()
+            }
+        } else {
+            let k = p.get_f("glN").max(1.0) as usize;
+            format!("Start tile faults picks {k} random tile{}.", pl(k))
+        }
+    } else if rp {
+        "Technicians are swapping the faulty tiles.".into()
+    } else if n > 0 {
+        let lists: Vec<Vec<glitch::Fault>> = c
+            .walls
+            .iter()
+            .enumerate()
+            .map(|(i, w)| glitch::list(&p.s, c, p.ac, i, &tilesmith_core::eng::pieces(&tilesmith_core::eng::W::of(w)), t))
+            .collect();
+        let mut m = format!("{n} faulty tile{} on this canvas", pl(n));
+        if c.walls.len() > 1 {
+            let name = p.get_s("name");
+            m += &format!(" ({} on {})", lists.get(c.cur).map_or(0, |l| l.len()), if name.is_empty() { "this wall" } else { &name });
+        }
+        m.push('.');
+        // Random mix: which faults are showing (glNames)
+        if ty == GLMIX {
+            let mut cnt: Vec<(usize, usize)> = vec![];
+            for f in lists.iter().flatten() {
+                match cnt.iter_mut().find(|x| x.0 == f.t) {
+                    Some(x) => x.1 += 1,
+                    None => cnt.push((f.t, 1)),
+                }
+            }
+            let a: Vec<String> = cnt.iter().map(|&(k, v)| if v > 1 { format!("{} ×{v}", GLT[k]) } else { GLT[k].to_string() }).collect();
+            if !a.is_empty() {
+                m += &format!(
+                    " Faults: {}{}.",
+                    a[..a.len().min(4)].join(", "),
+                    if a.len() > 4 { format!(" and {} more", a.len() - 4) } else { String::new() }
+                );
+            }
+        }
+        m
+    } else if pk {
+        "No faulty tiles yet. Click Pick tiles, then click tiles in the viewport.".into()
+    } else {
+        "No faulty tiles. Click New random tiles.".into()
+    };
+    v.push(N::Note(st, 3));
+    v.push(N::Acts(vec![
+        act_on("glgo", if on { "Stop tile faults" } else { "Start tile faults" }, "", on),
+        off(act("glfix", if rp { "Fixing…" } else { "Fix glitch" }, ""), !(on && n > 0 && !rp)),
+    ]));
+    v.push(note("Choose the fault and the tiles, then press Start tile faults. Fix glitch sends two technicians: one, hidden behind the wall, appears in the gap when the faulty tile pops out. A tile the floor technician can reach is handed down and the new one handed up; a higher tile is lowered on a rope; the other swaps it for a working tile and carries the broken one away; the first pulls the new tile up and puts it in. When every tile is fixed the faults stop; press Start again to replay."));
+    v
 }
 
 /// Animation Options › Technicians: character style, hard hat, vest and its logo, name tags, the crew list

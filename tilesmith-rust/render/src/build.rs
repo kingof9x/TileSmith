@@ -162,6 +162,11 @@ pub fn set_time(u: Option<Option<f64>>) {
     OVR.with(|o| o.set(u));
 }
 
+/// is this thread drawing a video export (set_time)
+pub fn exporting() -> bool {
+    OVR.with(|o| o.get().is_some())
+}
+
 /// the build time at clock t (seconds at speed 1), None when the walls are simply finished
 pub fn u_at(t: f64) -> Option<f64> {
     if let Some(o) = OVR.with(|o| o.get()) {
