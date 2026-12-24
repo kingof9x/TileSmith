@@ -18,6 +18,11 @@ mod files;
 #[cfg(not(target_os = "android"))]
 mod gpu;
 mod icons;
+#[cfg(not(target_os = "android"))]
+mod feed;
+#[cfg(not(target_os = "android"))]
+mod video;
+mod out;
 mod panel;
 mod tray;
 
@@ -229,15 +234,15 @@ fn draw_canvas(ui: &AppWindow, a: &App) {
         });
         if let Some(img) = pic {
             *a.anim.borrow_mut() = None;
-            s.set_canvas(img);
+            set_pic(ui, a.p.ac, img);
             return;
         }
     }
     // a canvas with moving patterns keeps what does not move, so each frame only redraws the moving walls
     let an = tilesmith_render::Anim::new(c, &a.p.s, a.p.ac, t);
     match &an {
-        Some(x) => put_canvas(ui, &x.frame),
-        None => put_canvas(ui, &tilesmith_render::render_at(c, &a.p.s, a.p.ac, t)),
+        Some(x) => put_canvas(ui, a.p.ac, &x.frame),
+        None => put_canvas(ui, a.p.ac, &tilesmith_render::render_at(c, &a.p.s, a.p.ac, t)),
     }
     *a.anim.borrow_mut() = an;
 }
@@ -322,14 +327,19 @@ thread_local! {
     static FRAMES: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
 }
 
-fn put_canvas(ui: &AppWindow, pm: &tilesmith_render::tiny_skia::Pixmap) {
+fn put_canvas(ui: &AppWindow, cv: usize, pm: &tilesmith_render::tiny_skia::Pixmap) {
     let buf = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(
         pm.data(),
         pm.width(),
         pm.height(),
     );
-    ui.global::<S>()
-        .set_canvas(slint::Image::from_rgba8_premultiplied(buf));
+    set_pic(ui, cv, slint::Image::from_rgba8_premultiplied(buf));
+}
+
+/// the edited canvas's new picture: in the viewport and on every display showing it
+fn set_pic(ui: &AppWindow, cv: usize, img: slint::Image) {
+    out::push(cv, &img);
+    ui.global::<S>().set_canvas(img);
 }
 
 /// the next frame of the moving patterns
@@ -342,7 +352,7 @@ fn step_canvas(ui: &AppWindow, a: &App) {
             g.draw(a.p.canvas(), &a.p.s, clock())
         });
         if let Some(img) = pic {
-            ui.global::<S>().set_canvas(img);
+            set_pic(ui, a.p.ac, img);
             return;
         }
     }
@@ -350,7 +360,7 @@ fn step_canvas(ui: &AppWindow, a: &App) {
     match an.as_mut() {
         Some(x) => {
             x.step(a.p.canvas(), &a.p.s, clock());
-            put_canvas(ui, &x.frame);
+            put_canvas(ui, a.p.ac, &x.frame);
         }
         None => {
             drop(an);
@@ -696,6 +706,7 @@ fn show(ui: &AppWindow, a: &App) {
             .into(),
     );
     show_canvas(ui, a);
+    out::redraw_others(&a.p);
     s.set_data(Rc::new(slint::VecModel::from(data(a))).into());
     let fit: Vec<KV> = tilesmith_core::info::fit_check(&a.p)
         .into_iter()
@@ -713,6 +724,7 @@ fn show(ui: &AppWindow, a: &App) {
     s.set_tog_data(a.p.get_b("showData"));
     s.set_tog_pow(a.p.get_b("showPow"));
     s.set_tog_phase(a.p.get_b("phaseView"));
+    s.set_dvd_on(a.p.get_b("dvdOn"));
     s.set_hide_eng(a.p.get_b("hideEng"));
     tray::show(ui, &a.p, &a.tray_pick);
 }
@@ -734,6 +746,12 @@ fn put_items(m: &slint::VecModel<Item>, new: Vec<Item>) {
 
 /// one of the panel's settings changed: key and the text its control gives
 fn set_key(a: &mut App, k: &str, t: &str) {
+    if let Some(id) = k.strip_prefix("dispcv:") {
+        if let Ok(i) = t.parse::<usize>() {
+            a.ui.disp_pick.insert(id.to_string(), i);
+        }
+        return;
+    }
     if let Some(rest) = k.strip_prefix("dist:") {
         if let Some((i, f)) = rest.split_once(':') {
             if let Ok(i) = i.parse::<usize>() {
@@ -1231,6 +1249,21 @@ fn do_act(a: &mut App, act: &str, v: &str) -> Option<String> {
             let o = p.get_b("trayOpen");
             p.s.insert("trayOpen".into(), json!(!o));
         }
+        // the DVD screensaver: on / off (top bar), and the uploaded logo (kept in the project file like today's app)
+        "dvdgo" => {
+            let on = !p.get_b("dvdOn");
+            p.set_value("dvdOn", json!(on));
+            if on {
+                tilesmith_render::dvd::reset();
+            }
+        }
+        "dvdup" => match files::pick_image(2400)? {
+            Ok(u) => {
+                p.keep.insert("dvd".into(), json!(u));
+                p.set_value("dvdSrc", json!("Uploaded image"));
+            }
+            Err(e) => return Some(e),
+        },
         "pf" | "bxf" => {
             let r = files::pick_image(if act == "pf" { 8192 } else { 2048 })?;
             match r {
@@ -1265,6 +1298,251 @@ fn poll_now<F: std::future::Future>(f: F) -> Option<F::Output> {
         std::thread::yield_now();
     }
     None
+}
+
+/// Export video: the DVD logo loop of every canvas, in the background; pressed again it cancels
+#[cfg(not(target_os = "android"))]
+fn rec_act(a: &mut App) -> Option<String> {
+    if let Some(j) = video::current().filter(|_| video::busy()) {
+        j.cancel.store(true, std::sync::atomic::Ordering::SeqCst);
+        return None;
+    }
+    let p = &a.p;
+    let say = |a: &mut App, m: String| {
+        a.ui.vid_msg = m.clone();
+        a.ui.open.insert("vid".into(), true);
+        Some(m)
+    };
+    if !p.get_b("vDvd") {
+        return say(a, "Tick DVD logo first.".into());
+    }
+    if !(p.get_b("dvdOn") && p.get_b("dvdLoop")) {
+        return say(a, "Turn on \"Bounce a logo around the screen\" and \"Perfect loop\" (DVD screensaver) first.".into());
+    }
+    if p.get_s("dvdSrc") == "Uploaded image" && p.keep.get("dvd").and_then(|v| v.as_str()).is_none() {
+        return say(a, "Upload a logo first (DVD screensaver).".into());
+    }
+    let fmt = video::format(&p.get_s("vCodec"));
+    let Some(ff) = video::find(fmt.1) else {
+        return say(a, video::no_ffmpeg(fmt.0, fmt.1));
+    };
+    let cvs: Vec<(usize, tilesmith_core::project::Canvas)> = p.cvs.iter().cloned().enumerate().collect();
+    video::start_dvd(video::Req { cvs, s: p.s.clone(), fmt: fmt.0.into(), hap: p.get_s("hapFmt"), ff, t0: clock() });
+    a.ui.vid_busy = true;
+    say(a, "Exporting perfect loop…".into())
+}
+
+#[cfg(target_os = "android")]
+fn rec_act(_: &mut App) -> Option<String> {
+    None
+}
+
+/// the NDI® and Spout / Syphon settings as they apply while running (the name only when it starts)
+#[cfg(not(target_os = "android"))]
+fn ndi_cfg(p: &Project, name: Option<String>) -> feed::NdiCfg {
+    let (n, d) = feed::ndi_rate(&p.get_s("ndiFps"));
+    let nm = p.get_s("ndiName").trim().to_string();
+    feed::NdiCfg { name: name.unwrap_or(if nm.is_empty() { "TileSmith-LED-Out".into() } else { nm }), n, d, idle: p.get_b("ndiIdle") }
+}
+
+#[cfg(not(target_os = "android"))]
+fn sh_cfg(p: &Project, ui: &panel::Ui, name: Option<String>) -> feed::ShCfg {
+    let nm = p.get_s("shName").trim().to_string();
+    let fps = p.get_f("shFps");
+    let g = p.get_s("shGpu");
+    feed::ShCfg {
+        name: name.unwrap_or(if nm.is_empty() { "TileSmith".into() } else { nm }),
+        fps: if [60.0, 50.0, 30.0, 25.0].contains(&fps) { fps } else { 60.0 },
+        idle: p.get_b("shIdle"),
+        gpu: ui.sh_gpus.iter().position(|x| *x == g).map(|i| i as i32).unwrap_or(-1),
+    }
+}
+
+/// after a change: the outputs get the new canvases and settings
+#[cfg(not(target_os = "android"))]
+fn feed_cfg(p: &Project) {
+    if !feed::on() {
+        return;
+    }
+    feed::update(&p.cvs, &p.s);
+    FEED_NAMES.with(|n| {
+        let n = n.borrow();
+        if let Some(nm) = &n.0 {
+            let _ = feed::set_ndi(Some(ndi_cfg(p, Some(nm.clone()))), &p.cvs, &p.s);
+        }
+        if let Some(nm) = &n.1 {
+            let gpus = SH_GPUS.with(|g| g.borrow().clone());
+            let ui = panel::Ui { sh_gpus: gpus, ..Default::default() };
+            let _ = feed::set_sh(Some(sh_cfg(p, &ui, Some(nm.clone()))), &p.cvs, &p.s);
+        }
+    });
+}
+
+#[cfg(not(target_os = "android"))]
+thread_local! {
+    /// the names NDI® and Spout / Syphon started with (None = off)
+    static FEED_NAMES: RefCell<(Option<String>, Option<String>)> = const { RefCell::new((None, None)) };
+    static SH_GPUS: RefCell<Vec<String>> = const { RefCell::new(vec![]) };
+}
+
+/// Start NDI® / Stop NDI®, Start Spout / Stop Spout
+#[cfg(not(target_os = "android"))]
+fn feed_act(a: &mut App, k: &str) -> Option<String> {
+    let p = &a.p;
+    if k == "ndi" {
+        if feed::ndi_on() {
+            let _ = feed::set_ndi(None, &p.cvs, &p.s);
+            FEED_NAMES.with(|n| n.borrow_mut().0 = None);
+            a.ui.ndi_msg = ("NDI® stopped".into(), false);
+            return Some("NDI® stopped.".into());
+        }
+        let c = ndi_cfg(p, None);
+        return match feed::set_ndi(Some(c.clone()), &p.cvs, &p.s) {
+            Ok(from) => {
+                FEED_NAMES.with(|n| n.borrow_mut().0 = Some(c.name.clone()));
+                a.ui.ndi_msg = (format!("● Broadcasting NDI® source: {} ({from})", c.name), false);
+                Some(format!("● NDI® source {} is live.", c.name))
+            }
+            Err(e) => {
+                a.ui.ndi_msg = (e.clone(), true);
+                a.ui.open.insert("ndiopt".into(), true);
+                Some(e)
+            }
+        };
+    }
+    let shn = panel::sh_name();
+    if feed::sh_on() {
+        let _ = feed::set_sh(None, &p.cvs, &p.s);
+        FEED_NAMES.with(|n| n.borrow_mut().1 = None);
+        a.ui.sh_msg = (format!("{shn} stopped"), false);
+        return Some(format!("{shn} stopped."));
+    }
+    let c = sh_cfg(p, &a.ui, None);
+    match feed::set_sh(Some(c.clone()), &p.cvs, &p.s) {
+        Ok(()) => {
+            FEED_NAMES.with(|n| n.borrow_mut().1 = Some(c.name.clone()));
+            a.ui.sh_msg = (format!("● Starting {shn} {}…", c.name), false);
+            Some(format!("● {shn} sender {} is live.", c.name))
+        }
+        Err(e) => {
+            a.ui.sh_msg = (e.clone(), true);
+            a.ui.open.insert("shopt".into(), true);
+            Some(e)
+        }
+    }
+}
+
+/// the top bar buttons and the panel's status lines
+#[cfg(not(target_os = "android"))]
+fn feed_show(ui: &AppWindow, a: &App) {
+    let s = ui.global::<S>();
+    s.set_ndi_on(feed::ndi_on());
+    s.set_sh_on(feed::sh_on());
+    put_items(&a.items, panel::items(&a.p, &a.ui, &a.icons));
+}
+
+/// once a second while NDI® or Spout runs: the status lines (what is sent, how fast, how long a frame takes)
+#[cfg(not(target_os = "android"))]
+fn feed_status(a: &mut App) -> bool {
+    let st = feed::stat();
+    let (was_n, was_s) = (a.ui.ndi_on, a.ui.sh_on);
+    a.ui.ndi_on = feed::ndi_on();
+    a.ui.sh_on = feed::sh_on();
+    let f = |v: f64| format!("{v:.1}");
+    let mut ch = was_n != a.ui.ndi_on || was_s != a.ui.sh_on;
+    if let Some(e) = &st.ndi_err {
+        if !a.ui.ndi_on {
+            FEED_NAMES.with(|n| n.borrow_mut().0 = None);
+            let m = (format!("NDI® error: {e}"), true);
+            ch |= a.ui.ndi_msg != m;
+            a.ui.ndi_msg = m;
+        }
+    } else if a.ui.ndi_on {
+        let name = FEED_NAMES.with(|n| n.borrow().0.clone()).unwrap_or_default();
+        let from = feed::ndi::load().map(|l| l.from.clone()).unwrap_or_default();
+        let m = (
+            format!(
+                "● NDI® {name}{} · {} fps · {}×{} · per frame: render {} ms, send {} ms{} · {from}",
+                if st.sources > 1 { format!(" + {} more (one per canvas)", st.sources - 1) } else { String::new() },
+                st.fps,
+                st.w,
+                st.h,
+                f(st.render_ms),
+                f(st.send_ms),
+                if a.p.get_b("ndiIdle") && st.still { " · still picture, saving CPU" } else { "" }
+            ),
+            false,
+        );
+        ch |= a.ui.ndi_msg != m;
+        a.ui.ndi_msg = m;
+    }
+    let shn = panel::sh_name();
+    if let Some(e) = &st.sh_err {
+        if !a.ui.sh_on {
+            FEED_NAMES.with(|n| n.borrow_mut().1 = None);
+            let m = (e.clone(), true);
+            ch |= a.ui.sh_msg != m;
+            a.ui.sh_msg = m;
+        }
+    } else if a.ui.sh_on && !st.sh_name.is_empty() {
+        let m = (
+            format!(
+                "● {shn} sender \"{}\"{} · {} fps · {}×{} · per frame: send {} ms{}{}",
+                st.sh_name,
+                if st.sources > 1 { format!(" + {} more (one per canvas)", st.sources - 1) } else { String::new() },
+                st.sh_fps,
+                st.w,
+                st.h,
+                f(st.sh_send_ms),
+                if a.p.get_b("shIdle") && st.still { " · still picture, saving CPU" } else { "" },
+                if st.sh_gpu.is_empty() { String::new() } else { format!(" · {}", st.sh_gpu) }
+            ),
+            false,
+        );
+        ch |= a.ui.sh_msg != m;
+        a.ui.sh_msg = m;
+    }
+    ch
+}
+
+/// fills the Output panel's list of displays and of those taken over, releasing displays that were unplugged or whose
+/// canvas was deleted
+fn outs_sync(ui: &AppWindow, a: &mut App) {
+    a.ui.disp = out::displays(ui);
+    out::prune(&a.ui.disp, &a.p);
+    a.ui.taken = out::taken();
+}
+
+/// Take over Display n / Release Display n
+fn disp_act(ui: &AppWindow, ab: &Rc<RefCell<App>>, tick: &Rc<dyn Fn(bool)>, k: &str, id: &str) -> Option<String> {
+    if k == "dispoff" {
+        out::close(id);
+        return Some("Display released.".into());
+    }
+    let a = ab.borrow();
+    let ds = out::displays(ui);
+    // (tests: "#2" is the second display in the list)
+    let i = ds.iter().position(|d| d.id == id || format!("#{}", ds.iter().position(|x| x.id == d.id).unwrap_or(0) + 1) == id)?;
+    let id = ds[i].id.as_str();
+    let d = ds[i].clone();
+    let cv = out::pick_for(id, &a.ui.disp_pick, &a.p);
+    let (ab2, wk) = (ab.clone(), ui.as_weak());
+    let esc = move |id: String| {
+        out::close(&id);
+        if let Some(ui) = wk.upgrade() {
+            outs_sync(&ui, &mut ab2.borrow_mut());
+            show(&ui, &ab2.borrow());
+        }
+    };
+    let t = tick.clone();
+    match out::open(&d, cv, &a.p, Some(ui.global::<S>().get_canvas()), esc, move || t(false)) {
+        Ok(()) => Some(format!(
+            "{} is on {}. Press Esc on that display to release it.",
+            a.p.cvs[cv].name,
+            out::disp_name(&d, i)
+        )),
+        Err(e) => Some(format!("Could not open the output window: {e}")),
+    }
 }
 
 pub fn run() -> Result<(), slint::PlatformError> {
@@ -1491,6 +1769,25 @@ pub fn run() -> Result<(), slint::PlatformError> {
     a.borrow_mut().ui.rc = files::rc_load();
     a.borrow_mut().ui.ut = files::ut_load();
     a.borrow_mut().ui.gpu = files::gpu_on();
+    s.set_sh_name(panel::sh_name().into());
+    #[cfg(target_os = "android")]
+    s.set_phone(true);
+    // the graphics cards Spout can share on, read in the background (loading SpoutDX takes a moment)
+    #[cfg(windows)]
+    {
+        let wk = ui.as_weak();
+        let ab = a.clone();
+        std::thread::spawn(move || {
+            let g = feed::spout::gpus();
+            let _ = wk.upgrade_in_event_loop(move |ui| {
+                SH_GPUS.with(|x| *x.borrow_mut() = g.clone());
+                if let Ok(mut a) = ab.try_borrow_mut() {
+                    a.ui.sh_gpus = g;
+                    feed_show(&ui, &a);
+                }
+            });
+        });
+    }
     if let Some(mut p) = files::autoload() {
         tilesmith_core::ds::ds_sync(&mut p);
         let mut a = a.borrow_mut();
@@ -1508,6 +1805,60 @@ pub fn run() -> Result<(), slint::PlatformError> {
             a.borrow_mut().ui.open.insert(id.to_string(), on);
         }
     }
+    // one frame of the moving patterns: asked for by the main window (main = true) and by display windows, each time
+    // their screen refreshes; the same frame is never drawn twice
+    let tick: Rc<dyn Fn(bool)> = {
+        let (ab, wk) = (a.clone(), ui.as_weak());
+        let last = std::cell::Cell::new(i64::MIN);
+        // a screen without vsync (the CPU renderer) can ask for frames far faster than 60 a second: take at most one
+        // per 60th of a second, like a 60 Hz screen
+        let prev = std::cell::Cell::new(std::time::Instant::now());
+        Rc::new(move |main: bool| {
+            // on the graphics card every screen refresh is drawn (60, 120, 165 Hz...); on the CPU at most 60 a second,
+            // keeping an even beat (the next frame is due 1/60 s after the last one was due, not after it came)
+            #[cfg(not(target_os = "android"))]
+            let card = GPU.with(|g| g.borrow().as_ref().is_some_and(|g| g.on_card()));
+            #[cfg(target_os = "android")]
+            let card = false;
+            if main {
+                STATS.with(|st| st.borrow_mut().tick());
+            }
+            if !card {
+                let (now, due) = (std::time::Instant::now(), prev.get());
+                if now < due {
+                    return;
+                }
+                let step = std::time::Duration::from_micros(16_667);
+                prev.set(if now - due > step { now } else { due } + step);
+            }
+            if main {
+                FRAMES.with(|f| f.set(f.get() + 1));
+            }
+            let Ok(a) = ab.try_borrow() else { return };
+            if a.drag.is_some() {
+                return;
+            }
+            out::step_others(&a.p);
+            let c = a.p.canvas();
+            let k = match tilesmith_render::anim_kind(c, &a.p.s) {
+                0 => return,
+                1 => tilesmith_render::step_key(c, clock()),
+                _ => (clock() * 1000.0) as i64,
+            };
+            if k == last.get() {
+                return;
+            }
+            last.set(k);
+            if let Some(ui) = wk.upgrade() {
+                let t0 = std::time::Instant::now();
+                step_canvas(&ui, &a);
+                STATS.with(|st| st.borrow_mut().drawn(t0.elapsed().as_secs_f64() * 1000.0));
+            }
+        })
+    };
+    // the displays connected, and those taken over, for the Output panel
+    outs_sync(&ui, &mut a.borrow_mut());
+    tilesmith_render::dvd::set_upload(a.borrow().p.keep.get("dvd").and_then(|v| v.as_str()));
     show(&ui, &a.borrow());
     // every change: redraw, then save the session
     // every change: an undo step when the design changed, redraw, then save the session
@@ -1519,6 +1870,9 @@ pub fn run() -> Result<(), slint::PlatformError> {
             let App { un, p, .. } = &mut *a;
             tilesmith_core::ds::ds_sync(p);
             un.check(p, &label);
+            tilesmith_render::dvd::set_upload(a.p.keep.get("dvd").and_then(|v| v.as_str()));
+            #[cfg(not(target_os = "android"))]
+            feed_cfg(&a.p);
             show(&ui, &a);
             files::autosave(&a.p);
         }
@@ -1535,7 +1889,39 @@ pub fn run() -> Result<(), slint::PlatformError> {
         }
     });
     let (ab, r, wk) = (a.clone(), refresh.clone(), ui.as_weak());
+    let tk = tick.clone();
     pg.on_act(move |k, v| {
+        #[cfg(not(target_os = "android"))]
+        if k == "rec" {
+            let ui = wk.unwrap();
+            let msg = rec_act(&mut ab.borrow_mut());
+            let a = ab.borrow();
+            put_items(&a.items, panel::items(&a.p, &a.ui, &a.icons));
+            if let Some(m) = msg {
+                ui.global::<S>().set_status(m.into());
+            }
+            return;
+        }
+        #[cfg(not(target_os = "android"))]
+        if k == "ndi" || k == "share" {
+            let ui = wk.unwrap();
+            let msg = feed_act(&mut ab.borrow_mut(), &k);
+            feed_show(&ui, &ab.borrow());
+            if let Some(m) = msg {
+                ui.global::<S>().set_status(m.into());
+            }
+            return;
+        }
+        if k == "dispon" || k == "dispoff" {
+            let ui = wk.unwrap();
+            let msg = disp_act(&ui, &ab, &tk, &k, &v);
+            outs_sync(&ui, &mut ab.borrow_mut());
+            show(&ui, &ab.borrow());
+            if let Some(m) = msg {
+                ui.global::<S>().set_status(m.into());
+            }
+            return;
+        }
         let l = act_label(&ab.borrow(), &k, &v);
         let msg = do_act(&mut ab.borrow_mut(), &k, &v);
         r(l);
@@ -1778,48 +2164,8 @@ pub fn run() -> Result<(), slint::PlatformError> {
     // screen refreshes (V.frame, from animation-tick), so frames line up with the display instead of a timer of our own;
     // a pattern that steps (RGB cycle) only renders again when its step changes, but the window still counts each frame
     {
-        let (ab, wk) = (a.clone(), ui.as_weak());
-        let last = std::cell::Cell::new(i64::MIN);
-        // a screen without vsync (the CPU renderer) can ask for frames far faster than 60 a second: take at most one
-        // per 60th of a second, like a 60 Hz screen
-        let prev = std::cell::Cell::new(std::time::Instant::now());
-        ui.global::<V>().on_frame(move || {
-            // on the graphics card every screen refresh is drawn (60, 120, 165 Hz...); on the CPU at most 60 a second,
-            // keeping an even beat (the next frame is due 1/60 s after the last one was due, not after it came)
-            #[cfg(not(target_os = "android"))]
-            let card = GPU.with(|g| g.borrow().as_ref().is_some_and(|g| g.on_card()));
-            #[cfg(target_os = "android")]
-            let card = false;
-            STATS.with(|st| st.borrow_mut().tick());
-            if !card {
-                let (now, due) = (std::time::Instant::now(), prev.get());
-                if now < due {
-                    return;
-                }
-                let step = std::time::Duration::from_micros(16_667);
-                prev.set(if now - due > step { now } else { due } + step);
-            }
-            FRAMES.with(|f| f.set(f.get() + 1));
-            let Ok(a) = ab.try_borrow() else { return };
-            if a.drag.is_some() {
-                return;
-            }
-            let c = a.p.canvas();
-            let k = match tilesmith_render::anim_kind(c) {
-                0 => return,
-                1 => tilesmith_render::step_key(c, clock()),
-                _ => (clock() * 1000.0) as i64,
-            };
-            if k == last.get() {
-                return;
-            }
-            last.set(k);
-            if let Some(ui) = wk.upgrade() {
-                let t0 = std::time::Instant::now();
-                step_canvas(&ui, &a);
-                STATS.with(|st| st.borrow_mut().drawn(t0.elapsed().as_secs_f64() * 1000.0));
-            }
-        });
+        let t = tick.clone();
+        ui.global::<V>().on_frame(move || t(true));
     }
     // turns the frame-by-frame drawing on while a pattern moves (and off during a wall drag, which draws itself)
     let anim = slint::Timer::default();
@@ -1830,7 +2176,8 @@ pub fn run() -> Result<(), slint::PlatformError> {
             std::time::Duration::from_millis(100),
             move || {
                 let Ok(a) = ab.try_borrow() else { return };
-                let on = a.drag.is_none() && tilesmith_render::anim_kind(a.p.canvas()) > 0;
+                let on = a.drag.is_none() && tilesmith_render::anim_kind(a.p.canvas(), &a.p.s) > 0;
+                out::set_moving(&a.p, a.drag.is_some());
                 if let Some(ui) = wk.upgrade() {
                     let v = ui.global::<V>();
                     if v.get_moving() != on {
@@ -1839,6 +2186,90 @@ pub fn run() -> Result<(), slint::PlatformError> {
                 }
             },
         );
+    }
+    // for tests only: MOCK_ACT=act[=value];act... presses those buttons 2 seconds after start, one a second
+    if let Ok(acts) = std::env::var("MOCK_ACT") {
+        for (i, x) in acts.split(';').filter(|x| !x.is_empty()).enumerate() {
+            let (k, v) = x.split_once('=').unwrap_or((x, ""));
+            let (k, v, wk) = (k.to_string(), v.to_string(), ui.as_weak());
+            slint::Timer::single_shot(std::time::Duration::from_millis(2000 + 1000 * i as u64), move || {
+                if let Some(ui) = wk.upgrade() {
+                    if let Some(key) = k.strip_prefix("set:") {
+                        ui.global::<P>().invoke_set(key.into(), v.as_str().into());
+                    } else {
+                        ui.global::<P>().invoke_act(k.as_str().into(), v.as_str().into());
+                    }
+                }
+            });
+        }
+    }
+    // the DVD screensaver's status line: corner hits so far, or the loop's numbers
+    let dvd_t = slint::Timer::default();
+    {
+        let ab = a.clone();
+        dvd_t.start(slint::TimerMode::Repeated, std::time::Duration::from_millis(500), move || {
+            let Ok(mut a) = ab.try_borrow_mut() else { return };
+            // video export: its progress line, and the saved file shown in its folder when it finishes
+            #[cfg(not(target_os = "android"))]
+            if let Some(j) = video::current() {
+                let m = j.msg.lock().unwrap().clone();
+                let busy = !j.done.load(std::sync::atomic::Ordering::SeqCst);
+                if m != a.ui.vid_msg || busy != a.ui.vid_busy {
+                    if a.ui.vid_busy && !busy {
+                        if let Some(p) = j.out.lock().unwrap().take() {
+                            video::show_in_folder(&p);
+                        }
+                    }
+                    a.ui.vid_msg = m;
+                    a.ui.vid_busy = busy;
+                    put_items(&a.items, panel::items(&a.p, &a.ui, &a.icons));
+                }
+            }
+            if !a.p.get_b("dvdOn") {
+                return;
+            }
+            let m = tilesmith_render::dvd::stats(&a.p.s, a.p.ac, a.p.canvas().walls.len());
+            if m != a.ui.dvd_msg {
+                a.ui.dvd_msg = m;
+                put_items(&a.items, panel::items(&a.p, &a.ui, &a.icons));
+            }
+        });
+    }
+    // NDI® / Spout status lines, once a second
+    #[cfg(not(target_os = "android"))]
+    let feed_t = slint::Timer::default();
+    #[cfg(not(target_os = "android"))]
+    {
+        let (ab, wk) = (a.clone(), ui.as_weak());
+        feed_t.start(slint::TimerMode::Repeated, std::time::Duration::from_millis(1000), move || {
+            let Some(ui) = wk.upgrade() else { return };
+            let Ok(mut a) = ab.try_borrow_mut() else { return };
+            if feed_status(&mut a) {
+                feed_show(&ui, &a);
+            }
+        });
+    }
+    // a display plugged in or removed: the Output panel follows, and a display that went away is released
+    let disp_t = slint::Timer::default();
+    {
+        let (ab, wk) = (a.clone(), ui.as_weak());
+        let last = RefCell::new(String::new());
+        disp_t.start(slint::TimerMode::Repeated, std::time::Duration::from_millis(1500), move || {
+            let Some(ui) = wk.upgrade() else { return };
+            let ds = out::displays(&ui);
+            let sg = out::sig(&ds);
+            if *last.borrow() == sg {
+                return;
+            }
+            *last.borrow_mut() = sg;
+            files::log(&format!(
+                "displays: {}",
+                ds.iter().enumerate().map(|(i, d)| format!("{} = {}{}", out::disp_name(d, i), d.id, if d.primary { " (primary)" } else { "" })).collect::<Vec<_>>().join("; ")
+            ));
+            let Ok(mut a) = ab.try_borrow_mut() else { return };
+            outs_sync(&ui, &mut a);
+            show(&ui, &a);
+        });
     }
     // " · 60 fps" next to the zoom while something moves, " · still" otherwise (#fpsl)
     let fps_t = slint::Timer::default();
@@ -1860,7 +2291,7 @@ pub fn run() -> Result<(), slint::PlatformError> {
                 }
                 let moving = ab
                     .try_borrow()
-                    .map(|a| tilesmith_render::anim_kind(a.p.canvas()) > 0)
+                    .map(|a| tilesmith_render::anim_kind(a.p.canvas(), &a.p.s) > 0)
                     .unwrap_or(false);
                 if let Some(ui) = wk.upgrade() {
                     ui.global::<S>().set_fps(if moving {

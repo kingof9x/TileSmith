@@ -33,6 +33,11 @@ fn civil(z: i64) -> (i64, i64, i64) {
     (yoe + era * 400 + if m <= 2 { 1 } else { 0 }, m, d)
 }
 
+/// TileSmith's add-ons folder (ffmpeg, the NDI® runtime, Spout), the same one today's app uses
+pub fn addon_dir() -> Option<PathBuf> {
+    settings_dir().map(|d| d.join("addons"))
+}
+
 fn settings_dir() -> Option<PathBuf> {
     let home = |v: &str| std::env::var_os(v).map(PathBuf::from);
     if cfg!(windows) {

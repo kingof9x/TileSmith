@@ -41,6 +41,22 @@ pub struct Ui {
     /// what the last click on a header closed, and when (a double-click opens them again)
     pub closed: Vec<String>,
     pub closed_at: Option<std::time::Instant>,
+    /// the displays connected now, the canvas picked for each in the Output panel, and those taken over (display id,
+    /// canvas)
+    pub disp: Vec<crate::out::Disp>,
+    pub disp_pick: HashMap<String, usize>,
+    pub taken: Vec<(String, usize)>,
+    /// NDI® and Spout / Syphon: the status line (text, is it a problem), and the graphics cards Spout can use
+    pub ndi_msg: (String, bool),
+    pub sh_msg: (String, bool),
+    pub sh_gpus: Vec<String>,
+    pub ndi_on: bool,
+    pub sh_on: bool,
+    /// the DVD screensaver's status line (corner hits, or the loop's numbers)
+    pub dvd_msg: String,
+    /// video export: its status line, and is one running
+    pub vid_msg: String,
+    pub vid_busy: bool,
 }
 
 enum N {
@@ -1419,13 +1435,56 @@ fn tree(p: &Project, ui: &Ui, icons: &Icons) -> Vec<N> {
         note("The canvas and its moving patterns are drawn by the graphics card and kept in its memory (Direct3D 12, Metal or Vulkan), so the CPU and system memory stay free. Turn it off if the window flickers or stays blank on this computer. Takes effect the next time TileSmith starts."),
         note(&format!("A log of how the canvas is drawn and how fast frames come is saved to {}", crate::files::log_path())),
     ];
+    // DVD screensaver
+    let mut dv = vec![N::Row(vec![chk(p, "dvdOn", "Bounce a logo around the screen")])];
+    if p.get_b("dvdOn") {
+        let src = p.get_s("dvdSrc");
+        dv.push(N::Row(vec![wide(sel(p, "dvdSrc", "Logo", &["TileSmith logo", "Text", "Uploaded image"]))]));
+        if src == "Text" {
+            dv.push(N::Row(vec![wide(txt(p, "dvdText", "Logo text"))]));
+        }
+        if src == "Uploaded image" {
+            dv.push(N::Acts(vec![act("dvdup", "Upload logo (PNG/SVG/JPG)", "")]));
+            if p.keep.get("dvd").and_then(|v| v.as_str()).is_none() {
+                dv.push(N::Note("Upload a logo to bounce.".into(), 1));
+            }
+        }
+        dv.push(N::Row(vec![wide(sel(p, "dvdArea", "Bounce inside", &["Each LED wall", "Whole canvas"]))]));
+        dv.push(N::Row(vec![rng(p, "dvdSize", "Logo size", 5.0, 60.0, 1.0, format!("{}%", js(p.get_f("dvdSize"))))]));
+        dv.push(N::Row(vec![rng(p, "dvdSpeed", "Bounce speed", 0.25, 3.0, 0.25, format!("{}×", js(p.get_f("dvdSpeed"))))]));
+        let lp = p.get_b("dvdLoop");
+        if !lp {
+            dv.push(N::Row(vec![rng(p, "dvdCorner", "Corner hit chance", 0.0, 100.0, 1.0, format!("{}%", js(p.get_f("dvdCorner"))))]));
+        }
+        dv.push(N::Row(vec![chk(p, "dvdTint", "Change color on each bounce")]));
+        if !lp {
+            dv.push(note("How often the logo lands exactly in a corner. At 100% about 45 of every 100 bounces are corners; at 0% the logo is steered so it never touches one."));
+        }
+        if !ui.dvd_msg.is_empty() {
+            dv.push(N::Note(ui.dvd_msg.clone(), 3));
+        }
+        dv.push(N::Row(vec![chk(p, "dvdLoop", "Perfect loop (repeats exactly, for video)")]));
+        if lp {
+            dv.push(N::Row(vec![num(p, "dvdLoopLen", "Loop length (s)"), chk(p, "dvdLoopCorners", "Include corner hits")]));
+            dv.push(note("The logo ends exactly where, and in the colour, it started. Speed is adjusted slightly so the loop closes. The loop video shows the walls fully built, holds moving patterns and Scroll still so it repeats seamlessly, and uses the Format chosen under Video export (60 fps)."));
+            if !cfg!(target_os = "android") {
+                dv.push(note("To save the loop as a video, tick DVD logo under Video export and press Export video."));
+            }
+        }
+    }
     out.push(N::Sec(
         "Animation Options",
         vec![
+            sub("dvd", "DVD screensaver", "", false, dv),
             sub("build", "LED build", "", true, bs),
+            sub("vid", "Video export", "", false, video_rows(p, ui)),
             sub("gpu", "Display", "", false, gp),
         ],
     ));
+    // ---------- Output options (desktop): take over a display
+    if !cfg!(target_os = "android") {
+        out.push(N::Sec("Output options", output_rows(p, ui)));
+    }
     // ---------- Label printing options: only when there are cables to label
     let (hd, hp) = tilesmith_core::labels::lbl_has(p);
     if hd || hp {
@@ -2182,4 +2241,119 @@ pub fn keep(ui: &mut Ui, id: &str) {
     }
     ui.open.insert(id.to_string(), true);
     ui.closed_at = None;
+}
+
+/// Output options: "Take over a display", a row per display besides the main one (dispUI)
+fn output_rows(p: &Project, ui: &Ui) -> Vec<N> {
+    let mut o = vec![N::Info("Take over a display".into(), String::new())];
+    let ex = crate::out::extra(&ui.disp);
+    for (i, d) in &ex {
+        let on = ui.taken.iter().find(|t| t.0 == d.id);
+        let n = i + 1;
+        o.push(N::Acts(vec![if on.is_some() {
+            act_on("dispoff", &format!("Release Display {n}"), &d.id, true)
+        } else {
+            act("dispon", &format!("Take over Display {n}"), &d.id)
+        }]));
+        o.push(N::Note(
+            format!("{}×{}{}", d.px.0, d.px.1, if d.label.is_empty() { String::new() } else { format!(" · {}", d.label) }),
+            0,
+        ));
+        if p.cvs.len() > 1 {
+            let cur = crate::out::pick_for(&d.id, &ui.disp_pick, p);
+            let opts: Vec<(String, String)> = p.cvs.iter().enumerate().map(|(i, c)| (i.to_string(), c.name.clone())).collect();
+            o.push(N::Row(vec![wide(sel_v(&format!("dispcv:{}", d.id), "Canvas", &cur.to_string(), &opts))]));
+        }
+    }
+    o.push(note(if ex.is_empty() {
+        "Only one display is connected. Connect a 2nd, 3rd or 4th display (HDMI / DisplayPort) and it appears here."
+    } else {
+        "Each button sends a canvas full screen to that display, pixel for pixel from the top-left. Several displays can show the same canvas. Esc on the display releases it."
+    }));
+    // NDI® options
+    let mut nd = vec![
+        N::Row(vec![wide(txt(p, "ndiName", "NDI® source name"))]),
+        N::Row(vec![wide(sel(p, "ndiFps", "Frame rate", &["60", "59.94", "50", "30", "29.97", "25"]))]),
+        N::Row(vec![chk(p, "ndiIdle", "Save CPU while the picture is still")]),
+        note("Lower frame rates use less CPU. With \"Save CPU\" on, a still picture is sent about 4 times a second instead of at the full rate; most receivers hold the last frame, but leave it off if one of yours flags a low frame rate."),
+        N::Note("Start and stop NDI® with the Start NDI® button in the top bar or here. A new source name applies the next time NDI® starts; frame rate and Save CPU apply right away. With more than one canvas, each canvas is its own NDI® source.".into(), 0),
+        N::Acts(vec![act_on("ndi", if ui.ndi_on { "Stop NDI®" } else { "Start NDI®" }, "", ui.ndi_on)]),
+    ];
+    if !ui.ndi_msg.0.is_empty() {
+        nd.push(N::Note(ui.ndi_msg.0.clone(), if ui.ndi_msg.1 { 2 } else { 3 }));
+    }
+    nd.push(note("NDI® is a registered trademark of Vizrt NDI AB · ndi.video · NDI® Tools: ndi.video/tools"));
+    o.push(sub("ndiopt", "NDI® options", "", false, nd));
+    // Spout (Windows) / Syphon (Mac) options
+    let shn = sh_name();
+    if !shn.is_empty() {
+        let spout = shn == "Spout";
+        let mut sh = vec![
+            N::Row(vec![wide(txt(p, "shName", if spout { "Spout sender name" } else { "Syphon server name" }))]),
+            N::Row(vec![wide(sel(p, "shFps", "Frame rate when NDI® is off", &["60", "50", "30", "25"]))]),
+        ];
+        if spout {
+            let mut g: Vec<&str> = vec!["Automatic"];
+            g.extend(ui.sh_gpus.iter().map(|s| s.as_str()));
+            sh.push(N::Row(vec![wide(sel(p, "shGpu", "Graphics card", &g))]));
+        }
+        sh.push(N::Row(vec![chk(p, "shIdle", "Save CPU while the picture is still")]));
+        sh.push(note(if spout {
+            "Spout shares the master canvas with other programs on this PC through the graphics card: no network, no compression and almost no delay. In Resolume, TouchDesigner, MadMapper or OBS (with the Spout2 plugin), pick the Spout sender by its name. The receiving program must use the same graphics card: Automatic picks the high-performance card. If the receiver shows black (common on laptops with two graphics chips), pick the card it runs on under Graphics card; the status line shows the card in use."
+        } else {
+            "Syphon shares the master canvas with other apps on this Mac through the graphics card: no network, no compression and almost no delay. In Resolume, MadMapper, VDMX, Millumin, TouchDesigner or OBS (Syphon Client source), pick the Syphon server by its name."
+        }));
+        sh.push(note(format!("Start and stop it with the Start {shn} button in the top bar or here. It runs alongside NDI® and video export. A new name applies the next time it starts; frame rate and Save CPU apply right away. While NDI® is running, {shn} follows the NDI® frame rate.")));
+        sh.push(N::Acts(vec![act_on("share", &format!("{} {shn}", if ui.sh_on { "Stop" } else { "Start" }), "", ui.sh_on)]));
+        if !ui.sh_msg.0.is_empty() {
+            sh.push(N::Note(ui.sh_msg.0.clone(), if ui.sh_msg.1 { 2 } else { 3 }));
+        }
+        sh.push(note(if spout { "Spout by Lynn Jarvis · spout.zeal.co" } else { "Syphon by Tom Butterworth & Anton Marini · syphon.github.io" }));
+        o.push(sub("shopt", &format!("{shn} options"), "", false, sh));
+    }
+    o
+}
+
+/// "Spout" on Windows, "Syphon" on a Mac, "" elsewhere
+pub fn sh_name() -> &'static str {
+    if cfg!(windows) {
+        "Spout"
+    } else if cfg!(target_os = "macos") {
+        "Syphon"
+    } else {
+        ""
+    }
+}
+
+#[cfg(target_os = "android")]
+fn video_rows(_: &Project, _: &Ui) -> Vec<N> {
+    vec![note("Video export on phones comes with the phone layouts.")]
+}
+
+/// Animation Options › Video export (desktop app: ffmpeg)
+#[cfg(not(target_os = "android"))]
+fn video_rows(p: &Project, ui: &Ui) -> Vec<N> {
+    let names: Vec<&str> = crate::video::FORMATS.iter().map(|f| f.0).collect();
+    let fmt = crate::video::format(&p.get_s("vCodec"));
+    let mut v = vec![
+        N::Row(vec![chk(p, "vDvd", "DVD logo (one perfect loop)")]),
+        N::Row(vec![wide(sel(p, "vCodec", "Format", &names))]),
+    ];
+    if fmt.1 == "hap" {
+        v.push(N::Row(vec![wide(sel(p, "hapFmt", "HAP type", &["hap", "hap_alpha", "hap_q"]))]));
+    }
+    v.push(note(fmt.3));
+    if p.get_b("vDvd") && !(p.get_b("dvdOn") && p.get_b("dvdLoop")) {
+        v.push(N::Note("The DVD logo video needs \"Bounce a logo around the screen\" and \"Perfect loop\" turned on (DVD screensaver).".into(), 1));
+    }
+    v.push(note(format!(
+        "Saves the video (60 fps) to your {} folder, in a TileSmith subfolder. The DVD logo video is one perfect loop of {} s. With more than one canvas, each canvas gets its own file. The LED build video comes with the build animation.",
+        if cfg!(target_os = "macos") { "Movies" } else { "Videos" },
+        js(p.get_f("dvdLoopLen").round().max(4.0))
+    )));
+    v.push(N::Acts(vec![act_on("rec", if ui.vid_busy { "Cancel export" } else { "Export video" }, "", ui.vid_busy)]));
+    if !ui.vid_msg.is_empty() {
+        v.push(N::Note(ui.vid_msg.clone(), 3));
+    }
+    v
 }

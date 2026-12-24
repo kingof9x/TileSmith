@@ -19,10 +19,11 @@ chrono = { version = "0.4", default-features = false, features = ["clock"] }
 sys-locale = "0.3"
 
 [target.'cfg(not(target_os = "android"))'.dependencies]
+libloading = "0.8"
 rfd = "0.15"
 # Skia on wgpu draws the window and the canvas with the graphics card: Direct3D 12 on Windows, Metal on a Mac,
 # Vulkan on Linux (gpu.rs)
-slint = { version = "1.19", features = ["renderer-skia", "unstable-wgpu-30"] }
+slint = { version = "1.19", features = ["renderer-skia", "unstable-wgpu-30", "unstable-winit-030"] }
 
 [target.'cfg(windows)'.dependencies]
 winreg = "0.56"
@@ -45,3 +46,7 @@ target_sdk_version = 34
 
 [package.metadata.android.application]
 label = "TileSmith"
+
+[lints.rust]
+# RUSTFLAGS="--cfg ts_check_syphon" type-checks the Mac-only Syphon code on other systems
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(ts_check_syphon)"] }

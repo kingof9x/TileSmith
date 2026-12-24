@@ -4228,6 +4228,7 @@ dependencies = [
  "i-slint-backend-android-activity",
  "i-slint-backend-linuxkms",
  "i-slint-backend-selector",
+ "i-slint-backend-winit",
  "i-slint-common",
  "i-slint-core",
  "i-slint-core-macros",
@@ -4645,6 +4646,7 @@ name = "tilesmith"
 version = "4.0.0-dev"
 dependencies = [
  "chrono",
+ "libloading",
  "rfd",
  "serde_json",
  "slint",

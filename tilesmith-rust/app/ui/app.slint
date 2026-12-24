@@ -34,6 +34,12 @@ export struct LyrItem { a: string, label: string, sub: string, on: bool, enabled
 export struct DataSection { key: string, title: string, open: bool, rows: [KV], img: image, txt: image, ih: float }
 
 export global S {
+    // NDI® and Spout / Syphon running (top bar buttons), the name of the second ("" where there is none), phone build
+    in property <bool> ndi-on;
+    in property <bool> sh-on;
+    in property <string> sh-name;
+    in property <bool> phone;
+    in property <bool> dvd-on;
     in property <image> canvas;
     in property <int> cw: 1920;
     in property <int> ch: 1080;
@@ -461,6 +467,10 @@ component Toolbar inherits FlexboxLayout {
     Btn { text: "Power"; on: S.tog-pow; clicked => { P.act("pwtog", ""); } }
     Btn { text: "Phase"; on: S.tog-phase; clicked => { P.act("phtog", ""); } }
     Btn { text: "Next pattern"; clicked => { S.next-pattern(); } }
+    // desktop only: NDI® and Spout / Syphon output (sh-name is "" where neither exists)
+    if !S.phone: Btn { text: S.ndi-on ? "Stop NDI®" : "Start NDI®"; on: S.ndi-on; clicked => { P.act("ndi", ""); } }
+    if !S.phone && S.sh-name != "": Btn { text: (S.sh-on ? "Stop " : "Start ") + S.sh-name; on: S.sh-on; clicked => { P.act("share", ""); } }
+    Btn { text: S.dvd-on ? "Stop DVD Screensaver" : "Start DVD Screensaver"; on: S.dvd-on; clicked => { P.act("dvdgo", ""); } }
     Btn { text: "Export PNG"; clicked => { S.export-png(); } }
     Btn { text: "Export PDF"; clicked => { S.export-pdf(); } }
     Btn { text: "Export binder"; clicked => { P.act("binder", ""); } }
@@ -953,4 +963,28 @@ export component AppWindow inherits Window {
         border-radius: 4px; background: C.btn-on; border-width: 1px; border-color: C.ac;
         gl := Text { text: T.drag-name; color: C.tx; font-size: 12px; font-weight: 700; }
     }
+}
+
+// "Take over a display": a borderless full-screen window on another display showing one canvas pixel for pixel from
+// the top-left (1phx = one pixel on that display, whatever its scaling). Esc on it releases the display.
+export component OutWin inherits Window {
+    no-frame: true;
+    background: black;
+    in property <image> pic;
+    in property <int> pw;
+    in property <int> ph;
+    // a moving canvas on this display keeps drawing even when the main window is minimised
+    in property <bool> moving;
+    callback esc();
+    callback frame();
+    property <duration> tick: moving ? animation-tick() : 0ms;
+    changed tick => { frame(); }
+    FocusScope {
+        init => { self.focus(); }
+        key-pressed(e) => {
+            if e.text == Key.Escape { esc(); return accept; }
+            reject
+        }
+    }
+    Image { x: 0; y: 0; width: pw * 1phx; height: ph * 1phx; source: pic; image-rendering: pixelated; }
 }

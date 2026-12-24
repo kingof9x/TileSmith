@@ -23,6 +23,7 @@ pub struct Ctx<'a> {
     pub cids: &'a [tilesmith_core::wiring::Cab],
 }
 pub use tiny_skia;
+pub mod dvd;
 
 /// an RGBA picture of the whole canvas `cc` of the project, as render() draws it in today's app (a still frame of a
 /// finished build): background, then per wall its pattern, tile borders and labels, data and power paths
@@ -43,12 +44,18 @@ pub fn moves(m: &Map<String, Value>) -> bool {
     ) || img::scrolls(m)
 }
 
+/// does wall m's picture change with time, the DVD logo included
+pub fn moves_in(m: &Map<String, Value>, s: &Map<String, Value>) -> bool {
+    moves(m) || dvd::on(s)
+}
+
 /// a canvas being animated: everything that does not move is drawn once, and each frame only redraws the moving
 /// walls' patterns inside their own rectangles (the layer cache of today's app)
 pub struct Anim {
     /// the whole canvas as last drawn
     pub frame: Pixmap,
     walls: Vec<AnimWall>,
+    cc: usize,
 }
 
 struct AnimWall {
@@ -81,7 +88,7 @@ impl Anim {
             .walls
             .iter()
             .enumerate()
-            .filter(|(_, w)| moves(w))
+            .filter(|(_, w)| moves_in(w, s))
             .map(|(i, _)| i)
             .collect();
         if mv.is_empty() {
@@ -120,7 +127,7 @@ impl Anim {
             Transform::identity(),
             None,
         );
-        let mut a = Anim { frame, walls };
+        let mut a = Anim { frame, walls, cc };
         a.step(c, s, t);
         Some(a)
     }
@@ -149,6 +156,7 @@ impl Anim {
             };
             let pat = w.get("pat").and_then(|v| v.as_str()).unwrap_or("tileshade");
             img::pat(&mut q, &ctx, w, pat, ww as f64, wh as f64, t);
+            dvd::draw(&mut q, s, self.cc, aw.i, aw.x as f64, aw.y as f64, c.cw as f64, c.ch as f64, t);
             let (fw, fh) = (self.frame.width() as i32, self.frame.height() as i32);
             let (m, u, o, pq) = (aw.mask.data(), aw.under.data(), aw.over.data(), q.data());
             let fd = self.frame.data_mut();
@@ -198,7 +206,10 @@ impl Anim {
 
 /// what makes the canvas move: 0 nothing, 1 a pattern that steps (redraw when `step_key` changes), 2 every frame
 /// (animNow(): moving patterns and scrolling)
-pub fn anim_kind(c: &Canvas) -> u8 {
+pub fn anim_kind(c: &Canvas, s: &Map<String, Value>) -> u8 {
+    if !c.walls.is_empty() && dvd::on(s) {
+        return 2;
+    }
     let mut k = 0;
     for w in &c.walls {
         let p = w.get("pat").and_then(|v| v.as_str()).unwrap_or("");
@@ -304,7 +315,7 @@ pub(crate) fn render_layers_at(
         let pc = pieces(&W::of(w));
         let Some(mask) = wall_mask(&pc) else { continue };
         if bits & L_PAT != 0 && !skip.contains(&i) {
-            wall(&mut pm, &ctx, w, &mask, t);
+            wall(&mut pm, &ctx, w, &mask, t, (cc, i, c.cw as f64, c.ch as f64));
         }
         overlay::borders_labels(&mut pm, s, w, &pc, i, multi, &mask, img::scrolls(w));
         overlay::paths(
@@ -374,7 +385,7 @@ pub(crate) fn wall_mask(p: &tilesmith_core::eng::Pieces) -> Option<tiny_skia::Ma
 }
 
 /// one wall's test pattern, clipped to the wall's tiles
-fn wall(pm: &mut Pixmap, ctx: &Ctx, m: &Map<String, Value>, mask: &tiny_skia::Mask, t: f64) {
+fn wall(pm: &mut Pixmap, ctx: &Ctx, m: &Map<String, Value>, mask: &tiny_skia::Mask, t: f64, at: (usize, usize, f64, f64)) {
     let (ox, oy) = (num(m, "ox"), num(m, "oy"));
     let (ww, wh) = (mask.width() as f64, mask.height() as f64);
     // draw the pattern into its own picture, then copy it onto the canvas through a mask of the wall's tiles
@@ -383,6 +394,7 @@ fn wall(pm: &mut Pixmap, ctx: &Ctx, m: &Map<String, Value>, mask: &tiny_skia::Ma
     };
     let pat = m.get("pat").and_then(|v| v.as_str()).unwrap_or("tileshade");
     img::pat(&mut q, ctx, m, pat, ww, wh, t);
+    dvd::draw(&mut q, ctx.s, at.0, at.1, ox, oy, at.2, at.3, t);
     q.apply_mask(mask);
     pm.draw_pixmap(
         ox as i32,

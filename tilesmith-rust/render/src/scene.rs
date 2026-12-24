@@ -56,6 +56,7 @@ pub struct Scene {
     /// borders, labels and paths over the moving walls (None when nothing moves)
     pub over: Option<Pixmap>,
     pub walls: Vec<SWall>,
+    cc: usize,
 }
 
 fn pat_of(m: &Map<String, Value>) -> &str {
@@ -99,7 +100,7 @@ impl Scene {
             .walls
             .iter()
             .enumerate()
-            .filter(|(_, w)| crate::moves(w))
+            .filter(|(_, w)| crate::moves_in(w, s))
             .map(|(i, _)| i)
             .collect();
         let (cw, ch) = (c.cw.max(1) as u32, c.ch.max(1) as u32);
@@ -110,6 +111,7 @@ impl Scene {
                 under: render_layers_at(c, s, cc, 0xff, None, t, &[]),
                 over: None,
                 walls: vec![],
+                cc,
             };
         }
         let under = render_layers_at(c, s, cc, L_BG | L_PAT, None, t, &mv);
@@ -121,7 +123,8 @@ impl Scene {
                 continue;
             };
             let (w, h) = (mask.width(), mask.height());
-            let kind = kind_of(m);
+            // the DVD logo moves over any pattern: the wall is drawn on the CPU each frame
+            let kind = if crate::dvd::on(s) { Kind::Cpu } else { kind_of(m) };
             let tex = match kind {
                 Kind::Tcyc { .. } => Pixmap::new(w, h).map(|mut q| {
                     crate::tileshade_at(&mut q, m, false, true, false, w as f64, h as f64, t);
@@ -150,6 +153,7 @@ impl Scene {
             under,
             over: Some(over),
             walls,
+            cc,
         }
     }
 
@@ -209,6 +213,7 @@ impl Scene {
                 let mut q = Pixmap::new(sw.w, sw.h);
                 if let Some(q) = q.as_mut() {
                     img::pat(q, &ctx, m, pat_of(m), w, h, t);
+                    crate::dvd::draw(q, s, self.cc, sw.i, sw.x as f64, sw.y as f64, c.cw as f64, c.ch as f64, t);
                 }
                 return (f, q);
             }
