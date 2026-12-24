@@ -69,3 +69,4 @@ jobs:
           name: TileSmith-Tauri-trial-${{ matrix.name }}
           path: tilesmith-desktop/tauri/out/*
           if-no-files-found: error
+          retention-days: 7

@@ -46,3 +46,4 @@ jobs:
         with:
           name: test-logs
           path: /tmp/tilesmith-tests/
+          retention-days: 7
