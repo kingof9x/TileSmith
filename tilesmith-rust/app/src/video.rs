@@ -3,6 +3,9 @@
 //! nothing is dropped or doubled. ffmpeg comes from TileSmith's add-ons folder, next to the app, or the system
 //! (TILESMITH_FFMPEG overrides), and must have the encoder of the chosen format.
 //!
+//! Phones have no ffmpeg: there the frames go to Android's own H.264 encoder (MediaCodec) and an MP4 file, which then
+//! goes to Downloads/TileSmith and the share sheet, like any other saved file.
+//!
 //! The DVD logo loop is one perfect loop: the walls fully built, moving patterns and Scroll held still, so the last
 //! frame flows into the first.
 use serde_json::{Map, Value};
@@ -250,6 +253,9 @@ fn loop_len(s: &Map<String, Value>) -> u32 {
 }
 
 fn out_path(kind: &str, extra: &str, ext: &str, tag: &str) -> Result<PathBuf, String> {
+    #[cfg(target_os = "android")]
+    let d = crate::files::settings_dir().ok_or("no app folder")?.join("out");
+    #[cfg(not(target_os = "android"))]
     let d = home().join(if cfg!(target_os = "macos") { "Movies" } else { "Videos" }).join("TileSmith");
     std::fs::create_dir_all(&d).map_err(|e| format!("{}: {e}", d.display()))?;
     let n = chrono::Local::now().format("%Y%m%d-%H%M%S");
@@ -258,6 +264,7 @@ fn out_path(kind: &str, extra: &str, ext: &str, tag: &str) -> Result<PathBuf, St
 }
 
 /// ffmpeg reading raw RGBA frames of w x h on its input, writing `out`
+#[cfg(not(target_os = "android"))]
 struct Enc {
     pr: std::process::Child,
     stdin: Option<std::process::ChildStdin>,
@@ -265,6 +272,7 @@ struct Enc {
     out: PathBuf,
 }
 
+#[cfg(not(target_os = "android"))]
 impl Enc {
     fn new(r: &Req, w: i64, h: i64, out: PathBuf) -> Result<Enc, String> {
         let mut cmd = Command::new(&r.ff);
@@ -434,12 +442,221 @@ fn tail(s: &str) -> String {
     t.chars().rev().take(200).collect::<Vec<_>>().into_iter().rev().collect()
 }
 
-/// opens the folder with the saved video, the file selected where the system can
+/// opens the folder with the saved video, the file selected where the system can (phones: the share sheet already
+/// showed it)
+#[allow(unused_variables)]
 pub fn show_in_folder(p: &std::path::Path) {
     #[cfg(windows)]
     let _ = hide(&mut Command::new("explorer")).arg(format!("/select,{}", p.display())).spawn();
     #[cfg(target_os = "macos")]
     let _ = Command::new("open").arg("-R").arg(p).spawn();
-    #[cfg(all(unix, not(target_os = "macos")))]
+    #[cfg(all(unix, not(target_os = "macos"), not(target_os = "android")))]
     let _ = Command::new("xdg-open").arg(p.parent().unwrap_or(p)).spawn();
+}
+
+/// Android's H.264 encoder (MediaCodec) and MP4 writer (MediaMuxer) taking raw RGBA frames of w x h, writing `out`.
+/// The picture is padded to a multiple of 16 (black), turned into the encoder's YUV 4:2:0 layout (NV12, BT.601), and
+/// 60 frames make one second, like the ffmpeg export.
+#[cfg(target_os = "android")]
+struct Enc {
+    codec: *mut ndk_sys::AMediaCodec,
+    mux: *mut ndk_sys::AMediaMuxer,
+    _file: std::fs::File,
+    track: Option<usize>,
+    w: usize,
+    h: usize,
+    ew: usize,
+    eh: usize,
+    n: i64,
+    nv: Vec<u8>,
+    out: PathBuf,
+}
+
+// the encoder is only used from the export thread
+#[cfg(target_os = "android")]
+unsafe impl Send for Enc {}
+
+#[cfg(target_os = "android")]
+impl Enc {
+    fn new(_: &Req, w: i64, h: i64, out: PathBuf) -> Result<Enc, String> {
+        use ndk_sys::*;
+        use std::os::fd::AsRawFd;
+        let (w, h) = (w.max(2) as usize, h.max(2) as usize);
+        let (ew, eh) = (w.div_ceil(16) * 16, h.div_ceil(16) * 16);
+        // about 0.12 bits per pixel per frame, 4 to 40 Mbit/s, like today's phone app
+        let rate = ((ew * eh) as f64 * 60.0 * 0.12).clamp(4e6, 4e7) as i32;
+        unsafe {
+            let f = AMediaFormat_new();
+            AMediaFormat_setString(f, c"mime".as_ptr(), c"video/avc".as_ptr());
+            AMediaFormat_setInt32(f, c"width".as_ptr(), ew as i32);
+            AMediaFormat_setInt32(f, c"height".as_ptr(), eh as i32);
+            // COLOR_FormatYUV420SemiPlanar
+            AMediaFormat_setInt32(f, c"color-format".as_ptr(), 21);
+            AMediaFormat_setInt32(f, c"bitrate".as_ptr(), rate);
+            AMediaFormat_setInt32(f, c"frame-rate".as_ptr(), 60);
+            AMediaFormat_setInt32(f, c"i-frame-interval".as_ptr(), 1);
+            let codec = AMediaCodec_createEncoderByType(c"video/avc".as_ptr());
+            if codec.is_null() {
+                AMediaFormat_delete(f);
+                return Err("This phone has no H.264 video encoder.".into());
+            }
+            let st = AMediaCodec_configure(codec, f, std::ptr::null_mut(), std::ptr::null_mut(), AMEDIACODEC_CONFIGURE_FLAG_ENCODE as u32);
+            AMediaFormat_delete(f);
+            if st != media_status_t::AMEDIA_OK || AMediaCodec_start(codec) != media_status_t::AMEDIA_OK {
+                AMediaCodec_delete(codec);
+                return Err(format!("This phone's video encoder cannot make a {ew} x {eh} video. Try a smaller canvas."));
+            }
+            let file = std::fs::File::create(&out).map_err(|e| e.to_string())?;
+            let mux = AMediaMuxer_new(file.as_raw_fd(), OutputFormat::AMEDIAMUXER_OUTPUT_FORMAT_MPEG_4);
+            if mux.is_null() {
+                AMediaCodec_stop(codec);
+                AMediaCodec_delete(codec);
+                return Err("Could not start the MP4 file.".into());
+            }
+            Ok(Enc { codec, mux, _file: file, track: None, w, h, ew, eh, n: 0, nv: vec![0; ew * eh * 3 / 2], out })
+        }
+    }
+    /// RGBA (premultiplied, opaque canvas) -> NV12, BT.601 limited range
+    fn to_nv12(&mut self, px: &[u8]) {
+        let (w, h, ew, eh) = (self.w, self.h, self.ew, self.eh);
+        let (y_p, uv_p) = self.nv.split_at_mut(ew * eh);
+        y_p.fill(16);
+        uv_p.fill(128);
+        for y in 0..h {
+            for x in 0..w {
+                let i = (y * w + x) * 4;
+                let (r, g, b) = (px[i] as i32, px[i + 1] as i32, px[i + 2] as i32);
+                y_p[y * ew + x] = (((66 * r + 129 * g + 25 * b + 128) >> 8) + 16).clamp(0, 255) as u8;
+            }
+        }
+        for y in (0..h).step_by(2) {
+            for x in (0..w).step_by(2) {
+                let (mut r, mut g, mut b, mut k) = (0, 0, 0, 0);
+                for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+                    let (xx, yy) = (x + dx, y + dy);
+                    if xx < w && yy < h {
+                        let i = (yy * w + xx) * 4;
+                        r += px[i] as i32;
+                        g += px[i + 1] as i32;
+                        b += px[i + 2] as i32;
+                        k += 1;
+                    }
+                }
+                let (r, g, b) = (r / k, g / k, b / k);
+                let o = (y / 2) * ew + x;
+                uv_p[o] = (((-38 * r - 74 * g + 112 * b + 128) >> 8) + 128).clamp(0, 255) as u8;
+                uv_p[o + 1] = (((112 * r - 94 * g - 18 * b + 128) >> 8) + 128).clamp(0, 255) as u8;
+            }
+        }
+    }
+    /// takes what the encoder has finished and writes it to the file
+    fn drain(&mut self, end: bool) -> Result<(), String> {
+        use ndk_sys::*;
+        let t0 = std::time::Instant::now();
+        loop {
+            let mut info = AMediaCodecBufferInfo { offset: 0, size: 0, presentationTimeUs: 0, flags: 0 };
+            let o = unsafe { AMediaCodec_dequeueOutputBuffer(self.codec, &mut info, if end { 10_000 } else { 0 }) };
+            if o >= 0 {
+                let config = info.flags & 2 != 0;
+                if !config && info.size > 0 {
+                    if let Some(t) = self.track {
+                        let mut sz = 0usize;
+                        let buf = unsafe { AMediaCodec_getOutputBuffer(self.codec, o as usize, &mut sz) };
+                        if !buf.is_null() {
+                            unsafe { AMediaMuxer_writeSampleData(self.mux, t, buf, &info) };
+                        }
+                    }
+                }
+                unsafe { AMediaCodec_releaseOutputBuffer(self.codec, o as usize, false) };
+                if info.flags & AMEDIACODEC_BUFFER_FLAG_END_OF_STREAM as u32 != 0 {
+                    return Ok(());
+                }
+            } else if o == AMEDIACODEC_INFO_OUTPUT_FORMAT_CHANGED as isize {
+                unsafe {
+                    let f = AMediaCodec_getOutputFormat(self.codec);
+                    let t = AMediaMuxer_addTrack(self.mux, f);
+                    AMediaFormat_delete(f);
+                    if t < 0 || AMediaMuxer_start(self.mux) != media_status_t::AMEDIA_OK {
+                        return Err("Could not start the MP4 file.".into());
+                    }
+                    self.track = Some(t as usize);
+                }
+            } else if o == AMEDIACODEC_INFO_TRY_AGAIN_LATER as isize {
+                if !end {
+                    return Ok(());
+                }
+                if t0.elapsed().as_secs() > 10 {
+                    return Err("The video encoder stopped answering.".into());
+                }
+            }
+        }
+    }
+    fn put(&mut self, px: &[u8]) -> Result<(), String> {
+        use ndk_sys::*;
+        self.to_nv12(px);
+        let t0 = std::time::Instant::now();
+        let idx = loop {
+            let i = unsafe { AMediaCodec_dequeueInputBuffer(self.codec, 5_000) };
+            if i >= 0 {
+                break i as usize;
+            }
+            self.drain(false)?;
+            if t0.elapsed().as_secs() > 10 {
+                return Err("The video encoder stopped answering.".into());
+            }
+        };
+        let mut sz = 0usize;
+        let buf = unsafe { AMediaCodec_getInputBuffer(self.codec, idx, &mut sz) };
+        if buf.is_null() {
+            return Err("The video encoder gave no input buffer.".into());
+        }
+        let n = sz.min(self.nv.len());
+        unsafe {
+            std::ptr::copy_nonoverlapping(self.nv.as_ptr(), buf, n);
+            AMediaCodec_queueInputBuffer(self.codec, idx, 0, n, (self.n * 1_000_000 / 60) as u64, 0);
+        }
+        self.n += 1;
+        self.drain(false)
+    }
+    fn close(&mut self) {
+        unsafe {
+            if self.track.is_some() {
+                ndk_sys::AMediaMuxer_stop(self.mux);
+            }
+            ndk_sys::AMediaMuxer_delete(self.mux);
+            ndk_sys::AMediaCodec_stop(self.codec);
+            ndk_sys::AMediaCodec_delete(self.codec);
+        }
+    }
+    /// ends the stream and closes the file, which then goes to Downloads/TileSmith and the share sheet (cancelled or
+    /// failed: deleted)
+    fn finish(mut self, j: &Job, fail: Option<String>) -> Result<PathBuf, String> {
+        use ndk_sys::*;
+        let cancel = j.cancel.load(Ordering::SeqCst);
+        let mut fail = fail;
+        if fail.is_none() && !cancel {
+            *j.msg.lock().unwrap() = "Finishing the encode…".into();
+            let idx = unsafe { AMediaCodec_dequeueInputBuffer(self.codec, 1_000_000) };
+            if idx >= 0 {
+                unsafe { AMediaCodec_queueInputBuffer(self.codec, idx as usize, 0, 0, (self.n * 1_000_000 / 60) as u64, AMEDIACODEC_BUFFER_FLAG_END_OF_STREAM as u32) };
+                if let Err(e) = self.drain(true) {
+                    fail = Some(e);
+                }
+            }
+        }
+        self.close();
+        if cancel || fail.is_some() {
+            let _ = std::fs::remove_file(&self.out);
+            return match fail {
+                Some(f) => Err(f),
+                None => Ok(self.out.clone()),
+            };
+        }
+        let name = self.out.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let b = std::fs::read(&self.out).map_err(|e| e.to_string())?;
+        let _ = std::fs::remove_file(&self.out);
+        crate::android::publish(&name, "video/mp4", &b, true)?;
+        crate::files::log(&format!("video export: saved {name} to Downloads/TileSmith"));
+        Ok(PathBuf::from("Downloads/TileSmith").join(name))
+    }
 }

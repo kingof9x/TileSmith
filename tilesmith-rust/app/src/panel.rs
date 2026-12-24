@@ -2548,13 +2548,7 @@ pub fn sh_name() -> &'static str {
     }
 }
 
-#[cfg(target_os = "android")]
-fn video_rows(_: &Project, _: &Ui) -> Vec<N> {
-    vec![note("Video export is not in the phone version yet.")]
-}
-
-/// Animation Options › Video export (desktop app: ffmpeg)
-#[cfg(not(target_os = "android"))]
+/// Animation Options › Video export (desktop app: ffmpeg; phones: H.264 with Android's own encoder)
 fn video_rows(p: &Project, ui: &Ui) -> Vec<N> {
     let names: Vec<&str> = crate::video::FORMATS.iter().map(|f| f.0).collect();
     let fmt = crate::video::format(&p.get_s("vCodec"));
@@ -2566,21 +2560,28 @@ fn video_rows(p: &Project, ui: &Ui) -> Vec<N> {
         v.push(N::Note("DVD logo needs \"Bounce a logo around the screen\" and \"Perfect loop\" turned on in DVD screensaver.".into(), 1));
     }
     v.push(N::Row(vec![num(p, "vIntro", "Blank intro (s)"), num(p, "vHold", "Final hold (s)")]));
-    v.push(N::Row(vec![wide(sel(p, "vCodec", "Format", &names))]));
-    if fmt.1 == "hap" {
-        v.push(N::Row(vec![wide(sel(p, "hapFmt", "HAP type", &["hap", "hap_alpha", "hap_q"]))]));
+    let phone = cfg!(target_os = "android");
+    if !phone {
+        v.push(N::Row(vec![wide(sel(p, "vCodec", "Format", &names))]));
+        if fmt.1 == "hap" {
+            v.push(N::Row(vec![wide(sel(p, "hapFmt", "HAP type", &["hap", "hap_alpha", "hap_q"]))]));
+        }
+        v.push(note(fmt.3));
     }
-    v.push(note(fmt.3));
     // the estimated length: intro + build (the slowest wall at the chosen speed) + hold
     let b = (0..p.cvs.len())
         .map(|i| tilesmith_render::build::end_of(if i == p.ac { p.canvas() } else { &p.cvs[i] }, i))
         .fold(0.0, f64::max)
         / p.get_f("speed").max(0.05);
     let t = p.get_f("vIntro") + b + p.get_f("vHold");
+    if phone {
+        v.push(note("Saves an H.264 MP4 video (60 fps) to Downloads/TileSmith and opens the share sheet. Video = intro + live build + hold. Build time follows tile count and Speed (under LED build); with several walls the slowest wall sets the length. With both boxes ticked you get two files, the LED build first and then the DVD logo loop."));
+    } else {
     v.push(note(format!(
         "Saves the video (60 fps) to your {} folder, in a TileSmith subfolder. Video = intro + live build + hold. Build time follows tile count and Speed (under LED build); with several walls the slowest wall sets the length. With both boxes ticked you get two files, the LED build first and then the DVD logo loop. With more than one canvas, each canvas gets its own files.",
         if cfg!(target_os = "macos") { "Movies" } else { "Videos" },
     )));
+    }
     v.push(N::Info(
         "Estimated length".into(),
         format!("{}:{:02}  (build {} s)", (t / 60.0).floor(), (t % 60.0).round() as i64, b.round()),

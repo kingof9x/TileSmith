@@ -22,7 +22,6 @@ mod gpu;
 mod icons;
 #[cfg(not(target_os = "android"))]
 mod feed;
-#[cfg(not(target_os = "android"))]
 mod video;
 mod bug;
 mod info;
@@ -1542,7 +1541,6 @@ fn poll_now<F: std::future::Future>(f: F) -> Option<F::Output> {
 }
 
 /// Export video: the DVD logo loop of every canvas, in the background; pressed again it cancels
-#[cfg(not(target_os = "android"))]
 fn rec_act(a: &mut App) -> Option<String> {
     if let Some(j) = video::current().filter(|_| video::busy()) {
         j.cancel.store(true, std::sync::atomic::Ordering::SeqCst);
@@ -1566,20 +1564,21 @@ fn rec_act(a: &mut App) -> Option<String> {
     if dvd && p.get_s("dvdSrc") == "Uploaded image" && p.keep.get("dvd").and_then(|v| v.as_str()).is_none() {
         return say(a, "Upload a logo first (DVD screensaver).".into());
     }
+    #[cfg(not(target_os = "android"))]
     let fmt = video::format(&p.get_s("vCodec"));
+    #[cfg(not(target_os = "android"))]
     let Some(ff) = video::find(fmt.1) else {
         return say(a, video::no_ffmpeg(fmt.0, fmt.1));
     };
+    // phones: Android's own H.264 encoder
+    #[cfg(target_os = "android")]
+    let (fmt, ff) = (video::format("H.264 (.mp4)"), std::path::PathBuf::new());
     let cvs: Vec<(usize, tilesmith_core::project::Canvas)> = p.cvs.iter().cloned().enumerate().collect();
     video::start(video::Req { led, dvd, cvs, s: p.s.clone(), fmt: fmt.0.into(), hap: p.get_s("hapFmt"), ff, t0: clock() });
     a.ui.vid_busy = true;
     say(a, if led { "Exporting the LED build video…" } else { "Exporting perfect loop…" }.into())
 }
 
-#[cfg(target_os = "android")]
-fn rec_act(_: &mut App) -> Option<String> {
-    None
-}
 
 /// the NDI® and Spout / Syphon settings as they apply while running (the name only when it starts)
 #[cfg(not(target_os = "android"))]
@@ -2162,7 +2161,6 @@ pub fn run() -> Result<(), slint::PlatformError> {
                 }
             });
         }
-        #[cfg(not(target_os = "android"))]
         if k == "rec" {
             let ui = wk.unwrap();
             let msg = rec_act(&mut ab.borrow_mut());
@@ -2554,7 +2552,6 @@ pub fn run() -> Result<(), slint::PlatformError> {
         dvd_t.start(slint::TimerMode::Repeated, std::time::Duration::from_millis(500), move || {
             let Ok(mut a) = ab.try_borrow_mut() else { return };
             // video export: its progress line, and the saved file shown in its folder when it finishes
-            #[cfg(not(target_os = "android"))]
             if let Some(j) = video::current() {
                 let m = j.msg.lock().unwrap().clone();
                 let busy = !j.done.load(std::sync::atomic::Ordering::SeqCst);
