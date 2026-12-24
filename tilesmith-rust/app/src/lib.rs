@@ -1774,17 +1774,27 @@ pub fn run() -> Result<(), slint::PlatformError> {
     s.set_phone(true);
     // the graphics cards Spout can share on, read in the background (loading SpoutDX takes a moment)
     #[cfg(windows)]
+    let gpu_t = slint::Timer::default();
+    #[cfg(windows)]
     {
-        let wk = ui.as_weak();
-        let ab = a.clone();
-        std::thread::spawn(move || {
-            let g = feed::spout::gpus();
-            let _ = wk.upgrade_in_event_loop(move |ui| {
-                SH_GPUS.with(|x| *x.borrow_mut() = g.clone());
-                if let Ok(mut a) = ab.try_borrow_mut() {
-                    a.ui.sh_gpus = g;
-                    feed_show(&ui, &a);
-                }
+        static G: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+        std::thread::spawn(|| {
+            let _ = G.set(feed::spout::gpus());
+        });
+        let (ab, wk) = (a.clone(), ui.as_weak());
+        let t = std::rc::Rc::new(std::cell::Cell::new(false));
+        gpu_t.start(slint::TimerMode::Repeated, std::time::Duration::from_millis(500), move || {
+            if t.get() {
+                return;
+            }
+            let (Some(g), Some(ui)) = (G.get(), wk.upgrade()) else { return };
+            let Ok(mut a) = ab.try_borrow_mut() else { return };
+            t.set(true);
+            SH_GPUS.with(|x| *x.borrow_mut() = g.clone());
+            a.ui.sh_gpus = g.clone();
+            feed_show(&ui, &a);
+        });
+    }
             });
         });
     }
