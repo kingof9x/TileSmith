@@ -1310,7 +1310,7 @@ fn rec_act(a: &mut App) -> Option<String> {
     let p = &a.p;
     let say = |a: &mut App, m: String| {
         a.ui.vid_msg = m.clone();
-        a.ui.open.insert("vid".into(), true);
+        a.ui.open.insert("sec:Animation Options/vid".into(), true);
         Some(m)
     };
     if !p.get_b("vDvd") {
@@ -1405,7 +1405,7 @@ fn feed_act(a: &mut App, k: &str) -> Option<String> {
             }
             Err(e) => {
                 a.ui.ndi_msg = (e.clone(), true);
-                a.ui.open.insert("ndiopt".into(), true);
+                a.ui.open.insert("sec:Output options/ndiopt".into(), true);
                 Some(e)
             }
         };
@@ -1426,7 +1426,7 @@ fn feed_act(a: &mut App, k: &str) -> Option<String> {
         }
         Err(e) => {
             a.ui.sh_msg = (e.clone(), true);
-            a.ui.open.insert("shopt".into(), true);
+            a.ui.open.insert("sec:Output options/shopt".into(), true);
             Some(e)
         }
     }
