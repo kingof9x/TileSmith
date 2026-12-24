@@ -257,104 +257,42 @@ pub fn tick(t: f64, s: &Map<String, Value>, cvs: &[Canvas]) -> bool {
 }
 
 // ---------- the scene
-fn cl(v: f64, a: f64, b: f64) -> f64 {
-    a.max(b.min(v))
-}
-fn ss(q: f64) -> f64 {
-    let q = cl(q, 0.0, 1.0);
-    q * q * (3.0 - 2.0 * q)
-}
-fn lerp(a: f64, b: f64, t: f64) -> f64 {
-    a + (b - a) * t
-}
+use crate::cx::{add, ang_l, carry_at, cl, cr_f, lerp, lerp3, rp_hands, ss, v3, Hands, Po, V3, ZW};
 fn seg(t: f64, a: f64, b: f64) -> f64 {
     cl((t - a) / (b - a), 0.0, 1.0)
 }
-fn ang_l(a: f64, b: f64, t: f64) -> f64 {
-    let tau = 2.0 * PI;
-    let mut d = (b - a) % tau;
-    if d > PI {
-        d -= tau;
-    }
-    if d < -PI {
-        d += tau;
-    }
-    a + d * t
-}
 
-#[derive(Clone, Copy, Debug, Default)]
-struct V3 {
-    x: f64,
-    y: f64,
-    z: f64,
-}
-fn v3(x: f64, y: f64, z: f64) -> V3 {
-    V3 { x, y, z }
-}
-fn add(a: V3, b: V3) -> V3 {
-    v3(a.x + b.x, a.y + b.y, a.z + b.z)
-}
-fn mul(a: V3, k: f64) -> V3 {
-    v3(a.x * k, a.y * k, a.z * k)
-}
-fn lerp3(a: V3, b: V3, t: f64) -> V3 {
-    v3(lerp(a.x, b.x, t), lerp(a.y, b.y, t), lerp(a.z, b.z, t))
-}
-/// loc(): a point f forward, y up and s to the side of a figure facing psi
-fn loc(f: f64, y: f64, s: f64, psi: f64) -> V3 {
-    v3(f * psi.sin() - s * psi.cos(), y, f * psi.cos() + s * psi.sin())
-}
-fn carry_at(psi: f64) -> V3 {
-    loc(0.215, 0.645, 0.0, psi)
-}
-const ZW: f64 = -0.23;
-fn cr_f(y: f64) -> f64 {
-    cl((0.56 - y) * 0.85, 0.0, 0.3)
-}
-type Hands = [(V3, f64); 2];
-/// rpHands(): where the two hands grip a carried tile, and how strongly each holds
-#[allow(clippy::too_many_arguments)]
-fn rp_hands(tc: V3, yaw: f64, sc: f64, cr: f64, hw: f64, hh: f64, w0: f64, w1: f64) -> Hands {
-    let g = (hw * sc - 0.012).min(0.165);
-    let gy = cl(0.78 - cr - tc.y, -(hh * sc - 0.03), hh * sc - 0.03) * 0.8;
-    let rt = loc(0.0, 0.0, 1.0, yaw);
-    let pull = loc(0.02, 0.0, 0.0, yaw + PI);
-    let up = add(v3(0.0, gy, 0.0), pull);
-    [(add(add(tc, mul(rt, -g)), up), w0), (add(add(tc, mul(rt, g)), up), w1)]
-}
-
-/// one technician at one moment
+/// one technician at one moment: where they stand, how much they walk, the pose for solve(), the carried tile
+/// (centre, scale, facing) and whether they hold the rope
 #[derive(Default)]
 struct Act {
     x: f64,
     yy: f64,
-    psi: f64,
     /// walking weight (walk.w)
     mv: f64,
-    phi: f64,
-    lift: f64,
-    hands: Option<Hands>,
-    tile: Option<(V3, f64)>,
+    o: Po,
+    tile: Option<(V3, f64, f64)>,
     rope: bool,
 }
 
-/// gait(): walking from x0 to x1 (progress e), in whole steps; sets the walk phase and lift
-fn gait(o: &mut Act, x0: f64, x1: f64, e: f64, sz: f64, stop: bool) {
+/// gait(): walking from x0 to x1 (progress e), in whole steps; sets the step length, walk phase and lift
+fn gait(a: &mut Act, x0: f64, x1: f64, e: f64, sz: f64, stop: bool) {
     let dist = (x1 - x0).abs() / sz;
     let n = cl((dist / 0.31).round(), 2.0, 12.0);
     let ls = (dist / n).max(0.05);
     let x = x0 + (x1 - x0) * e;
     let d = (x - x0).abs() / sz;
     let rem = dist - d;
-    o.x = x;
+    a.x = x;
+    a.o.step = ls;
     if stop {
-        o.phi = 0.6 * PI - PI * rem / ls;
-        o.lift = (rem / (0.5 * ls)).min(1.0);
-        o.mv = (rem / 0.22).min(1.0);
+        a.o.phi = 0.6 * PI - PI * rem / ls;
+        a.o.lift = (rem / (0.5 * ls)).min(1.0);
+        a.mv = (rem / 0.22).min(1.0);
     } else {
-        o.phi = 0.6 * PI + PI * d / ls;
-        o.lift = (d / (0.3 * ls)).min(1.0);
-        o.mv = ss(d / 0.22);
+        a.o.phi = 0.6 * PI + PI * d / ls;
+        a.o.lift = (d / (0.3 * ls)).min(1.0);
+        a.mv = ss(d / 0.22);
     }
 }
 
@@ -438,7 +376,8 @@ fn geo(c: &Canvas, i: usize, pc: &Pieces, key: &str) -> Option<G> {
     })
 }
 
-/// actA(): technician A, behind the wall, seen only through the empty slot
+/// actA(): technician A, behind the wall, seen only through the empty slot: facing the audience, chest at the tile,
+/// hands on the tile or on the rope
 fn act_a(g: &G, t: f64, sz: f64) -> Option<Act> {
     let (pop, b3) = (pop_of(g.hand), b3_of(g.hand));
     if t < pop || t >= b3 {
@@ -448,58 +387,132 @@ fn act_a(g: &G, t: f64, sz: f64) -> Option<Act> {
     let ty = (yy - g.cy) / sz;
     let hw = (g.tw / 2.0 / sz - 0.02).min(0.16);
     let edge = |z: f64, dy: f64| -> Hands { [(v3(-hw, ty + dy, z), 1.0), (v3(hw, ty + dy, z), 1.0)] };
-    let mut rope = false;
+    let mut a = Act { x: g.sx, yy, ..Default::default() };
+    let o = &mut a.o;
+    let (mut rope, hands);
+    rope = false;
     let lock_end = |lock: f64| {
         let p = seg(t, lock, b3);
         let mut h = edge(0.12, 0.06);
         h[0].0 = lerp3(h[0].0, v3(-hw * 0.3, ty + g.th / 2.0 / sz - 0.03, 0.1), ss(p / 0.4) * (1.0 - ss((p - 0.7) / 0.3)));
         h
     };
-    let hands = if g.hand {
+    if g.hand && t < HT.pull {
+        // pushes the tile out, holds it while B takes it, lets go, then reaches for the new one
         let r = &HT;
-        if t < r.pull {
-            if t < r.out {
-                let p = ss(seg(t, r.pop, r.out));
-                edge(0.12 + 0.22 * p, 0.06 - 0.1 * p)
-            } else if t < r.low {
-                edge(0.34, -0.04)
-            } else if t < r.up - 0.5 {
-                let p = ss(seg(t, r.low, r.low + 0.6));
-                edge(0.34 - 0.22 * p, -0.04 + 0.04 * p)
-            } else {
-                let p = ss(seg(t, r.up - 0.5, r.pull));
-                edge(0.12 + 0.22 * p, -0.04 * p)
-            }
-        } else if t < r.lock {
-            let p = ss(seg(t, r.pull, r.lock));
-            edge(0.34 - 0.22 * p, -0.04 + 0.1 * p)
+        if t < r.out {
+            let p = ss(seg(t, r.pop, r.out));
+            hands = edge(0.12 + 0.22 * p, 0.06 - 0.1 * p);
+            o.lean = 0.12 * p;
+        } else if t < r.low {
+            hands = edge(0.34, -0.04);
+            o.lean = 0.12;
+        } else if t < r.up - 0.5 {
+            let p = ss(seg(t, r.low, r.low + 0.6));
+            hands = edge(0.34 - 0.22 * p, -0.04 + 0.04 * p);
+            o.head_pitch = -0.25 * p;
+            o.lean = 0.12 * (1.0 - p);
         } else {
-            lock_end(r.lock)
+            let p = ss(seg(t, r.up - 0.5, r.pull));
+            hands = edge(0.12 + 0.22 * p, -0.04 * p);
+            o.head_pitch = -0.25 * (1.0 - p);
+            o.lean = 0.12 * p;
         }
     } else {
-        let r = &RT;
-        if t < r.low {
-            let p = ss(seg(t, r.pop, r.low));
-            edge(0.12 + 0.22 * p, 0.06 - 0.1 * p)
-        } else if t < r.raise + 0.1 {
-            let p = seg(t, r.low, r.set);
+        let r = if g.hand { (HT.pull, HT.lock, HT.lock) } else { (RT.pull, RT.lock, RT.lock) };
+        let (pull, lock, _) = r;
+        if !g.hand && t < RT.low {
+            let p = ss(seg(t, RT.pop, RT.low));
+            hands = edge(0.12 + 0.22 * p, 0.06 - 0.1 * p);
+            o.lean = 0.12 * p;
+        } else if !g.hand && ((t < RT.raise + 0.1 && t >= RT.set) || (t < RT.set && t >= RT.low)) {
+            let p = seg(t, RT.low, RT.set);
             let mv = if p > 0.0 && p < 1.0 { (p * PI * 8.0).sin() } else { 0.0 };
+            hands = [(v3(-0.03, ty - 0.12 + 0.06 * mv, 0.3), 1.0), (v3(0.03, ty - 0.12 - 0.06 * mv, 0.28), 1.0)];
+            o.head_pitch = -0.3;
             rope = true;
-            [(v3(-0.03, ty - 0.12 + 0.06 * mv, 0.3), 1.0), (v3(0.03, ty - 0.12 - 0.06 * mv, 0.28), 1.0)]
-        } else if t < r.pull {
-            let p = seg(t, r.raise, r.pull);
+        } else if !g.hand && t < RT.raise {
+            hands = [(v3(-0.03, ty - 0.14, 0.3), 1.0), (v3(0.03, ty - 0.16, 0.28), 1.0)];
+            o.head_pitch = -0.3;
+            rope = true;
+        } else if !g.hand && t < RT.pull {
+            let p = seg(t, RT.raise, RT.pull);
             let mv = if p > 0.0 && p < 1.0 { (p * PI * 8.0).sin() } else { 0.0 };
+            hands = [(v3(-0.03, ty - 0.12 - 0.06 * mv, 0.3), 1.0), (v3(0.03, ty - 0.12 + 0.06 * mv, 0.28), 1.0)];
+            o.head_pitch = -0.3 * (1.0 - p);
             rope = true;
-            [(v3(-0.03, ty - 0.12 - 0.06 * mv, 0.3), 1.0), (v3(0.03, ty - 0.12 + 0.06 * mv, 0.28), 1.0)]
-        } else if t < r.lock {
-            let p = ss(seg(t, r.pull, r.lock));
-            edge(0.34 - 0.22 * p, -0.04 + 0.1 * p)
+        } else if t < lock {
+            let p = ss(seg(t, pull, lock));
+            hands = edge(0.34 - 0.22 * p, -0.04 + 0.1 * p);
         } else {
-            lock_end(r.lock)
+            hands = lock_end(lock);
         }
-    };
+    }
     // facing the audience the figure's first hand is on the screen's right: swap so the arms don't cross
-    Some(Act { x: g.sx, yy, psi: 0.0, hands: Some([hands[1], hands[0]]), rope, ..Default::default() })
+    o.hands = Some([hands[1], hands[0]]);
+    a.rope = rope;
+    Some(a)
+}
+
+/// what a technician does with a tile: hold it at the slot (hold), carry it (carry), set it on the floor or pick it up
+/// (floor_put), as in actB()/actBh()
+struct Moves<'a> {
+    g: &'a G,
+    sz: f64,
+}
+impl Moves<'_> {
+    fn floor_t(&self, xx: f64, xc: f64) -> V3 {
+        v3((xx - xc) / self.sz, (self.g.floor - self.g.fy) / self.sz, ZW + 0.05)
+    }
+    fn psi_at(&self, xx: f64, xc: f64) -> f64 {
+        ((xx - xc) / self.sz).atan2(ZW)
+    }
+    fn hw(&self) -> f64 {
+        self.g.tw / 2.0 / self.sz
+    }
+    fn hh(&self) -> f64 {
+        self.g.th / 2.0 / self.sz
+    }
+    /// crouched at a tile held at tc, k how far into the crouch, wt how strongly the hands hold
+    fn hold(&self, a: &mut Act, tc: V3, psi: f64, sc: f64, k: f64, wt: f64) {
+        let cr = cr_f(tc.y) * k;
+        let o = &mut a.o;
+        o.psi = psi;
+        o.crouch = cr;
+        o.lean = k * (0.1 + 1.15 * cr);
+        o.spread = 0.035 * k;
+        o.head_pitch = cl((tc.y - 0.93 + cr) * 0.9, -0.5, 0.4) * k;
+        o.hands = Some(rp_hands(tc, PI, sc, cr, self.hw(), self.hh(), wt, wt));
+    }
+    fn carry(&self, a: &mut Act, psi: f64) {
+        let tc = add(carry_at(psi), v3(0.0, -0.012 * (2.0 * a.o.phi).cos() * a.o.lift, 0.0));
+        a.tile = Some((tc, self.g.cs, psi));
+        a.o.hands = Some(rp_hands(tc, psi, self.g.cs, 0.0, self.hw(), self.hh(), 1.0, 1.0));
+    }
+    /// sets a tile down on the floor at xx (k 0 = carried, 1 = on the floor), turning from psi to face it over `turn`;
+    /// with `pitch` the head looks at it
+    #[allow(clippy::too_many_arguments)]
+    fn put(&self, a: &mut Act, at: V3, psi: f64, kq: f64, pitch: bool) {
+        let cs = self.g.cs;
+        let tc = lerp3(carry_at(psi), at, kq);
+        let sc = cs + (1.0 - cs) * kq;
+        let yaw = ang_l(psi, PI, kq);
+        let cr = cr_f(tc.y) * (kq * 1.6).min(1.0);
+        let o = &mut a.o;
+        o.psi = psi;
+        o.crouch = cr;
+        o.lean = kq * (0.1 + 1.15 * cr);
+        o.spread = 0.035 * kq;
+        if pitch {
+            o.head_pitch = cl((tc.y - 0.93 + cr) * 0.9, -0.5, 0.4) * kq;
+        }
+        a.tile = Some((tc, sc, yaw));
+        a.o.hands = Some(rp_hands(tc, yaw, sc, cr, self.hw(), self.hh(), 1.0, 1.0));
+    }
+    fn floor_put(&self, a: &mut Act, xx: f64, xc: f64, psi0: f64, k: f64) {
+        let psi = ang_l(psi0, self.psi_at(xx, xc), ss((k * 2.5).min(1.0)));
+        self.put(a, self.floor_t(xx, xc), psi, ss((k - 0.25) / 0.75), true);
+    }
 }
 
 /// actBh(): technician B when the tile is handed down and up (no rope)
@@ -509,50 +522,32 @@ fn act_bh(g: &G, t: f64, sz: f64) -> Option<Act> {
         return None;
     }
     let wy = g.eb * 1.36;
-    let (x0, cs, hw, hh) = (g.xb, g.cs, g.tw / 2.0 / sz, g.th / 2.0 / sz);
+    let x0 = g.xb;
+    let mv = Moves { g, sz };
+    let cs = g.cs;
+    // on the bottom row the faulty tile can't go down under its own slot, so B steps aside to put it down (x1) and back
     let x1 = if g.bot { cl((g.xn + g.xd) / 2.0, g.l0 + 0.3 * g.base, g.r0 - 0.3 * g.base) } else { x0 };
     let dw = if x1 > x0 { 1.36 } else if x1 < x0 { -1.36 } else { 0.0 };
-    let floor_t = |xx: f64, xc: f64| v3((xx - xc) / sz, (g.floor - g.fy) / sz, ZW + 0.05);
     let slot_t = v3((g.sx - x0) / sz, (g.floor - g.cy - g.th * 0.06) / sz, ZW + 0.05);
-    let psi_at = |xx: f64, xc: f64| ((xx - xc) / sz).atan2(ZW);
-    let mut o = Act { x: x0, yy: g.floor, psi: wy, ..Default::default() };
-    let hold = |o: &mut Act, tc: V3, psi: f64, sc: f64, k: f64, wt: f64| {
-        let cr = cr_f(tc.y) * k;
-        o.psi = psi;
-        o.hands = Some(rp_hands(tc, PI, sc, cr, hw, hh, wt, wt));
-    };
-    let carry = |o: &mut Act, psi: f64| {
-        let tc = add(carry_at(psi), v3(0.0, -0.012 * (2.0 * o.phi).cos() * o.lift, 0.0));
-        o.tile = Some((tc, cs));
-        o.hands = Some(rp_hands(tc, psi, cs, 0.0, hw, hh, 1.0, 1.0));
-    };
-    let floor_put = |o: &mut Act, xx: f64, xc: f64, psi0: f64, k: f64| {
-        let psi = ang_l(psi0, psi_at(xx, xc), ss((k * 2.5).min(1.0)));
-        let kq = ss((k - 0.25) / 0.75);
-        let tc = lerp3(carry_at(psi), floor_t(xx, xc), kq);
-        let sc = cs + (1.0 - cs) * kq;
-        let yaw = ang_l(psi, PI, kq);
-        let cr = cr_f(tc.y) * (kq * 1.6).min(1.0);
-        o.psi = psi;
-        o.tile = Some((tc, sc));
-        o.hands = Some(rp_hands(tc, yaw, sc, cr, hw, hh, 1.0, 1.0));
-    };
+    let psi_at = |xx: f64, xc: f64| mv.psi_at(xx, xc);
+    let mut a = Act { x: x0, yy: g.floor, o: Po { psi: wy, ..Default::default() }, ..Default::default() };
     if t < r.set {
         let e = 1.0 - (1.0 - seg(t, r.bin, r.set)).powf(1.7);
-        gait(&mut o, g.off_b, x0, e, sz, true);
-        carry(&mut o, wy);
+        gait(&mut a, g.off_b, x0, e, sz, true);
+        a.o.lean = -0.05;
+        mv.carry(&mut a, wy);
     } else if t < r.put {
-        floor_put(&mut o, g.xn, x0, wy, seg(t, r.set, r.put));
+        mv.floor_put(&mut a, g.xn, x0, wy, seg(t, r.set, r.put));
     } else if t < r.take {
         let p = seg(t, r.put, r.take);
-        hold(&mut o, slot_t, ang_l(psi_at(g.xn, x0), psi_at(g.sx, x0), ss(p / 0.5)), 1.04, 1.0, ss((p - 0.3) / 0.7));
+        mv.hold(&mut a, slot_t, ang_l(psi_at(g.xn, x0), psi_at(g.sx, x0), ss(p / 0.5)), 1.04, 1.0, ss((p - 0.3) / 0.7));
     } else if t < r.down {
         if !g.bot {
             let p = ss(seg(t, r.low, r.down));
-            let tc = lerp3(slot_t, floor_t(g.xd, x0), p);
+            let tc = lerp3(slot_t, mv.floor_t(g.xd, x0), p);
             let sc = lerp(1.04, 1.0, p);
-            hold(&mut o, tc, psi_at(g.sx, x0), sc, 1.0, 1.0);
-            o.tile = Some((tc, sc));
+            mv.hold(&mut a, tc, psi_at(g.sx, x0), sc, 1.0, 1.0);
+            a.tile = Some((tc, sc, PI));
         } else {
             let (m1, m2) = (r.low + 0.35, r.down - 0.45);
             if t < m1 {
@@ -561,62 +556,63 @@ fn act_bh(g: &G, t: f64, sz: f64) -> Option<Act> {
                 let tc = lerp3(slot_t, carry_at(psi), p);
                 let sc = lerp(1.04, cs, p);
                 let yaw = ang_l(PI, psi, p);
-                o.psi = psi;
-                o.tile = Some((tc, sc));
-                o.hands = Some(rp_hands(tc, yaw, sc, 0.0, hw, hh, 1.0, 1.0));
+                a.o.psi = psi;
+                a.tile = Some((tc, sc, yaw));
+                a.o.hands = Some(rp_hands(tc, yaw, sc, 0.0, mv.hw(), mv.hh(), 1.0, 1.0));
             } else if t < m2 {
-                gait(&mut o, x0, x1, seg(t, m1, m2), sz, true);
-                o.psi = dw;
-                carry(&mut o, dw);
+                gait(&mut a, x0, x1, seg(t, m1, m2), sz, true);
+                a.o.psi = dw;
+                mv.carry(&mut a, dw);
             } else {
-                o.x = x1;
-                floor_put(&mut o, g.xd, x1, dw, seg(t, m2, r.down));
+                a.x = x1;
+                mv.floor_put(&mut a, g.xd, x1, dw, seg(t, m2, r.down));
             }
         }
     } else if t < r.back {
         if g.bot {
-            gait(&mut o, x1, x0, seg(t, r.down, r.back), sz, true);
-            o.psi = -dw;
+            gait(&mut a, x1, x0, seg(t, r.down, r.back), sz, true);
+            a.o.psi = -dw;
         } else {
             let p = seg(t, r.down, r.back);
-            o.psi = ang_l(psi_at(g.xd, x0), psi_at(g.xn, x0), ss(p));
+            a.o.psi = ang_l(psi_at(g.xd, x0), psi_at(g.xn, x0), ss(p));
         }
     } else if t < r.lift {
         let p = seg(t, r.back, r.lift);
-        hold(&mut o, floor_t(g.xn, x0), psi_at(g.xn, x0), 1.0, ss(p / 0.6), ss((p - 0.4) / 0.6));
+        mv.hold(&mut a, mv.floor_t(g.xn, x0), psi_at(g.xn, x0), 1.0, ss(p / 0.6), ss((p - 0.4) / 0.6));
     } else if t < r.pull {
         let p = ss(seg(t, r.lift, r.up));
-        let tc = lerp3(floor_t(g.xn, x0), slot_t, p);
+        let tc = lerp3(mv.floor_t(g.xn, x0), slot_t, p);
         let sc = lerp(1.0, 1.04, p);
-        hold(&mut o, tc, ang_l(psi_at(g.xn, x0), psi_at(g.sx, x0), p), sc, 1.0, 1.0);
-        o.tile = Some((tc, sc));
+        mv.hold(&mut a, tc, ang_l(psi_at(g.xn, x0), psi_at(g.sx, x0), p), sc, 1.0, 1.0);
+        a.tile = Some((tc, sc, PI));
     } else if t < r.pick {
         let p = seg(t, r.pull, r.lock);
         if p < 1.0 {
-            hold(&mut o, slot_t, psi_at(g.sx, x0), 1.04, 1.0 - ss(p), 1.0 - ss(p / 0.5));
+            mv.hold(&mut a, slot_t, psi_at(g.sx, x0), 1.04, 1.0 - ss(p), 1.0 - ss(p / 0.5));
         } else {
-            o.psi = psi_at(g.sx, x0);
+            a.o.psi = psi_at(g.sx, x0);
+            a.o.head_pitch = 0.2;
         }
     } else {
         let wk = if g.bot { 0.45 } else { 0.0 };
         let m = r.pick + wk;
         if t < m {
-            gait(&mut o, x0, x1, seg(t, r.pick, m), sz, true);
-            o.psi = dw;
+            gait(&mut a, x0, x1, seg(t, r.pick, m), sz, true);
+            a.o.psi = dw;
         } else if t < r.bout + wk {
-            o.x = x1;
-            floor_put(&mut o, g.xd, x1, -wy, 1.0 - seg(t, m, r.bout + wk));
+            a.x = x1;
+            mv.floor_put(&mut a, g.xd, x1, -wy, 1.0 - seg(t, m, r.bout + wk));
         } else {
             let p = seg(t, r.bout + wk, r.end - 0.5);
-            gait(&mut o, x1, g.off_b, p.powf(1.5), sz, false);
-            o.psi = -wy;
-            carry(&mut o, -wy);
+            gait(&mut a, x1, g.off_b, p.powf(1.5), sz, false);
+            a.o.psi = -wy;
+            mv.carry(&mut a, -wy);
             if p >= 1.0 {
                 return None;
             }
         }
     }
-    Some(o)
+    Some(a)
 }
 
 /// actB(): technician B with the rope: brings the new tile, moves the hook over and takes the broken tile away
@@ -629,54 +625,51 @@ fn act_b(g: &G, t: f64, sz: f64) -> Option<Act> {
         return None;
     }
     let wy = g.eb * 1.36;
-    let (x0, cs, hw, hh) = (g.xb, g.cs, g.tw / 2.0 / sz, g.th / 2.0 / sz);
-    let floor_t = |xx: f64| v3((xx - x0) / sz, (g.floor - g.fy) / sz, ZW + 0.05);
-    let psi_at = |xx: f64| ((xx - x0) / sz).atan2(ZW);
-    let mut o = Act { x: x0, yy: g.floor, psi: wy, ..Default::default() };
-    let put = |o: &mut Act, psi: f64, kq: f64, at: f64| {
-        let tc = lerp3(carry_at(psi), floor_t(at), kq);
-        let sc = cs + (1.0 - cs) * kq;
-        let yaw = ang_l(psi, PI, kq);
-        let cr = cr_f(tc.y) * (kq * 1.6).min(1.0);
-        o.psi = psi;
-        o.tile = Some((tc, sc));
-        o.hands = Some(rp_hands(tc, yaw, sc, cr, hw, hh, 1.0, 1.0));
-    };
+    let x0 = g.xb;
+    let mv = Moves { g, sz };
+    let floor_t = |xx: f64| mv.floor_t(xx, x0);
+    let psi_at = |xx: f64| mv.psi_at(xx, x0);
+    let mut a = Act { x: x0, yy: g.floor, o: Po { psi: wy, ..Default::default() }, ..Default::default() };
     if t < r.set {
         let e = 1.0 - (1.0 - seg(t, r.bin, r.set)).powf(1.7);
-        gait(&mut o, g.off_b, x0, e, sz, true);
-        let tc = add(carry_at(wy), v3(0.0, -0.012 * (2.0 * o.phi).cos() * o.lift, 0.0));
-        o.tile = Some((tc, cs));
-        o.hands = Some(rp_hands(tc, wy, cs, 0.0, hw, hh, 1.0, 1.0));
+        gait(&mut a, g.off_b, x0, e, sz, true);
+        a.o.lean = -0.05;
+        mv.carry(&mut a, wy);
     } else if t < r.hook {
         let p = seg(t, r.set, r.hook);
         let psi = ang_l(wy, psi_at(g.xn), ss(p / 0.4));
-        put(&mut o, psi, ss((p - 0.25) / 0.75), g.xn);
+        mv.put(&mut a, floor_t(g.xn), psi, ss((p - 0.25) / 0.75), true);
     } else if t < r.pick {
         // moves the rope's hook from the broken tile to the new one
         let p = seg(t, r.hook, r.pick);
+        let hh = mv.hh();
         let top = |v: V3| add(v, v3(0.0, hh, 0.04));
         let k = ss((p - 0.3) / 0.4);
-        let mut h = lerp3(top(floor_t(g.sx)), top(floor_t(g.xn)), k);
+        let fa = floor_t(g.sx);
+        let mut h = lerp3(top(fa), top(floor_t(g.xn)), k);
         h.y += (PI * k).sin() * 0.08;
+        let cr = cr_f(fa.y) * 0.9;
+        let o = &mut a.o;
         o.psi = ang_l(psi_at(g.xn), psi_at((g.sx + g.xn) / 2.0), ss(p / 0.3));
+        o.crouch = cr;
+        o.lean = 0.1 + 1.15 * cr;
+        o.spread = 0.035;
+        o.head_pitch = -0.3;
         o.hands = Some([(h, 1.0), (add(h, v3(0.03, 0.02, 0.0)), 1.0)]);
     } else if t < r.bout {
         let p = seg(t, r.pick, r.bout);
         let psi = ang_l(psi_at(g.sx), -wy, ss((p - 0.5) / 0.5));
-        put(&mut o, psi, 1.0 - ss(p / 0.75), g.sx);
+        mv.put(&mut a, floor_t(g.sx), psi, 1.0 - ss(p / 0.75), false);
     } else {
         let p = seg(t, r.bout, r.end - 0.5);
-        gait(&mut o, x0, g.off_b, p.powf(1.5), sz, false);
-        o.psi = -wy;
-        let tc = add(carry_at(-wy), v3(0.0, -0.012 * (2.0 * o.phi).cos() * o.lift, 0.0));
-        o.tile = Some((tc, cs));
-        o.hands = Some(rp_hands(tc, -wy, cs, 0.0, hw, hh, 1.0, 1.0));
+        gait(&mut a, x0, g.off_b, p.powf(1.5), sz, false);
+        a.o.psi = -wy;
+        mv.carry(&mut a, -wy);
         if p >= 1.0 {
             return None;
         }
     }
-    Some(o)
+    Some(a)
 }
 
 /// repScene() and repDraw() for the Classic style: the two technicians of wall i's repair, the loose tiles, the rope
@@ -697,28 +690,41 @@ pub fn draw(pm: &mut Pixmap, ox: f64, oy: f64, s: &Map<String, Value>, c: &Canva
             &crew[j.rem_euclid(crew.len() as i64) as usize]
         }
     };
-    let sz = g.base;
-    let fa = act_a(&g, rt, sz);
-    let fb = act_b(&g, rt, sz);
-    // loose tiles (x, y, scale) and the rope's hook
-    let mut tiles: Vec<(f64, f64, f64)> = vec![];
+    let st = s.get("tstyle").and_then(|v| v.as_str()).unwrap_or("Classic");
+    let cx3 = crate::cx::style_on(st);
+    let det = s.get("pxDetail").and_then(|v| v.as_f64()).unwrap_or(56.0);
+    let ncrew = crew.len() as i64;
+    let ixo = |j: i64| if ncrew > 0 { j.rem_euclid(ncrew) } else { 0 };
+    // each technician's height (Backlit and Pixel bodies differ) and pose
+    let mk = |j: i64, f: fn(&G, f64, f64) -> Option<Act>| -> Option<(Act, f64)> {
+        let bd = crate::cx::bd_of(ixo(j));
+        let sz = g.base * if cx3 { bd.h } else { 1.0 };
+        let mut a = f(&g, rt, sz)?;
+        a.o.bd = bd;
+        Some((a, sz))
+    };
+    let fa = mk(a, act_a);
+    let fb = mk(a + 1, act_b);
+    let sw = |a: f64| (rt * 3.2).sin() * 0.18 * (PI * cl(a, 0.0, 1.0)).sin();
+    // loose tiles (x, y, scale, facing) and the rope's hook
+    let mut tiles: Vec<(f64, f64, f64, f64)> = vec![];
     let mut hook: Option<(f64, f64)> = None;
     let bhook;
     if g.hand {
         let r = &HT;
         if rt >= r.pop && rt < r.take {
             let p = ss(seg(rt, r.pop, r.out));
-            tiles.push((g.sx, g.cy + g.th * 0.06 * p, 1.0 + 0.04 * p));
+            tiles.push((g.sx, g.cy + g.th * 0.06 * p, 1.0 + 0.04 * p, PI));
         }
         if rt >= r.down && rt < r.pick + if g.bot { 0.45 } else { 0.0 } {
-            tiles.push((g.xd, g.fy, 1.0));
+            tiles.push((g.xd, g.fy, 1.0, PI));
         }
         if rt >= r.put && rt < r.lift {
-            tiles.push((g.xn, g.fy, 1.0));
+            tiles.push((g.xn, g.fy, 1.0, PI));
         }
         if rt >= r.pull && rt < r.b3 {
             let p = ss(seg(rt, r.pull, r.lock));
-            tiles.push((g.sx, g.cy + g.th * 0.06 * (1.0 - p), 1.0 + 0.04 * (1.0 - p)));
+            tiles.push((g.sx, g.cy + g.th * 0.06 * (1.0 - p), 1.0 + 0.04 * (1.0 - p), PI));
         }
         bhook = false;
     } else {
@@ -727,7 +733,7 @@ pub fn draw(pm: &mut Pixmap, ox: f64, oy: f64, s: &Map<String, Value>, c: &Canva
             let (p, qq) = (seg(rt, r.pop, r.low), seg(rt, r.low, r.set));
             let e = ss(qq);
             let y = lerp(g.cy + g.th * 0.06 * ss(p), g.fy, e);
-            tiles.push((g.sx, y, 1.0 + 0.04 * ss(p) * (1.0 - e)));
+            tiles.push((g.sx, y, 1.0 + 0.04 * ss(p) * (1.0 - e), PI + sw(qq)));
             if rt < r.swap {
                 hook = Some((g.sx, y - g.th / 2.0));
             }
@@ -738,50 +744,52 @@ pub fn draw(pm: &mut Pixmap, ox: f64, oy: f64, s: &Map<String, Value>, c: &Canva
             let p = seg(rt, r.pull, r.lock);
             let x = lerp(g.xn, g.sx, ss(qq / 0.35));
             let y = if rt < r.pull { lerp(g.fy, g.cy + g.th * 0.06, e) } else { lerp(g.cy + g.th * 0.06, g.cy, ss(p)) };
-            tiles.push((x, y, if rt < r.pull { 1.0 + 0.04 * e } else { 1.0 + 0.04 * (1.0 - ss(p)) }));
+            tiles.push((x, y, if rt < r.pull { 1.0 + 0.04 * e } else { 1.0 + 0.04 * (1.0 - ss(p)) }, PI + sw(qq)));
             if rt >= r.swap && rt < r.pull {
                 hook = Some((x, y - g.th / 2.0));
             }
         }
-        if fb.as_ref().is_some_and(|b| b.hands.is_some()) && rt >= r.hook && rt < r.pick {
+        if fb.as_ref().is_some_and(|b| b.0.o.hands.is_some()) && rt >= r.hook && rt < r.pick {
             hook = None;
         }
         bhook = rt >= r.hook && rt < r.pick;
     }
-    let pp = |a: &Act, v: V3| (a.x + v.x * sz, a.yy - v.y * sz);
+    let pp = |a: &Act, sz: f64, v: V3| (a.x + v.x * sz, a.yy - v.y * sz);
     let mut cx = C2::new(pm);
     cx.translate(-ox, -oy);
     cx.save();
     cx.begin();
     cx.rect(g.l0, g.t0, g.r0 - g.l0, g.b0 - g.t0);
     cx.clip();
-    let fig = |cx: &mut C2, a: &Act, j: i64| {
-        let hands = a
-            .hands
-            .filter(|h| h.iter().any(|q| q.1 > 0.4))
-            .map(|h| [pp(a, h[0].0), pp(a, h[1].0)]);
-        if let Some((tc, s)) = a.tile {
-            let (x, y) = pp(a, tc);
+    let tile2 = |cx: &mut C2, x: f64, y: f64, yaw: f64, s: f64| {
+        if cx3 {
+            crate::cx::draw_tile2(cx, x, y, g.tw * s, g.th * s, yaw, st == "Backlit");
+        } else {
             crew::cab(cx, x, y, g.tw, g.th, s);
         }
-        let pose = Pose {
-            th: a.psi.cos().atan2(a.psi.sin()),
-            mv: a.mv,
-            g: a.x / (sz * 0.2),
-            u: 0.0,
-            carry: false,
-            lock: false,
-            shake: 0.0,
-            hands,
-            m: mem(j),
-        };
+    };
+    // one technician; in the Backlit and Pixel styles returns where the hands are
+    let fig = |cx: &mut C2, a: &Act, sz: f64, j: i64| -> Option<[(f64, f64); 2]> {
+        if cx3 {
+            let tl = a.tile.map(|(c, s, yaw)| crate::cx::Tl { c, yaw, s, tw: g.tw, th: g.th });
+            let jj = crate::cx::draw_actor(cx, st, det, &a.o, a.x, a.yy, sz, mem(j), &lk, tl);
+            return Some([pp(a, sz, jj.hd[0]), pp(a, sz, jj.hd[1])]);
+        }
+        let hands = a.o.hands.filter(|h| h.iter().any(|q| q.1 > 0.4)).map(|h| [pp(a, sz, h[0].0), pp(a, sz, h[1].0)]);
+        if let Some((tc, s, yaw)) = a.tile {
+            let (x, y) = pp(a, sz, tc);
+            tile2(cx, x, y, yaw, s);
+        }
+        let ps = a.o.psi;
+        let pose = Pose { th: ps.cos().atan2(ps.sin()), mv: a.mv, g: a.x / (sz * 0.2), u: 0.0, carry: false, lock: false, shake: 0.0, hands, m: mem(j) };
         crew::worker(cx, a.x, a.yy, sz, &pose, &lk, t);
+        None
     };
     // A behind the wall, seen through the empty slot, in the shadow of the wall
     let mut rope_top = None;
     let p = &pc.list[g.rc];
     let (hx, hy) = (g.l0 + p.x as f64, g.t0 + p.y as f64);
-    if let Some(fa) = &fa {
+    if let Some((fa, sa)) = &fa {
         cx.save();
         cx.begin();
         cx.rect(hx, hy, g.tw, g.th);
@@ -791,27 +799,29 @@ pub fn draw(pm: &mut Pixmap, ox: f64, oy: f64, s: &Map<String, Value>, c: &Canva
         cx.fill_hex("#1d232b");
         cx.fill_rect(hx, hy + g.th * 0.08, g.tw, g.th * 0.05);
         cx.fill_rect(hx, hy + g.th * 0.87, g.tw, g.th * 0.05);
-        fig(&mut cx, fa, a);
+        let hd = fig(&mut cx, fa, *sa, a);
         cx.fill_style(col("rgba(0,0,0,.28)"));
         cx.fill_rect(hx, hy, g.tw, g.th);
         cx.restore();
         if fa.rope {
-            if let Some(h) = fa.hands {
-                let (a0, a1) = (pp(fa, h[0].0), pp(fa, h[1].0));
-                rope_top = Some(((a0.0 + a1.0) / 2.0, (a0.1 + a1.1) / 2.0));
+            if let Some(h) = hd.or_else(|| fa.o.hands.map(|h| [pp(fa, *sa, h[0].0), pp(fa, *sa, h[1].0)])) {
+                rope_top = Some(((h[0].0 + h[1].0) / 2.0, (h[0].1 + h[1].1) / 2.0));
             }
         }
     }
-    for (x, y, s) in &tiles {
-        crew::cab(&mut cx, *x, *y, g.tw, g.th, *s);
+    for (x, y, s, yaw) in &tiles {
+        tile2(&mut cx, *x, *y, *yaw, *s);
     }
-    if let Some(fb) = &fb {
-        fig(&mut cx, fb, a + 1);
+    let mut hb = None;
+    if let Some((fb, sb)) = &fb {
+        hb = fig(&mut cx, fb, *sb, a + 1);
     }
     let mut end = hook;
     if bhook {
-        if let Some(h) = fb.as_ref().and_then(|b| b.hands.map(|h| pp(b, h[0].0))) {
-            end = Some(h);
+        if let Some((b, sb)) = &fb {
+            if b.o.hands.is_some() {
+                end = Some(hb.map(|h| h[0]).unwrap_or_else(|| pp(b, *sb, b.o.hands.unwrap()[0].0)));
+            }
         }
     }
     if let (Some(rt0), Some(e)) = (rope_top, end) {

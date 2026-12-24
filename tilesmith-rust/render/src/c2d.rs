@@ -274,6 +274,16 @@ impl<'a> C2<'a> {
             max_w.map(|m| m * sx),
         );
     }
+    /// drawImage(im, x, y, w, h) with globalAlpha a, smoothed or not (imageSmoothingEnabled)
+    #[allow(clippy::too_many_arguments)]
+    pub fn image_alpha(&mut self, im: &Pixmap, x: f64, y: f64, w: f64, h: f64, a: f64, smooth: bool) {
+        if im.width() == 0 || im.height() == 0 || a <= 0.0 {
+            return;
+        }
+        let t = self.st.t.pre_translate(x as f32, y as f32).pre_scale((w / im.width() as f64) as f32, (h / im.height() as f64) as f32);
+        let q = if smooth { tiny_skia::FilterQuality::Bilinear } else { tiny_skia::FilterQuality::Nearest };
+        self.pm.draw_pixmap(0, 0, im.as_ref(), &tiny_skia::PixmapPaint { opacity: a.min(1.0) as f32, quality: q, ..Default::default() }, t, self.st.clip.as_deref());
+    }
     /// drawImage(im, x, y, w, h) in current units (no rotation)
     pub fn image(&mut self, im: &Pixmap, x: f64, y: f64, w: f64, h: f64) {
         if im.width() == 0 || im.height() == 0 {

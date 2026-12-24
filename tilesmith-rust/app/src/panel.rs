@@ -1643,8 +1643,21 @@ fn gl_rows(p: &Project, ui: &Ui) -> Vec<N> {
 fn tech_rows(p: &Project) -> Vec<N> {
     let st = p.get_s("tstyle");
     let mut v = vec![N::Row(vec![wide(sel(p, "tstyle", "Character style", &["Classic", "Hand-drawn", "Backlit", "Pixel"]))])];
-    if st != "Classic" && !st.is_empty() {
-        v.push(N::Note(format!("{st} is not part of the Rust version yet: the crew are drawn in the Classic style for now."), 1));
+    // crewNote(): what the chosen style is and whether it is ready
+    match st.as_str() {
+        "Hand-drawn" => v.push(N::Note("Hand-drawn is not part of the Rust version yet: the crew are drawn in the Classic style for now.".into(), 1)),
+        "Backlit" => v.push(note("A dark figure against the lit wall, with the reflective tape catching the light.")),
+        "Pixel" => {
+            v.push(note("Pixel-art workers with an ink outline, making the same moves as the other styles."));
+            v.push(N::Row(vec![wide(sel(p, "pxShade", "Pixel shading", &["Flat", "Sculpted", "Splat-painted"]))]));
+            let sh = p.get_s("pxShade");
+            if sh != "Flat" && !sh.is_empty() {
+                v.push(N::Note(format!("{sh} is not part of the Rust version yet: the flat Pixel figure is shown for now."), 1));
+            }
+            v.push(N::Row(vec![rng(p, "pxDetail", "Pixel detail", 32.0, 240.0, 8.0, format!("{} px", js(p.get_f("pxDetail"))))]));
+            v.push(note("Pixel detail is how many art pixels tall a tech is drawn (never more than their size on screen). Raise it for very large screens. Sculpted shades each tech as a 3D figure lit from the top left. Splat-painted adds small hand-painted dabs on top."));
+        }
+        _ => {}
     }
     let hats: Vec<(String, String)> = [("#ffcc00", "Yellow"), ("#ffffff", "White"), ("#2563ff", "Blue"), ("#ff7a00", "Orange")]
         .iter()

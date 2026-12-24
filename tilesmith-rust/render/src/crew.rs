@@ -490,7 +490,7 @@ pub struct Wall<'a> {
 }
 
 /// techBox(): technician size, and the scale of the carried tile
-fn tech_box(w: &Wall) -> (f64, f64) {
+pub(crate) fn tech_box(w: &Wall) -> (f64, f64) {
     let sz = 6f64.max((w.th * 2.4).min(w.ch * 0.42).min(w.wh / 1.05).min(w.ww / 0.85));
     (sz, 1f64.min(sz / (w.th * 2.4)).min(0.45 * sz / w.tw))
 }

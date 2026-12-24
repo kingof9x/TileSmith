@@ -30,6 +30,7 @@ pub mod dvd;
 pub mod glitch;
 pub mod repair;
 pub mod wfx;
+pub(crate) mod cx;
 
 /// an RGBA picture of the whole canvas `cc` of the project, as render() draws it in today's app (a still frame of a
 /// finished build): background, then per wall its pattern, tile borders and labels, data and power paths
@@ -580,7 +581,15 @@ pub(crate) fn build_sprites(
             ch: c.ch as f64,
             cx: num(m, "ox"),
         };
-        crew::draw_tech(pm, ox, oy, &wall, ws, &crew::Look::of(s), &crew::crew(), t);
+        let st = s.get("tstyle").and_then(|v| v.as_str()).unwrap_or("Classic");
+        if cx::style_on(st) {
+            if ws.ph != build::Ph::Hoist && ws.ph != build::Ph::Wait && ws.ph != build::Ph::Done && ws.n > 0 {
+                let det = s.get("pxDetail").and_then(|v| v.as_f64()).unwrap_or(56.0);
+                cx::draw_build(pm, ox, oy, &wall, ws, &crew::Look::of(s), &crew::crew(), st, det, crew::tech_box(&wall).0);
+            }
+        } else {
+            crew::draw_tech(pm, ox, oy, &wall, ws, &crew::Look::of(s), &crew::crew(), t);
+        }
     }
     if let Some((k, a)) = ws.spark {
         if let Some(p) = wp.pc.seq.get(k).map(|&j| &wp.pc.list[j]) {
