@@ -148,19 +148,34 @@ pub fn downloads() -> std::path::PathBuf {
 /// description. Returns the message for the status line.
 pub fn send(b: &Bug, desc: &str) -> String {
     let Some(p) = b.picture() else { return "There is no screenshot to save.".into() };
-    let ms = crate::info::now_ms() as u64;
-    let name = format!("tilesmith-bugreport-{ms}.png");
-    let f = downloads().join(&name);
-    let saved = p.encode_png().map_err(|e| e.to_string()).and_then(|png| std::fs::write(&f, png).map_err(|e| e.to_string()));
-    let desc = desc.trim();
-    let body = format!(
-        "{}\n\n— A marked-up screenshot was saved as {}. Please attach it to this email before sending. —",
-        if desc.is_empty() { "(no description entered)" } else { desc },
-        f.display()
-    );
-    crate::info::open_mail(&format!("TileSmith bug report / feedback (v{})", crate::info::VERSION), &body);
-    match saved {
-        Ok(()) => format!("Screenshot saved as {}. Attach it to the email before sending.", f.display()),
-        Err(e) => format!("Could not save the screenshot ({e}). The email opened without it."),
+    // phones: the marked-up screenshot goes to the share sheet with the description, so it can be emailed straight away
+    #[cfg(target_os = "android")]
+    {
+        let name = format!("tilesmith-bugreport-{}.png", crate::info::now_ms() as u64);
+        let desc = if desc.trim().is_empty() { "(no description entered)" } else { desc.trim() };
+        let subject = format!("TileSmith bug report / feedback (v{})", crate::info::VERSION);
+        match p.encode_png() {
+            Ok(png) => crate::android::publish_mail(&name, "image/png", &png, true, Some((crate::info::EMAIL, &subject, desc)))
+                .unwrap_or_else(|e| format!("Could not save the screenshot ({e}).")),
+            Err(e) => format!("Could not save the screenshot ({e})."),
+        }
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let ms = crate::info::now_ms() as u64;
+        let name = format!("tilesmith-bugreport-{ms}.png");
+        let f = downloads().join(&name);
+        let saved = p.encode_png().map_err(|e| e.to_string()).and_then(|png| std::fs::write(&f, png).map_err(|e| e.to_string()));
+        let desc = desc.trim();
+        let body = format!(
+            "{}\n\n— A marked-up screenshot was saved as {}. Please attach it to this email before sending. —",
+            if desc.is_empty() { "(no description entered)" } else { desc },
+            f.display()
+        );
+        crate::info::open_mail(&format!("TileSmith bug report / feedback (v{})", crate::info::VERSION), &body);
+        match saved {
+            Ok(()) => format!("Screenshot saved as {}. Attach it to the email before sending.", f.display()),
+            Err(e) => format!("Could not save the screenshot ({e}). The email opened without it."),
+        }
     }
 }

@@ -12,6 +12,8 @@ use tilesmith_core::view::{Guides, TileDrag};
 use tilesmith_core::{tables, Project};
 
 mod accent;
+#[cfg(target_os = "android")]
+mod android;
 #[cfg(windows)]
 mod crash;
 mod files;
@@ -1288,7 +1290,7 @@ fn do_act(a: &mut App, act: &str, v: &str) -> Option<String> {
         }
         "drm" => p.dist_rm(i),
         "binder" => {
-            return files::export_binder(p).map(|r| r.unwrap_or_else(|e| e));
+            return files::fin(files::export_binder(p)).map(|r| r.unwrap_or_else(|e| e));
         }
         "cidPdf" => {
             if !tilesmith_render::binder::cid_any(p) {
@@ -1296,7 +1298,7 @@ fn do_act(a: &mut App, act: &str, v: &str) -> Option<String> {
                     "Wire the data first: the tiles get their IDs from the data wiring.".into(),
                 );
             }
-            return files::export_cid(p).map(|r| r.unwrap_or_else(|e| e));
+            return files::fin(files::export_cid(p)).map(|r| r.unwrap_or_else(|e| e));
         }
         "rcadd" => return rc_add(a),
         "tfpick" => pick_model(a, v),
@@ -1348,10 +1350,10 @@ fn do_act(a: &mut App, act: &str, v: &str) -> Option<String> {
         }
         "pcfg" => {
             tilesmith_core::rc::sync(p, &a.ui.rc);
-            return files::export_config(p).map(|r| r.unwrap_or_else(|e| e));
+            return files::fin(files::export_config(p)).map(|r| r.unwrap_or_else(|e| e));
         }
         "lbl" => {
-            return files::export_labels(p).map(|r| r.unwrap_or_else(|e| e));
+            return files::fin(files::export_labels(p)).map(|r| r.unwrap_or_else(|e| e));
         }
         "bal" => {
             tilesmith_core::ds::ds_sync(p);
@@ -2014,6 +2016,11 @@ pub fn run() -> Result<(), slint::PlatformError> {
     s.set_sh_name(panel::sh_name().into());
     #[cfg(target_os = "android")]
     s.set_phone(true);
+    // for screenshots only: MOCK_PHONE=WxH shows the phone layout in a window that size
+    if let Some((w, h)) = std::env::var("MOCK_PHONE").ok().and_then(|v| v.split_once('x').and_then(|(a, b)| Some((a.parse::<f32>().ok()?, b.parse::<f32>().ok()?)))) {
+        s.set_phone(true);
+        ui.window().set_size(slint::LogicalSize::new(w, h));
+    }
     // the graphics cards Spout can share on, read in the background (loading SpoutDX takes a moment)
     #[cfg(windows)]
     let gpu_t = slint::Timer::default();
@@ -2146,6 +2153,15 @@ pub fn run() -> Result<(), slint::PlatformError> {
     let (ab, r, wk) = (a.clone(), refresh.clone(), ui.as_weak());
     let tk = tick.clone();
     pg.on_act(move |k, v| {
+        // a phone's file picker answers later: the same action then runs again with the picked file
+        {
+            let (w, k2, v2) = (wk.clone(), k.clone(), v.clone());
+            files::again(move || {
+                if let Some(u) = w.upgrade() {
+                    u.global::<P>().invoke_act(k2.clone(), v2.clone());
+                }
+            });
+        }
         #[cfg(not(target_os = "android"))]
         if k == "rec" {
             let ui = wk.unwrap();
@@ -2258,6 +2274,12 @@ pub fn run() -> Result<(), slint::PlatformError> {
     let (wk, ab, r) = (ui.as_weak(), a.clone(), refresh.clone());
     s.on_open_project(move || {
         let ui = wk.unwrap();
+        let w = wk.clone();
+        files::again(move || {
+            if let Some(u) = w.upgrade() {
+                u.global::<S>().invoke_open_project();
+            }
+        });
         match files::open() {
             Some(Ok((p, name))) => {
                 ab.borrow_mut().p = p;
@@ -2285,7 +2307,7 @@ pub fn run() -> Result<(), slint::PlatformError> {
             let ut = a.ui.ut.clone();
             tilesmith_core::ut::sync(&mut a.p, &ut);
         }
-        if let Some(r) = files::save(&ab.borrow().p) {
+        if let Some(r) = files::fin(files::save(&ab.borrow().p)) {
             ui.global::<S>().set_status(r.unwrap_or_else(|e| e).into());
         }
     });
@@ -2297,7 +2319,7 @@ pub fn run() -> Result<(), slint::PlatformError> {
             .p
             .s
             .insert("resSl".into(), v.as_str().into());
-        if let Some(r) = files::export_resolume(&ab.borrow().p, per_tile) {
+        if let Some(r) = files::fin(files::export_resolume(&ab.borrow().p, per_tile)) {
             ui.global::<S>().set_status(r.unwrap_or_else(|e| e).into());
         }
     });
@@ -2359,21 +2381,21 @@ pub fn run() -> Result<(), slint::PlatformError> {
     let (wk, ab) = (ui.as_weak(), a.clone());
     s.on_lyr_save(move || {
         let ui = wk.unwrap();
-        if let Some(r) = files::export_layers(&ab.borrow().p) {
+        if let Some(r) = files::fin(files::export_layers(&ab.borrow().p)) {
             ui.global::<S>().set_status(r.unwrap_or_else(|e| e).into());
         }
     });
     let (wk, ab) = (ui.as_weak(), a.clone());
     s.on_export_pdf(move || {
         let ui = wk.unwrap();
-        if let Some(r) = files::export_pdf(&ab.borrow().p) {
+        if let Some(r) = files::fin(files::export_pdf(&ab.borrow().p)) {
             ui.global::<S>().set_status(r.unwrap_or_else(|e| e).into());
         }
     });
     let (wk, ab) = (ui.as_weak(), a.clone());
     s.on_export_png(move || {
         let ui = wk.unwrap();
-        if let Some(r) = files::export_png(&ab.borrow().p) {
+        if let Some(r) = files::fin(files::export_png(&ab.borrow().p)) {
             ui.global::<S>().set_status(r.unwrap_or_else(|e| e).into());
         }
     });
@@ -2733,6 +2755,7 @@ pub fn run() -> Result<(), slint::PlatformError> {
 #[cfg(target_os = "android")]
 #[unsafe(no_mangle)]
 fn android_main(app: slint::android::AndroidApp) {
+    android::init(&app);
     slint::android::init(app).unwrap();
     run().unwrap();
 }

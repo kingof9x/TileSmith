@@ -4827,7 +4827,9 @@ dependencies = [
 name = "tilesmith"
 version = "4.0.0-dev"
 dependencies = [
+ "android-build",
  "chrono",
+ "jni 0.21.1",
  "libloading",
  "rfd",
  "serde_json",

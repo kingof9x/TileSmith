@@ -112,7 +112,7 @@ pub fn open_url(u: &str) {
     #[cfg(all(unix, not(target_os = "macos"), not(target_os = "android")))]
     let _ = std::process::Command::new("xdg-open").arg(u).spawn();
     #[cfg(target_os = "android")]
-    let _ = u;
+    let _ = crate::android::open_url(u);
 }
 
 /// opens a file with the program the system uses for it (a licence text)

@@ -187,7 +187,7 @@ component Btn inherits Rectangle {
     in property <bool> on: false;
     in property <bool> enabled: true;
     callback clicked;
-    height: max(31px, lbl.preferred-height + 14px);
+    height: max(S.phone ? 34px : 31px, lbl.preferred-height + 14px);
     min-width: lbl.preferred-width + 18px;
     border-radius: 4px;
     border-width: on ? 1.5px : 1px;
@@ -429,6 +429,8 @@ export global V {
     // viewport size (set by the viewport)
     in-out property <length> vw;
     in-out property <length> vh;
+    // the window is under 900 px wide (the phone layout)
+    in-out property <bool> narrow;
     // overlay paths in canvas pixels: selected wall outline, other walls, removed-tile marks, snap guides
     in property <string> ol-sel: "M 0 0";
     in property <string> ol-other: "M 0 0";
@@ -620,8 +622,8 @@ component Toolbar inherits FlexboxLayout {
     Btn { text: L.t("ⓘ Info"); clicked => { I.show(true); } }
     Btn { text: L.t("📖 Manual"); clicked => { I.manual(); } }
     Btn { text: L.t("Report a bug / feedback"); clicked => { I.bug(); } }
-    Btn { text: L.t(S.hide-eng ? "Show Engineering Data" : "Hide Engineering Data"); clicked => { P.act("engtog", ""); } }
-    HorizontalLayout {
+    if !V.narrow: Btn { text: L.t(S.hide-eng ? "Show Engineering Data" : "Hide Engineering Data"); clicked => { P.act("engtog", ""); } }
+    if V.vw > 640px: HorizontalLayout {
         spacing: 8px;
         Text { text: L.t("Zoom"); color: C.mu; font-size: 11px; vertical-alignment: center; }
         ZoomSlider { width: 130px; }
@@ -798,7 +800,9 @@ component Tray inherits Rectangle {
                     fl := Text { text: L.t(T.flag); font-size: 11px; color: T.flag-kind == 0 ? #22c55e : T.flag-kind == 1 ? #ef4444 : C.mu; }
                 }
             }
-            Text { text: L.t(T.hint); color: C.mu; font-size: 12px; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+            // the drag hint is left out on phones, like today's app
+            if !V.narrow: Text { text: L.t(T.hint); color: C.mu; font-size: 12px; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+            if V.narrow: Rectangle { horizontal-stretch: 1; }
             Btn { text: L.t("Balance"); clicked => { T.act("balall", ""); } }
             Btn { text: L.t(T.open ? "Hide" : "Show"); clicked => { T.act("tray", ""); } }
         }
@@ -940,6 +944,31 @@ component Wall inherits Rectangle {
             accept
         }
     }
+    // two fingers: pinch zooms round the middle of the fingers and moving them pans (touch screens and trackpads)
+    ScaleRotateGestureHandler {
+        property <float> last: 1;
+        property <length> lcx;
+        property <length> lcy;
+        started => { last = 1; lcx = self.center.x; lcy = self.center.y; }
+        updated => {
+            V.x += self.center.x - lcx;
+            V.y += self.center.y - lcy;
+            if self.scale > 0 && last > 0 { V.zoom-at(self.scale / last, self.center.x, self.center.y); }
+            last = self.scale; lcx = self.center.x; lcy = self.center.y;
+        }
+    }
+    // a narrow viewport has the zoom slider along its bottom edge, like today's app
+    if root.width <= 640px: Rectangle {
+        x: 8px; y: root.height - self.height - 8px;
+        width: root.width - 16px; height: 36px;
+        background: C.pn; border-width: 1px; border-color: C.ln; border-radius: 8px;
+        HorizontalLayout {
+            padding-left: 10px; padding-right: 10px; spacing: 8px;
+            Text { text: L.t("Zoom"); color: C.mu; font-size: 11px; vertical-alignment: center; }
+            ZoomSlider { horizontal-stretch: 1; y: 6px; }
+            Text { text: L.t(round(V.z * 100) + "%" + S.fps); color: C.mu; font-size: 13px; vertical-alignment: center; }
+        }
+    }
     // over the viewport: stop picking faulty tiles, Fix glitch (.vpf in today's app)
     if S.gl-pick || S.gl-fix: Rectangle {
         y: 10px;
@@ -959,8 +988,10 @@ component Wall inherits Rectangle {
 }
 
 component Data inherits VerticalLayout {
+    // false in the phone layout, where "Engineering data" is the heading of its own fold-out
+    in property <bool> head: true;
     spacing: 4px;
-    Text { text: L.t("Engineering data"); font-size: 19px; font-weight: 700; color: C.tx; }
+    if head: Text { text: L.t("Engineering data"); font-size: 19px; font-weight: 700; color: C.tx; }
     for f in S.fit: Text { text: L.t(f.k); color: f.kind == 0 ? #3fb950 : #ff6b6b; font-size: 12px; wrap: word-wrap; }
     Rectangle { height: 1px; background: C.ln; }
     for sec in S.data: VerticalLayout {
@@ -1301,6 +1332,11 @@ export component AppWindow inherits Window {
             dsv := ScrollView { VerticalLayout { width: dsv.visible-width; padding: 16px; alignment: start; Data { } } }
         }
     }
+    changed width => { V.narrow = self.width < 900px; }
+    init => { V.narrow = self.width < 900px; }
+    // the phone layout, like today's app under 900 px: settings, then Engineering data folded away, then the toolbar and
+    // the viewport at 70 % of the screen's height with the power tray under it
+    property <bool> eng-open: false;
     if root.width < 900px: Rectangle {
         background: C.pn;
         ssv := ScrollView {
@@ -1309,10 +1345,25 @@ export component AppWindow inherits Window {
                 padding: 16px; spacing: 10px; alignment: start;
                 Head { }
                 Left { }
+                if !S.hide-eng: VerticalLayout {
+                    spacing: 6px;
+                    Rectangle {
+                        height: 34px;
+                        border-width: 1px; border-color: C.ln; border-radius: 4px;
+                        HorizontalLayout {
+                            padding-left: 10px; spacing: 8px;
+                            Text { text: L.t(root.eng-open ? "▾" : "▸"); color: C.ac; vertical-alignment: center; }
+                            Text { text: L.t("Engineering data"); color: C.tx; font-weight: 700; font-size: 13px; vertical-alignment: center; horizontal-stretch: 1; }
+                        }
+                        TouchArea { clicked => { root.eng-open = !root.eng-open; } }
+                    }
+                    if root.eng-open: Data { head: false; }
+                }
                 Toolbar { padding: 0; }
-                Wall { height: self.width * 0.75; }
+                if V.zchips.length > 0: ZStrip { }
+                // the viewport keeps most of the screen's height whatever the toolbar takes
+                Wall { height: max(300px, root.height * 0.6); }
                 if T.on: Tray { }
-                if !S.hide-eng: Data { }
             }
         }
     }

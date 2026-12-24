@@ -2550,7 +2550,7 @@ pub fn sh_name() -> &'static str {
 
 #[cfg(target_os = "android")]
 fn video_rows(_: &Project, _: &Ui) -> Vec<N> {
-    vec![note("Video export on phones comes with the phone layouts.")]
+    vec![note("Video export is not in the phone version yet.")]
 }
 
 /// Animation Options › Video export (desktop app: ffmpeg)

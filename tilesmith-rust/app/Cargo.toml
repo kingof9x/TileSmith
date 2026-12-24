@@ -34,9 +34,13 @@ windows-sys = { version = "0.61", features = ["Win32_System_Diagnostics_Debug", 
 
 [target.'cfg(target_os = "android")'.dependencies]
 slint = { version = "1.19", features = ["backend-android-activity-06"] }
+# saving to Downloads, the share sheet and opening links go through Android's Java API (android.rs)
+jni = "0.21"
 
 [build-dependencies]
 slint-build = "1.19"
+# Android: builds the file picker helper (build.rs), like Slint's own
+android-build = "0.1.2"
 
 [package.metadata.android]
 package = "com.tilesmith.app"
