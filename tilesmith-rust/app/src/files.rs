@@ -38,6 +38,18 @@ pub fn addon_dir() -> Option<PathBuf> {
     settings_dir().map(|d| d.join("addons"))
 }
 
+/// was the LED build running when TileSmith closed (it then starts again, like today's app)
+pub fn build_on() -> bool {
+    settings_dir().and_then(|d| std::fs::read_to_string(d.join("build-on.txt")).ok()).is_some_and(|t| t.trim() == "1")
+}
+
+pub fn set_build_on(on: bool) {
+    if let Some(d) = settings_dir() {
+        let _ = std::fs::create_dir_all(&d);
+        let _ = std::fs::write(d.join("build-on.txt"), if on { "1" } else { "0" });
+    }
+}
+
 fn settings_dir() -> Option<PathBuf> {
     let home = |v: &str| std::env::var_os(v).map(PathBuf::from);
     if cfg!(windows) {

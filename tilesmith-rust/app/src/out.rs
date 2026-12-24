@@ -255,7 +255,7 @@ pub fn step_others(p: &Project) {
             continue;
         }
         let Some(c) = p.cvs.get(cv) else { continue };
-        let k = match tilesmith_render::anim_kind(c, &p.s) {
+        let k = match tilesmith_render::anim_kind(c, &p.s, cv, t) {
             0 => continue,
             1 => tilesmith_render::step_key(c, t),
             _ => (t * 1000.0) as i64,
@@ -281,7 +281,7 @@ pub fn step_others(p: &Project) {
 pub fn set_moving(p: &Project, still: bool) {
     OUTS.with(|o| {
         for x in o.borrow().iter() {
-            let m = !still && p.cvs.get(x.cv).is_some_and(|c| tilesmith_render::anim_kind(c, &p.s) > 0);
+            let m = !still && p.cvs.get(x.cv).is_some_and(|c| tilesmith_render::anim_kind(c, &p.s, x.cv, crate::clock()) > 0);
             if x.win.get_moving() != m {
                 x.win.set_moving(m);
             }

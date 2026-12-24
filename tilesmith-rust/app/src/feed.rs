@@ -172,6 +172,8 @@ fn start() {
 #[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
 struct Cv {
     gen: u64,
+    /// the walls being built when last set up
+    bsig: u64,
     anim: Option<tilesmith_render::Anim>,
     still: Option<tilesmith_render::tiny_skia::Pixmap>,
     key: i64,
@@ -223,7 +225,7 @@ fn run() {
         let nc_ = snap.cvs.len();
         cvs.truncate(nc_);
         while cvs.len() < nc_ {
-            cvs.push(Cv { gen: 0, anim: None, still: None, key: i64::MIN, ndi_new: true, sh_new: true, ndi_at: None, sh_at: None });
+            cvs.push(Cv { gen: 0, bsig: 0, anim: None, still: None, key: i64::MIN, ndi_new: true, sh_new: true, ndi_at: None, sh_at: None });
         }
         ndi_tx.resize_with(nc_, || None);
         #[cfg(any(windows, target_os = "macos"))]
@@ -237,15 +239,17 @@ fn run() {
             // draw: again after a change, the moving walls when their pattern moved on
             let t0 = Instant::now();
             let cv = &mut cvs[i];
-            let kind = tilesmith_render::anim_kind(c, &snap.s);
+            let kind = tilesmith_render::anim_kind(c, &snap.s, i, t);
             moving |= kind > 0;
             let k = match kind {
                 0 => 0,
                 1 => tilesmith_render::step_key(c, t),
                 _ => (t * 1000.0) as i64,
             };
-            if cv.gen != snap.gen {
+            let bsig = tilesmith_render::build::sig(c, i, t);
+            if cv.gen != snap.gen || cv.bsig != bsig {
                 cv.gen = snap.gen;
+                cv.bsig = bsig;
                 cv.anim = tilesmith_render::Anim::new(c, &snap.s, i, t);
                 cv.still = if cv.anim.is_none() { Some(tilesmith_render::render_at(c, &snap.s, i, t)) } else { None };
                 cv.key = k;

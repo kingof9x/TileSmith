@@ -56,7 +56,7 @@ fn c_m(s: &Map<String, Value>, v: f64) -> f64 {
     }
 }
 /// metres in the user's unit
-fn c_to_u(s: &Map<String, Value>, m: f64) -> f64 {
+pub fn c_to_u(s: &Map<String, Value>, m: f64) -> f64 {
     if cu(s) == "ft" {
         m * FTM
     } else {
@@ -119,11 +119,11 @@ fn slack(s: &Map<String, Value>) -> f64 {
 }
 
 /// cRunM(): the run to tile e in metres, slack included
-fn c_run_m(s: &Map<String, Value>, w: &Map<String, Value>, e: El, pow: bool) -> f64 {
+pub fn c_run_m(s: &Map<String, Value>, w: &Map<String, Value>, e: El, pow: bool) -> f64 {
     (c_m(s, nf(w, if pow { "cdP" } else { "cdD" })) + c_climb(w, e)) * slack(s)
 }
 
-fn c_tail_m(s: &Map<String, Value>, w: &Map<String, Value>, e: El) -> f64 {
+pub fn c_tail_m(s: &Map<String, Value>, w: &Map<String, Value>, e: El) -> f64 {
     c_climb(w, e) * slack(s)
 }
 

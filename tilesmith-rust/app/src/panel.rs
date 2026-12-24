@@ -1384,7 +1384,11 @@ fn tree(p: &Project, ui: &Ui, icons: &Icons) -> Vec<N> {
     // ---------- Animation Options
     let fl = p.get_s("bmode").starts_with("Flown");
     let bm: Vec<(String, String)> = bmodes();
-    let mut bs = vec![N::Info(format!("Build setup ({wn})"), String::new())];
+    let mut bs = vec![
+        N::Acts(vec![act("rs", "Start", ""), act("bstop", "Stop", ""), act("brst", "Reset", ""), act("pp", if tilesmith_render::build::paused() { "Play" } else { "Pause" }, "")]),
+        note("Start builds from the first tile. Stop ends the build and shows the finished walls. Reset clears the walls. Play / Pause freezes the build and carries on from the same spot."),
+        N::Info(format!("Build setup ({wn})"), String::new()),
+    ];
     bs.push(N::Row(vec![wide(sel_v(
         "bmode",
         "Build mode",
@@ -1429,7 +1433,7 @@ fn tree(p: &Project, ui: &Ui, icons: &Icons) -> Vec<N> {
         0.25,
         format!("{}×", js(p.get_f("speed"))),
     )]));
-    bs.push(note("Start, Stop, Reset and Pause come with the build animation in milestone 2. These settings already shape the Engineering figures."));
+
     let gp = vec![
         N::Row(vec![Fld { on: ui.gpu, ..wide(fld("gpuDraw", "Draw with the graphics card (GPU)", 2)) }]),
         note("The canvas and its moving patterns are drawn by the graphics card and kept in its memory (Direct3D 12, Metal or Vulkan), so the CPU and system memory stay free. Turn it off if the window flickers or stays blank on this computer. Takes effect the next time TileSmith starts."),
@@ -1477,6 +1481,7 @@ fn tree(p: &Project, ui: &Ui, icons: &Icons) -> Vec<N> {
         vec![
             sub("dvd", "DVD screensaver", "", false, dv),
             sub("build", "LED build", "", true, bs),
+            sub("tech", "Technicians", "", false, tech_rows(p)),
             sub("vid", "Video export", "", false, video_rows(p, ui)),
             sub("gpu", "Display", "", false, gp),
         ],
@@ -1491,6 +1496,94 @@ fn tree(p: &Project, ui: &Ui, icons: &Icons) -> Vec<N> {
         out.push(N::Sec("Label printing options", label_rows(p, hd, hp)));
     }
     out
+}
+
+/// the crew list as stored in the project file ([name, skin, face photo, hair, extra]); the default crew when the
+/// file has none, like today's app
+pub fn crew_list(p: &Project) -> Vec<serde_json::Value> {
+    match p.keep.get("crew").and_then(|v| v.as_array()).filter(|a| !a.is_empty()) {
+        Some(a) => a.clone(),
+        None => [
+            ("Marcus", "#8d5524"),
+            ("Elena", "#e0ac69"),
+            ("David", "#f1c27d"),
+            ("Chen", "#ffdbac"),
+            ("Priya", "#c68642"),
+            ("Malik", "#5c3a21"),
+        ]
+        .iter()
+        .zip(["#2b1d14", "#4a3020", "#6b4a2b", "#14100c", "#0f0f0f", "#1c1410"])
+        .map(|((n, s), h)| serde_json::json!([n, s, null, h, ""]))
+        .collect(),
+    }
+}
+
+/// Animation Options › Technicians: character style, hard hat, vest and its logo, name tags, the crew list
+fn tech_rows(p: &Project) -> Vec<N> {
+    let st = p.get_s("tstyle");
+    let mut v = vec![N::Row(vec![wide(sel(p, "tstyle", "Character style", &["Classic", "Hand-drawn", "Backlit", "Pixel"]))])];
+    if st != "Classic" && !st.is_empty() {
+        v.push(N::Note(format!("{st} is not part of the Rust version yet: the crew are drawn in the Classic style for now."), 1));
+    }
+    let hats: Vec<(String, String)> = [("#ffcc00", "Yellow"), ("#ffffff", "White"), ("#2563ff", "Blue"), ("#ff7a00", "Orange")]
+        .iter()
+        .map(|(a, b)| (a.to_string(), b.to_string()))
+        .collect();
+    let vests: Vec<(String, String)> = [("#b6ff00", "Lime green"), ("#ff6a00", "Orange"), ("#f5e800", "Yellow")]
+        .iter()
+        .map(|(a, b)| (a.to_string(), b.to_string()))
+        .collect();
+    v.push(N::Row(vec![sel_v("hat", "Hard hat", &p.get_s("hat"), &hats), sel_v("vest", "Vest", &p.get_s("vest"), &vests)]));
+    v.push(N::Row(vec![wide(txt(p, "logo", "Vest logo text"))]));
+    let mut la = vec![act("lf", "Upload logo (PNG/SVG/JPG)", "")];
+    if p.keep.get("logo").and_then(|v| v.as_str()).is_some() {
+        la.push(act("lfx", "Remove logo", ""));
+    }
+    v.push(N::Acts(la));
+    v.push(N::Row(vec![chk(p, "cd", "Crew details & name tags")]));
+    let crew = crew_list(p);
+    for (i, c) in crew.iter().enumerate() {
+        let g = |k: usize| c.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string();
+        let name = g(0);
+        v.push(N::Row(vec![
+            Fld {
+                text: ss(&name),
+                ..fld(&format!("crew:{i}:0"), &format!("Crew {}", i + 1), 3)
+            },
+            Fld {
+                col: hex(&g(1)),
+                text: ss(&g(1)),
+                ..fld(&format!("crew:{i}:1"), "Skin", 4)
+            },
+            Fld {
+                col: hex(&g(3)),
+                text: ss(&g(3)),
+                ..fld(&format!("crew:{i}:3"), "Hair", 4)
+            },
+        ]));
+        v.push(N::Swatches(
+            ["#ffdbac", "#f1c27d", "#e0ac69", "#c68642", "#8d5524", "#5c3a21"]
+                .iter()
+                .map(|k| Act {
+                    col: hex(k),
+                    ..act("crsk", k, &format!("{i}|{k}"))
+                })
+                .collect(),
+        ));
+        let has_face = c.get(2).and_then(|x| x.as_str()).is_some();
+        let mut a = vec![act("crface", if has_face { "Change face photo" } else { "Face photo" }, &i.to_string())];
+        if has_face {
+            a.push(act("crnoface", "Remove face", &i.to_string()));
+        }
+        a.push(act("crrm", "Remove", &i.to_string()));
+        v.push(N::Acts(a));
+    }
+    v.push(N::Acts(vec![act("cradd", "Add crew member", ""), act("crrst", "Reset to defaults", "")]));
+    let nw = p.canvas().walls.len();
+    if crew.len() < nw {
+        v.push(N::Note(format!("Add {} more crew so every wall has its own tech.", nw - crew.len()), 3));
+    }
+    v
 }
 
 /// pcabUI(): the power cables of the selected wall, one card per cable with a chip per circuit (tiles on it / the
@@ -2336,21 +2429,32 @@ fn video_rows(p: &Project, ui: &Ui) -> Vec<N> {
     let names: Vec<&str> = crate::video::FORMATS.iter().map(|f| f.0).collect();
     let fmt = crate::video::format(&p.get_s("vCodec"));
     let mut v = vec![
+        N::Row(vec![chk(p, "vLed", "LED build (blank intro, the build, final hold)")]),
         N::Row(vec![chk(p, "vDvd", "DVD logo (one perfect loop)")]),
-        N::Row(vec![wide(sel(p, "vCodec", "Format", &names))]),
     ];
+    if p.get_b("vDvd") && !(p.get_b("dvdOn") && p.get_b("dvdLoop")) {
+        v.push(N::Note("DVD logo needs \"Bounce a logo around the screen\" and \"Perfect loop\" turned on in DVD screensaver.".into(), 1));
+    }
+    v.push(N::Row(vec![num(p, "vIntro", "Blank intro (s)"), num(p, "vHold", "Final hold (s)")]));
+    v.push(N::Row(vec![wide(sel(p, "vCodec", "Format", &names))]));
     if fmt.1 == "hap" {
         v.push(N::Row(vec![wide(sel(p, "hapFmt", "HAP type", &["hap", "hap_alpha", "hap_q"]))]));
     }
     v.push(note(fmt.3));
-    if p.get_b("vDvd") && !(p.get_b("dvdOn") && p.get_b("dvdLoop")) {
-        v.push(N::Note("The DVD logo video needs \"Bounce a logo around the screen\" and \"Perfect loop\" turned on (DVD screensaver).".into(), 1));
-    }
+    // the estimated length: intro + build (the slowest wall at the chosen speed) + hold
+    let b = (0..p.cvs.len())
+        .map(|i| tilesmith_render::build::end_of(if i == p.ac { p.canvas() } else { &p.cvs[i] }, i))
+        .fold(0.0, f64::max)
+        / p.get_f("speed").max(0.05);
+    let t = p.get_f("vIntro") + b + p.get_f("vHold");
     v.push(note(format!(
-        "Saves the video (60 fps) to your {} folder, in a TileSmith subfolder. The DVD logo video is one perfect loop of {} s. With more than one canvas, each canvas gets its own file. The LED build video comes with the build animation.",
+        "Saves the video (60 fps) to your {} folder, in a TileSmith subfolder. Video = intro + live build + hold. Build time follows tile count and Speed (under LED build); with several walls the slowest wall sets the length. With both boxes ticked you get two files, the LED build first and then the DVD logo loop. With more than one canvas, each canvas gets its own files.",
         if cfg!(target_os = "macos") { "Movies" } else { "Videos" },
-        js(p.get_f("dvdLoopLen").round().max(4.0))
     )));
+    v.push(N::Info(
+        "Estimated length".into(),
+        format!("{}:{:02}  (build {} s)", (t / 60.0).floor(), (t % 60.0).round() as i64, b.round()),
+    ));
     v.push(N::Acts(vec![act_on("rec", if ui.vid_busy { "Cancel export" } else { "Export video" }, "", ui.vid_busy)]));
     if !ui.vid_msg.is_empty() {
         v.push(N::Note(ui.vid_msg.clone(), 3));

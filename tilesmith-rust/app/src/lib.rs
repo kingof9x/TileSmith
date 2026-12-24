@@ -694,6 +694,21 @@ fn data(a: &App) -> Vec<DataSection> {
 }
 
 /// puts the project into the window: panel rows, canvas picture and figures
+/// what the drawing needs from the project beyond the walls: the DVD logo, the crew and vest logo, the LED build
+/// settings and length
+fn keep_sync(p: &Project) {
+    tilesmith_render::dvd::set_upload(p.keep.get("dvd").and_then(|v| v.as_str()));
+    tilesmith_render::crew::set_crew(p.keep.get("crew"));
+    tilesmith_render::crew::set_logo(p.keep.get("logo").and_then(|v| v.as_str()));
+    let end = p
+        .cvs
+        .iter()
+        .enumerate()
+        .map(|(i, c)| if i == p.ac { tilesmith_render::build::end_of(p.canvas(), i) } else { tilesmith_render::build::end_of(c, i) })
+        .fold(0.0, f64::max);
+    tilesmith_render::build::sync(clock(), &p.s, end);
+}
+
 fn show(ui: &AppWindow, a: &App) {
     let s = ui.global::<S>();
     let c = a.p.canvas();
@@ -725,6 +740,7 @@ fn show(ui: &AppWindow, a: &App) {
     s.set_tog_pow(a.p.get_b("showPow"));
     s.set_tog_phase(a.p.get_b("phaseView"));
     s.set_dvd_on(a.p.get_b("dvdOn"));
+    s.set_bld_on(tilesmith_render::build::active(clock()));
     s.set_hide_eng(a.p.get_b("hideEng"));
     tray::show(ui, &a.p, &a.tray_pick);
 }
@@ -746,6 +762,22 @@ fn put_items(m: &slint::VecModel<Item>, new: Vec<Item>) {
 
 /// one of the panel's settings changed: key and the text its control gives
 fn set_key(a: &mut App, k: &str, t: &str) {
+    // the crew list: name, skin, hair of member i
+    if let Some(rest) = k.strip_prefix("crew:") {
+        if let Some((i, f)) = rest.split_once(':') {
+            if let (Ok(i), Ok(f)) = (i.parse::<usize>(), f.parse::<usize>()) {
+                let mut cr = panel::crew_list(&a.p);
+                if let Some(c) = cr.get_mut(i).and_then(|c| c.as_array_mut()) {
+                    while c.len() < 5 {
+                        c.push(json!(null));
+                    }
+                    c[f] = json!(t);
+                }
+                a.p.keep.insert("crew".into(), json!(cr));
+            }
+        }
+        return;
+    }
     if let Some(id) = k.strip_prefix("dispcv:") {
         if let Ok(i) = t.parse::<usize>() {
             a.ui.disp_pick.insert(id.to_string(), i);
@@ -1257,6 +1289,72 @@ fn do_act(a: &mut App, act: &str, v: &str) -> Option<String> {
                 tilesmith_render::dvd::reset();
             }
         }
+        // Technicians: vest logo, crew list
+        "lf" => match files::pick_image(1200)? {
+            Ok(u) => {
+                p.keep.insert("logo".into(), json!(u));
+            }
+            Err(e) => return Some(e),
+        },
+        "lfx" => {
+            p.keep.insert("logo".into(), serde_json::Value::Null);
+        }
+        "crsk" | "crface" | "crnoface" | "crrm" | "cradd" | "crrst" => {
+            let mut cr = panel::crew_list(p);
+            let (i, x) = v.split_once('|').unwrap_or((v, ""));
+            let i = i.parse::<usize>().unwrap_or(usize::MAX);
+            match act {
+                "crsk" => {
+                    if let Some(c) = cr.get_mut(i).and_then(|c| c.as_array_mut()) {
+                        if c.len() > 1 {
+                            c[1] = json!(x);
+                        }
+                    }
+                }
+                "crface" => match files::pick_image(256)? {
+                    Ok(u) => {
+                        if let Some(c) = cr.get_mut(i).and_then(|c| c.as_array_mut()) {
+                            while c.len() < 3 {
+                                c.push(json!(null));
+                            }
+                            c[2] = json!(u);
+                        }
+                    }
+                    Err(e) => return Some(e),
+                },
+                "crnoface" => {
+                    if let Some(c) = cr.get_mut(i).and_then(|c| c.as_array_mut()) {
+                        if c.len() > 2 {
+                            c[2] = json!(null);
+                        }
+                    }
+                }
+                "crrm" => {
+                    if i < cr.len() {
+                        cr.remove(i);
+                    }
+                }
+                "cradd" => {
+                    let n = cr.len();
+                    let hair = ["#2b1d14", "#4a3020", "#6b4a2b", "#14100c", "#0f0f0f", "#1c1410"][n % 6];
+                    cr.push(json!(["", "#e0ac69", null, hair, ""]));
+                }
+                _ => cr = vec![],
+            }
+            p.keep.insert("crew".into(), json!(cr));
+        }
+        // the LED build: Start, Stop, Reset, Play / Pause, and the top-bar Start / Stop LED Build
+        "rs" => tilesmith_render::build::start(clock()),
+        "bstop" => tilesmith_render::build::stop(),
+        "brst" => tilesmith_render::build::reset(),
+        "pp" => tilesmith_render::build::pause(clock()),
+        "bldgo" => {
+            if tilesmith_render::build::active(clock()) {
+                tilesmith_render::build::stop()
+            } else {
+                tilesmith_render::build::start(clock())
+            }
+        }
         "dvdup" => match files::pick_image(2400)? {
             Ok(u) => {
                 p.keep.insert("dvd".into(), json!(u));
@@ -1313,13 +1411,16 @@ fn rec_act(a: &mut App) -> Option<String> {
         a.ui.open.insert("sec:Animation Options/vid".into(), true);
         Some(m)
     };
-    if !p.get_b("vDvd") {
-        return say(a, "Tick DVD logo first.".into());
+    let (led, dvd) = (p.get_b("vLed"), p.get_b("vDvd"));
+    if !led && !dvd {
+        return say(a, "Tick LED build or DVD logo first.".into());
     }
-    if !(p.get_b("dvdOn") && p.get_b("dvdLoop")) {
+    if dvd && !(p.get_b("dvdOn") && p.get_b("dvdLoop")) && !led {
         return say(a, "Turn on \"Bounce a logo around the screen\" and \"Perfect loop\" (DVD screensaver) first.".into());
     }
-    if p.get_s("dvdSrc") == "Uploaded image" && p.keep.get("dvd").and_then(|v| v.as_str()).is_none() {
+    // with both ticked and the DVD loop not set up, the LED build video is still made
+    let dvd = dvd && p.get_b("dvdOn") && p.get_b("dvdLoop");
+    if dvd && p.get_s("dvdSrc") == "Uploaded image" && p.keep.get("dvd").and_then(|v| v.as_str()).is_none() {
         return say(a, "Upload a logo first (DVD screensaver).".into());
     }
     let fmt = video::format(&p.get_s("vCodec"));
@@ -1327,9 +1428,9 @@ fn rec_act(a: &mut App) -> Option<String> {
         return say(a, video::no_ffmpeg(fmt.0, fmt.1));
     };
     let cvs: Vec<(usize, tilesmith_core::project::Canvas)> = p.cvs.iter().cloned().enumerate().collect();
-    video::start_dvd(video::Req { cvs, s: p.s.clone(), fmt: fmt.0.into(), hap: p.get_s("hapFmt"), ff, t0: clock() });
+    video::start(video::Req { led, dvd, cvs, s: p.s.clone(), fmt: fmt.0.into(), hap: p.get_s("hapFmt"), ff, t0: clock() });
     a.ui.vid_busy = true;
-    say(a, "Exporting perfect loop…".into())
+    say(a, if led { "Exporting the LED build video…" } else { "Exporting perfect loop…" }.into())
 }
 
 #[cfg(target_os = "android")]
@@ -1847,7 +1948,7 @@ pub fn run() -> Result<(), slint::PlatformError> {
             }
             out::step_others(&a.p);
             let c = a.p.canvas();
-            let k = match tilesmith_render::anim_kind(c, &a.p.s) {
+            let k = match tilesmith_render::anim_kind(c, &a.p.s, a.p.ac, clock()) {
                 0 => return,
                 1 => tilesmith_render::step_key(c, clock()),
                 _ => (clock() * 1000.0) as i64,
@@ -1865,7 +1966,12 @@ pub fn run() -> Result<(), slint::PlatformError> {
     };
     // the displays connected, and those taken over, for the Output panel
     outs_sync(&ui, &mut a.borrow_mut());
-    tilesmith_render::dvd::set_upload(a.borrow().p.keep.get("dvd").and_then(|v| v.as_str()));
+    keep_sync(&a.borrow().p);
+    // the LED build was running when TileSmith closed: it starts again
+    if files::build_on() {
+        tilesmith_render::build::start(clock());
+        keep_sync(&a.borrow().p);
+    }
     show(&ui, &a.borrow());
     // every change: redraw, then save the session
     // every change: an undo step when the design changed, redraw, then save the session
@@ -1877,7 +1983,7 @@ pub fn run() -> Result<(), slint::PlatformError> {
             let App { un, p, .. } = &mut *a;
             tilesmith_core::ds::ds_sync(p);
             un.check(p, &label);
-            tilesmith_render::dvd::set_upload(a.p.keep.get("dvd").and_then(|v| v.as_str()));
+            keep_sync(&a.p);
             #[cfg(not(target_os = "android"))]
             feed_cfg(&a.p);
             show(&ui, &a);
@@ -2178,14 +2284,44 @@ pub fn run() -> Result<(), slint::PlatformError> {
     let anim = slint::Timer::default();
     {
         let (ab, wk) = (a.clone(), ui.as_weak());
+        let bsig = std::cell::Cell::new((u64::MAX, u64::MAX));
+        let saved = std::cell::Cell::new(None::<bool>);
         anim.start(
             slint::TimerMode::Repeated,
             std::time::Duration::from_millis(100),
             move || {
                 let Ok(a) = ab.try_borrow() else { return };
-                let on = a.drag.is_none() && tilesmith_render::anim_kind(a.p.canvas(), &a.p.s) > 0;
+                let t = clock();
+                let on = a.drag.is_none() && tilesmith_render::anim_kind(a.p.canvas(), &a.p.s, a.p.ac, t) > 0;
                 out::set_moving(&a.p, a.drag.is_some());
+                // the LED build: walls starting or finishing, pause and play set the picture up again; the toolbar
+                // button follows the build, and whether it runs is remembered for the next start
+                let sig = tilesmith_render::build::sig(a.p.canvas(), a.p.ac, t);
+                let others = a
+                    .p
+                    .cvs
+                    .iter()
+                    .enumerate()
+                    .filter(|(i, _)| *i != a.p.ac)
+                    .fold(0u64, |k, (i, c)| k.wrapping_mul(31).wrapping_add(tilesmith_render::build::sig(c, i, t)));
+                let run = tilesmith_render::build::active(t);
                 if let Some(ui) = wk.upgrade() {
+                    if bsig.get() != (sig, others) {
+                        let first = bsig.get() == (u64::MAX, u64::MAX);
+                        bsig.set((sig, others));
+                        if !first && a.drag.is_none() {
+                            draw_canvas(&ui, &a);
+                            out::redraw_others(&a.p);
+                        }
+                    }
+                    let s = ui.global::<S>();
+                    if s.get_bld_on() != run {
+                        s.set_bld_on(run);
+                    }
+                    if saved.get() != Some(run) {
+                        saved.set(Some(run));
+                        files::set_build_on(run);
+                    }
                     let v = ui.global::<V>();
                     if v.get_moving() != on {
                         v.set_moving(on);
@@ -2298,7 +2434,7 @@ pub fn run() -> Result<(), slint::PlatformError> {
                 }
                 let moving = ab
                     .try_borrow()
-                    .map(|a| tilesmith_render::anim_kind(a.p.canvas(), &a.p.s) > 0)
+                    .map(|a| tilesmith_render::anim_kind(a.p.canvas(), &a.p.s, a.p.ac, clock()) > 0)
                     .unwrap_or(false);
                 if let Some(ui) = wk.upgrade() {
                     ui.global::<S>().set_fps(if moving {

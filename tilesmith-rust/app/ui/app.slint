@@ -40,6 +40,7 @@ export global S {
     in property <string> sh-name;
     in property <bool> phone;
     in property <bool> dvd-on;
+    in-out property <bool> bld-on;
     in property <image> canvas;
     in property <int> cw: 1920;
     in property <int> ch: 1080;
@@ -470,6 +471,7 @@ component Toolbar inherits FlexboxLayout {
     // desktop only: NDI® and Spout / Syphon output (sh-name is "" where neither exists)
     if !S.phone: Btn { text: S.ndi-on ? "Stop NDI®" : "Start NDI®"; on: S.ndi-on; clicked => { P.act("ndi", ""); } }
     if !S.phone && S.sh-name != "": Btn { text: (S.sh-on ? "Stop " : "Start ") + S.sh-name; on: S.sh-on; clicked => { P.act("share", ""); } }
+    Btn { text: S.bld-on ? "Stop LED Build" : "Start LED Build"; on: S.bld-on; clicked => { P.act("bldgo", ""); } }
     Btn { text: S.dvd-on ? "Stop DVD Screensaver" : "Start DVD Screensaver"; on: S.dvd-on; clicked => { P.act("dvdgo", ""); } }
     Btn { text: "Export PNG"; clicked => { S.export-png(); } }
     Btn { text: "Export PDF"; clicked => { S.export-pdf(); } }

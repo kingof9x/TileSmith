@@ -171,8 +171,10 @@ pub fn busy() -> bool {
     current().is_some_and(|j| !j.done.load(Ordering::SeqCst))
 }
 
-/// what to export: the DVD logo loop of these canvases
+/// what to export: the LED build and / or the DVD logo loop of these canvases
 pub struct Req {
+    pub led: bool,
+    pub dvd: bool,
     pub cvs: Vec<(usize, Canvas)>,
     pub s: Map<String, Value>,
     pub fmt: String,
@@ -182,31 +184,37 @@ pub struct Req {
     pub t0: f64,
 }
 
-/// starts the DVD logo loop export in the background
-pub fn start_dvd(r: Req) {
+/// starts the export in the background: per canvas the LED build video, then the DVD logo loop
+pub fn start(r: Req) {
     let j = Arc::new(Job::default());
     *job().lock().unwrap() = Some(j.clone());
     std::thread::spawn(move || {
-        let mut last = None;
+        let mut saved: Vec<PathBuf> = vec![];
         let many = r.cvs.len() > 1;
         for (cc, c) in &r.cvs {
-            if j.cancel.load(Ordering::SeqCst) {
-                break;
-            }
-            match dvd_loop(&j, &r, *cc, c, many) {
-                Ok(p) => last = Some(p),
-                Err(e) => {
-                    *j.msg.lock().unwrap() = e;
-                    j.done.store(true, Ordering::SeqCst);
-                    return;
+            for (on, f) in [(r.led, led_video as fn(&Job, &Req, usize, &Canvas, bool) -> Result<PathBuf, String>), (r.dvd, dvd_loop)] {
+                if !on || j.cancel.load(Ordering::SeqCst) {
+                    continue;
+                }
+                match f(&j, &r, *cc, c, many) {
+                    Ok(p) => saved.push(p),
+                    Err(e) => {
+                        *j.msg.lock().unwrap() = e;
+                        j.done.store(true, Ordering::SeqCst);
+                        return;
+                    }
                 }
             }
         }
         if j.cancel.load(Ordering::SeqCst) {
-            *j.msg.lock().unwrap() = "Loop export cancelled.".into();
-        } else if let Some(p) = last {
-            *j.msg.lock().unwrap() = format!("Saved a {} s perfect loop: {}", loop_len(&r.s), p.display());
-            *j.out.lock().unwrap() = Some(p);
+            *j.msg.lock().unwrap() = "Video export cancelled.".into();
+        } else if let Some(p) = saved.last() {
+            *j.msg.lock().unwrap() = if saved.len() == 1 {
+                format!("Saved: {}", p.display())
+            } else {
+                format!("Saved {} videos in {}", saved.len(), p.parent().map(|d| d.display().to_string()).unwrap_or_default())
+            };
+            *j.out.lock().unwrap() = Some(p.clone());
         }
         j.done.store(true, Ordering::SeqCst);
     });
@@ -224,56 +232,167 @@ fn out_path(kind: &str, extra: &str, ext: &str, tag: &str) -> Result<PathBuf, St
     Ok(d.join(format!("tilesmith-{kind}{extra}-{n}{tag}.{ext}")))
 }
 
+/// ffmpeg reading raw RGBA frames of w x h on its input, writing `out`
+struct Enc {
+    pr: std::process::Child,
+    stdin: Option<std::process::ChildStdin>,
+    err: Arc<Mutex<String>>,
+    out: PathBuf,
+}
+
+impl Enc {
+    fn new(r: &Req, w: i64, h: i64, out: PathBuf) -> Result<Enc, String> {
+        let mut cmd = Command::new(&r.ff);
+        cmd.args(["-y", "-hide_banner", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgba", "-s", &format!("{w}x{h}"), "-framerate", "60", "-i", "pipe:0"])
+            .args(args(&r.fmt, &r.hap))
+            .arg(&out)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped());
+        let mut pr = hide(&mut cmd).spawn().map_err(|e| format!("ffmpeg did not start: {e}"))?;
+        let stdin = pr.stdin.take();
+        // ffmpeg's messages, read alongside so it never blocks on a full pipe
+        let err = Arc::new(Mutex::new(String::new()));
+        if let Some(mut se) = pr.stderr.take() {
+            let err = err.clone();
+            std::thread::spawn(move || {
+                let mut b = String::new();
+                let _ = std::io::Read::read_to_string(&mut se, &mut b);
+                *err.lock().unwrap() = b;
+            });
+        }
+        Ok(Enc { pr, stdin, err, out })
+    }
+    fn put(&mut self, px: &[u8]) -> Result<(), String> {
+        match self.stdin.as_mut() {
+            Some(s) => s.write_all(px).map_err(|e| format!("ffmpeg stopped: {e} {}", tail(&self.err.lock().unwrap()))),
+            None => Err("ffmpeg has no input".into()),
+        }
+    }
+    /// waits for the file (cancelled or failed: stops ffmpeg and deletes it)
+    fn finish(mut self, j: &Job, fail: Option<String>) -> Result<PathBuf, String> {
+        drop(self.stdin.take());
+        if j.cancel.load(Ordering::SeqCst) || fail.is_some() {
+            let _ = self.pr.kill();
+            let _ = self.pr.wait();
+            let _ = std::fs::remove_file(&self.out);
+            return match fail {
+                Some(f) => Err(f),
+                None => Ok(self.out),
+            };
+        }
+        *j.msg.lock().unwrap() = "Finishing the encode…".into();
+        let st = self.pr.wait().map_err(|e| e.to_string())?;
+        // the reader thread finishes once ffmpeg has closed its messages
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        if !st.success() {
+            return Err(format!("Encoding failed: {}", tail(&self.err.lock().unwrap())));
+        }
+        crate::files::log(&format!("video export: saved {}", self.out.display()));
+        Ok(self.out)
+    }
+}
+
+/// one frame of canvas c at pattern clock t, through `anim` (set up again when the walls being built change)
+fn frame(anim: &mut Option<(u64, tilesmith_render::Anim)>, c: &Canvas, s: &Map<String, Value>, cc: usize, t: f64) -> Vec<u8> {
+    let sig = tilesmith_render::build::sig(c, cc, t);
+    if let Some((k, a)) = anim.as_mut() {
+        if *k == sig {
+            a.step(c, s, t);
+            return a.frame.data().to_vec();
+        }
+    }
+    match tilesmith_render::Anim::new(c, s, cc, t) {
+        Some(a) => {
+            let d = a.frame.data().to_vec();
+            *anim = Some((sig, a));
+            d
+        }
+        None => {
+            *anim = None;
+            tilesmith_render::render_at(c, s, cc, t).data().to_vec()
+        }
+    }
+}
+
+/// the LED build video: the blank canvas for the intro, the build from the first tile, then the finished walls held
+/// (patterns held still) for the final hold, like today's app records it, but drawn frame by frame
+fn led_video(j: &Job, r: &Req, cc: usize, c: &Canvas, many: bool) -> Result<PathBuf, String> {
+    use tilesmith_render::build;
+    let num = |k: &str, d: f64| r.s.get(k).and_then(|v| v.as_f64()).unwrap_or(d);
+    let speed = num("speed", 1.0).clamp(0.05, 50.0);
+    let (ni, nh) = ((num("vIntro", 5.0).max(0.0) * 60.0).round() as u64, (num("vHold", 10.0).max(0.0) * 60.0).round() as u64);
+    let nb = (build::end_of(c, cc) / speed * 60.0).ceil() as u64 + 1;
+    let n = ni + nb + nh;
+    let (_, _, ext, _) = format(&r.fmt);
+    let out = out_path("build", "", ext, &if many { format!("-{}", c.name) } else { String::new() })?;
+    let (w, h) = (c.cw.max(1), c.ch.max(1));
+    let mut enc = Enc::new(r, w, h, out)?;
+    crate::files::log(&format!("video export: LED build {} frames, {w}x{h}, {} to {}", n, r.fmt, enc.out.display()));
+    let name = if many { format!(" ({})", c.name) } else { String::new() };
+    let mut fail = None;
+    let mut anim = None;
+    let blank = {
+        let mut p = tilesmith_render::tiny_skia::Pixmap::new(w as u32, h as u32).ok_or("canvas too big")?;
+        p.fill(tilesmith_render::rgb("#050608"));
+        p.data().to_vec()
+    };
+    let mut held: Option<Vec<u8>> = None;
+    for i in 0..n {
+        if j.cancel.load(Ordering::SeqCst) {
+            break;
+        }
+        let px = if i < ni {
+            blank.clone()
+        } else if i < ni + nb {
+            let k = (i - ni) as f64 / 60.0;
+            build::set_time(Some(Some(k * speed)));
+            frame(&mut anim, c, &r.s, cc, r.t0 + k)
+        } else {
+            match &held {
+                Some(p) => p.clone(),
+                None => {
+                    build::set_time(Some(None));
+                    let p = tilesmith_render::render_at(c, &r.s, cc, r.t0 + nb as f64 / 60.0).data().to_vec();
+                    held = Some(p.clone());
+                    p
+                }
+            }
+        };
+        if let Err(e) = enc.put(&px) {
+            fail = Some(e);
+            break;
+        }
+        if i % 6 == 0 {
+            let ph = if i < ni { "blank intro" } else if i < ni + nb { "build" } else { "final hold" };
+            *j.msg.lock().unwrap() = format!("Exporting LED build video{name}: {}% ({ph}, {i} of {n} frames). Click again to cancel.", i * 100 / n);
+        }
+    }
+    build::set_time(None);
+    enc.finish(j, fail)
+}
+
 fn dvd_loop(j: &Job, r: &Req, cc: usize, c: &Canvas, many: bool) -> Result<PathBuf, String> {
     let tl = loop_len(&r.s);
     let n = tl * 60;
     let (_, _, ext, _) = format(&r.fmt);
     let out = out_path("dvd-loop", &format!("-{tl}s"), ext, &if many { format!("-{}", c.name) } else { String::new() })?;
     let (w, h) = (c.cw.max(1), c.ch.max(1));
-    let mut cmd = Command::new(&r.ff);
-    cmd.args(["-y", "-hide_banner", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgba", "-s", &format!("{w}x{h}"), "-framerate", "60", "-i", "pipe:0"])
-        .args(args(&r.fmt, &r.hap))
-        .arg(&out)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped());
-    let mut pr = hide(&mut cmd).spawn().map_err(|e| format!("ffmpeg did not start: {e}"))?;
-    let mut stdin = pr.stdin.take().unwrap();
-    // ffmpeg's messages, read alongside so it never blocks on a full pipe
-    let err = Arc::new(Mutex::new(String::new()));
-    if let Some(mut se) = pr.stderr.take() {
-        let err = err.clone();
-        std::thread::spawn(move || {
-            let mut b = String::new();
-            let _ = std::io::Read::read_to_string(&mut se, &mut b);
-            *err.lock().unwrap() = b;
-        });
-    }
-    crate::files::log(&format!("video export: DVD loop {tl} s, {w}x{h}, {} to {}", r.fmt, out.display()));
+    let mut enc = Enc::new(r, w, h, out)?;
+    crate::files::log(&format!("video export: DVD loop {tl} s, {w}x{h}, {} to {}", r.fmt, enc.out.display()));
     let name = if many { format!(" ({})", c.name) } else { String::new() };
     let mut fail = None;
-    let mut anim: Option<tilesmith_render::Anim> = None;
+    let mut anim = None;
+    // the walls fully built
+    tilesmith_render::build::set_time(Some(None));
     for i in 0..n {
         if j.cancel.load(Ordering::SeqCst) {
             break;
         }
         tilesmith_render::dvd::set_loop_time(Some(i as f64 / 60.0));
-        let px = match anim.as_mut() {
-            Some(a) => {
-                a.step(c, &r.s, r.t0);
-                a.frame.data().to_vec()
-            }
-            None => match tilesmith_render::Anim::new(c, &r.s, cc, r.t0) {
-                Some(a) => {
-                    let d = a.frame.data().to_vec();
-                    anim = Some(a);
-                    d
-                }
-                None => tilesmith_render::render_at(c, &r.s, cc, r.t0).data().to_vec(),
-            },
-        };
-        if let Err(e) = stdin.write_all(&px) {
-            fail = Some(format!("ffmpeg stopped: {e}"));
+        let px = frame(&mut anim, c, &r.s, cc, r.t0);
+        if let Err(e) = enc.put(&px) {
+            fail = Some(e);
             break;
         }
         if i % 6 == 0 {
@@ -281,25 +400,8 @@ fn dvd_loop(j: &Job, r: &Req, cc: usize, c: &Canvas, many: bool) -> Result<PathB
         }
     }
     tilesmith_render::dvd::set_loop_time(None);
-    drop(stdin);
-    if j.cancel.load(Ordering::SeqCst) || fail.is_some() {
-        let _ = pr.kill();
-        let _ = pr.wait();
-        let _ = std::fs::remove_file(&out);
-        return match fail {
-            Some(f) => Err(format!("{f} {}", tail(&err.lock().unwrap()))),
-            None => Ok(out),
-        };
-    }
-    *j.msg.lock().unwrap() = "Finishing the encode…".into();
-    let st = pr.wait().map_err(|e| e.to_string())?;
-    // the reader thread finishes once ffmpeg has closed its messages
-    std::thread::sleep(std::time::Duration::from_millis(50));
-    if !st.success() {
-        return Err(format!("Encoding failed: {}", tail(&err.lock().unwrap())));
-    }
-    crate::files::log(&format!("video export: saved {}", out.display()));
-    Ok(out)
+    tilesmith_render::build::set_time(None);
+    enc.finish(j, fail)
 }
 
 fn tail(s: &str) -> String {
