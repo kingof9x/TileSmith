@@ -29,6 +29,7 @@ pub mod crew;
 pub mod dvd;
 pub mod glitch;
 pub mod repair;
+pub mod wfx;
 
 /// an RGBA picture of the whole canvas `cc` of the project, as render() draws it in today's app (a still frame of a
 /// finished build): background, then per wall its pattern, tile borders and labels, data and power paths
@@ -79,7 +80,7 @@ struct AnimWall {
 }
 
 /// special_frame()'s cache: key, the wall's picture up to the tile borders and labels, the data and power paths
-pub(crate) type SpPic = (i64, Pixmap, Option<Pixmap>);
+pub(crate) type SpPic = (i64, Pixmap, Option<Pixmap>, std::sync::Arc<Plans>);
 
 /// walls drawn whole each frame on canvas cc at clock t: walls being built (only while the build plays when `play`),
 /// and walls whose tile faults move or that have a fault over a moving pattern
@@ -101,10 +102,14 @@ pub(crate) fn special(c: &Canvas, s: &Map<String, Value>, cc: usize, t: f64, pla
 
 /// tile faults that make wall i drawn whole each frame
 pub(crate) fn fx_special(c: &Canvas, s: &Map<String, Value>, cc: usize, i: usize, t: f64) -> bool {
+    let Some(m) = c.walls.get(i) else { return false };
+    // a wiring animation plays over every wall
+    if wfx::on(s) {
+        return true;
+    }
     if !glitch::on(s) {
         return false;
     }
-    let Some(m) = c.walls.get(i) else { return false };
     let pc = pieces(&W::of(m));
     glitch::wall_moves(s, c, cc, i, &pc, t) || (moves_in(m, s) && glitch::wall_on(s, c, cc, i, &pc, t))
 }
@@ -113,7 +118,7 @@ pub(crate) fn fx_special(c: &Canvas, s: &Map<String, Value>, cc: usize, i: usize
 /// faults (a change means setting up again)
 pub fn sig(c: &Canvas, s: &Map<String, Value>, cc: usize, t: f64) -> u64 {
     let mut k = build::sig(c, cc, t);
-    if glitch::on(s) || repair::any() {
+    if glitch::on(s) || repair::any() || wfx::on(s) {
         k = k.wrapping_mul(31).wrapping_add(7);
         for i in 0..c.walls.len() {
             let pc = pieces(&W::of(&c.walls[i]));
@@ -145,9 +150,9 @@ pub(crate) fn special_frame(c: &Canvas, s: &Map<String, Value>, cc: usize, i: us
         .wrapping_add(gl as i64);
     if cache.as_ref().is_none_or(|b| b.0 != key) {
         let ps = plans(c, s, cc);
-        *cache = build_pic(c, s, cc, i, &pc, cnt, fdy, t, 0xff, &ps, true).map(|(a, b)| (key, a, b));
+        *cache = build_pic(c, s, cc, i, &pc, cnt, fdy, t, 0xff, &ps, true).map(|(a, b)| (key, a, b, std::sync::Arc::new(ps)));
     }
-    let (_, a, b) = cache.as_ref()?;
+    let (_, a, b, ps) = cache.as_ref()?;
     let mut pic = a.clone();
     if gl {
         glitch::draw(&mut pic, s, c, cc, i, &pc, cnt, 0.0, fdy.round(), t);
@@ -159,6 +164,7 @@ pub(crate) fn special_frame(c: &Canvas, s: &Map<String, Value>, cc: usize, i: us
         build_sprites(&mut pic, 0.0, 0.0, c, s, pl, i, ws, t);
     }
     repair::draw(&mut pic, num(m, "ox"), num(m, "oy"), s, c, cc, i, t);
+    wfx::draw(&mut pic, s, c, cc, i, &pc, cnt, fdy, t, ps);
     Some(pic)
 }
 
@@ -356,7 +362,7 @@ pub fn anim_kind(c: &Canvas, s: &Map<String, Value>, cc: usize, t: f64) -> u8 {
     if !c.walls.is_empty() && (dvd::on(s) || build::moving(c, cc, t)) {
         return 2;
     }
-    if (glitch::on(s) || repair::any()) && (0..c.walls.len()).any(|i| fx_special(c, s, cc, i, t)) {
+    if (glitch::on(s) || repair::any() || wfx::on(s)) && (0..c.walls.len()).any(|i| fx_special(c, s, cc, i, t)) {
         return 2;
     }
     let mut k = 0;
@@ -668,6 +674,25 @@ pub(crate) fn render_layers_at(
         for i in 0..c.walls.len() {
             if only.is_none_or(|o| o == i) {
                 repair::draw(&mut pm, 0.0, 0.0, s, c, cc, i, t);
+            }
+        }
+    }
+    // the wiring animations, over each wall
+    if bld == BLD_DRAW && bits & L_PAT != 0 && wfx::on(s) {
+        for (i, w) in c.walls.iter().enumerate() {
+            if only.is_some_and(|o| o != i) {
+                continue;
+            }
+            let b = bs.as_ref().and_then(|(pl, v)| v.get(i).filter(|x| !x.done()).map(|x| (pl.walls[i].pc.clone(), x.cnt, x.fdy)));
+            let (pc, cnt, fdy) = match b {
+                Some(b) => b,
+                None => (std::rc::Rc::new(pieces(&W::of(w))), usize::MAX, 0.0),
+            };
+            // drawn on a copy of the wall's rectangle (the glow adds light to what is under it), then put back
+            let (x, y) = (num(w, "ox") as i32, num(w, "oy") as i32);
+            if let Some(mut q) = crop(&pm, x, y, pc.bw.max(1) as u32, pc.bh.max(1) as u32) {
+                wfx::draw(&mut q, s, c, cc, i, &pc, cnt, fdy, t, &ps);
+                pm.draw_pixmap(x, y, q.as_ref(), &tiny_skia::PixmapPaint { blend_mode: tiny_skia::BlendMode::Source, ..Default::default() }, Transform::identity(), None);
             }
         }
     }

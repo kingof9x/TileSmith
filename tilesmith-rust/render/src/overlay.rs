@@ -14,7 +14,7 @@ use tiny_skia::{
 };
 
 /// data port colours (PC)
-const PC: [&str; 8] = [
+pub(crate) const PC: [&str; 8] = [
     "#ff4d4d", "#4dff88", "#4da6ff", "#ffd24d", "#d24dff", "#4dfff0", "#ff944d", "#b0ff4d",
 ];
 // the layers drawn (layered export): bits of crate::L_*; everything by default
@@ -34,11 +34,11 @@ fn lit_n() -> usize {
 }
 
 /// power circuit colours (POWC)
-const POWC: [&str; 6] = [
+pub(crate) const POWC: [&str; 6] = [
     "#ff9f1c", "#ffd166", "#06d6a0", "#4cc9f0", "#ef476f", "#c77dff",
 ];
 /// phase colours (PHC)
-const PHC: [&str; 3] = ["#ffffff", "#f59e0b", "#3b82f6"];
+pub(crate) const PHC: [&str; 3] = ["#ffffff", "#f59e0b", "#3b82f6"];
 const RED: &str = "#ff3b3b";
 
 fn rgba(r: u8, g: u8, b: u8, a: f32) -> Color {

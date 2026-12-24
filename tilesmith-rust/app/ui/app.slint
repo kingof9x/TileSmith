@@ -230,7 +230,8 @@ component RangeField inherits HorizontalLayout {
         init => { self.value = f.num; }
         released(v) => { P.set(f.key, v); }
     }
-    Text { text: sl.value; color: C.tx; font-size: 13px; vertical-alignment: center; min-width: 32px; }
+    // the shown value (e.g. "1 (classic)", "60%") until the slider is moved
+    Text { text: sl.value == f.num && f.text != "" ? f.text : sl.value; color: C.tx; font-size: 13px; vertical-alignment: center; min-width: 32px; }
 }
 
 component FieldView inherits VerticalLayout {

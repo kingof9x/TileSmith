@@ -1484,6 +1484,7 @@ fn tree(p: &Project, ui: &Ui, icons: &Icons) -> Vec<N> {
             sub("dvd", "DVD screensaver", "", false, dv),
             sub("build", "LED build", "", true, bs),
             sub("gl", "Tile faults", "", false, gl_rows(p, ui)),
+            sub("wfx", "Wiring animation", "", false, wfx_rows(p)),
             sub("tech", "Technicians", "", false, tech_rows(p)),
             sub("vid", "Video export", "", false, video_rows(p, ui)),
             sub("gpu", "Display", "", false, gp),
@@ -1519,6 +1520,34 @@ pub fn crew_list(p: &Project) -> Vec<serde_json::Value> {
         .map(|((n, s), h)| serde_json::json!([n, s, null, h, ""]))
         .collect(),
     }
+}
+
+/// Animation Options › Wiring animation: data and power cable effects, detail, size, depth
+fn wfx_rows(p: &Project) -> Vec<N> {
+    use tilesmith_render::wfx::{WFXD, WFXP};
+    let det = p.get_f("wfxDet");
+    let mut v = vec![
+        N::Row(vec![wide(sel(p, "wfxD", "Data cables", &WFXD)), wide(sel(p, "wfxP", "Power cables", &WFXP))]),
+        N::Row(vec![
+            rng(p, "wfxDet", "Detail", 1.0, 6.0, 1.0, if det == 1.0 { "1 (classic)".into() } else { format!("{}×", js(det)) }),
+            rng(p, "wfxSize", "Size", 40.0, 100.0, 5.0, format!("{}%", js(p.get_f("wfxSize")))),
+        ]),
+        N::Row(vec![chk(p, "wfxDepth", "Depth (shadow, glow and lit tile edges)")]),
+    ];
+    let mut a = vec![];
+    if p.get_s("wfxD") != "Off" && !(p.get_b("showData") && tilesmith_core::wiring::proc_on(&p.s)) {
+        a.push("Data: pick an LED processor and tick Show data paths under Engineering to see it.");
+    }
+    if p.get_s("wfxP") != "Off" && !(p.get_b("showPow") && tilesmith_core::power::pd_on(&p.s)) {
+        a.push("Power: pick a power distribution and tick Show power runs on the canvas to see it.");
+    }
+    if !a.is_empty() {
+        v.push(N::Note(a.join(" "), 3));
+    }
+    v.push(note("Pixel-art animations that play over the data paths and power runs, on the canvas and every output. Signal packets run each port's cable from P to R. Run the cable lays each cable tile by tile, then packets flow. Electric arc sends a crackling pulse along each circuit. Power up switches each circuit on tile by tile. Firecon burns along each circuit like a fuse. Run the cable and Power up repeat every few seconds."));
+    v.push(note("Detail splits each animation pixel into finer pixels so the animations stay crisp on very large screens (1 = the classic chunky look). Size makes the effects smaller. Depth adds a drop shadow, a soft blocky glow and lit tile edges."));
+    v.push(note("More styles: Light pulse sends a bright comet down each data cable. Data snake eats a data bit on every tile. Binary stream marches 0s and 1s along. Plasma makes each circuit glow like a plasma tube. Spark shower makes each tile's power connector spit sparks. Overload heats each circuit until it glows red hot and smokes."));
+    v
 }
 
 /// Animation Options › Tile faults: the fault, which tiles, picking them, Start tile faults and Fix glitch
