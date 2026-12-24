@@ -21,6 +21,9 @@ sys-locale = "0.3"
 [target.'cfg(not(target_os = "android"))'.dependencies]
 libloading = "0.8"
 rfd = "0.15"
+# Check for updates and the Add-ons downloads (GitHub, NDI®, ffmpeg); the system's certificates and proxy settings
+ureq = { version = "2", default-features = false, features = ["tls", "native-certs", "proxy-from-env"] }
+sha2 = "0.10"
 # Skia on wgpu draws the window and the canvas with the graphics card: Direct3D 12 on Windows, Metal on a Mac,
 # Vulkan on Linux (gpu.rs)
 slint = { version = "1.19", features = ["renderer-skia", "unstable-wgpu-30", "unstable-winit-030"] }

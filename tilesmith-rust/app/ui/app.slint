@@ -1,9 +1,11 @@
 // TileSmith's window: left settings panel, toolbar, the canvas preview and the Engineering data panel.
 // Wide windows show three columns like today's app; under 900 px it stacks like the phone layout.
 // The canvas picture and every figure come from Rust (main.rs); this file only lays them out.
-import { ComboBox, LineEdit, ScrollView, Palette } from "std-widgets.slint";
+import { ComboBox, LineEdit, ScrollView, Palette, TextEdit } from "std-widgets.slint";
 import "../../fonts/JetBrainsMono-Regular.ttf";
 import "../../fonts/JetBrainsMono-Bold.ttf";
+import "../../fonts/OpenDyslexic-Regular.otf";
+import "../../fonts/OpenDyslexic-Bold.otf";
 
 // Colours follow the system light/dark setting (Palette.color-scheme), with TileSmith's own light and dark colours.
 // The accent comes from Windows (Settings › Personalization › Colors); main.rs sets it, and it falls back to
@@ -25,6 +27,14 @@ export global C {
     out property <color> view: dark ? #0d1217 : #e9ecef;
     // text on an accent-filled box: black on light accents, white on dark ones
     out property <color> on-ac: ac.to-oklch().lightness > 0.65 ? #000000 : #ffffff;
+}
+
+// Languages (lang.rs): every text the window shows goes through L.t, which returns it in the chosen language (or the
+// English when there is no translation). rev changes when the language does, so every text is looked up again.
+export global L {
+    in property <int> rev;
+    pure callback tr(string, int) -> string;
+    public pure function t(s: string) -> string { return tr(s, rev); }
 }
 
 // an Engineering data row; kind 0 plain, 1 warning, 2 heading
@@ -84,6 +94,66 @@ export global S {
     callback redo();
 }
 
+// an add-on row: ad = its button's action ("ndi", "ff", "" = none), ok = there, st = its state, btn = the button's text
+export struct AddonRow { ad: string, name: string, ok: bool, st: string, btn: string, note: string }
+export global I {
+    in-out property <bool> open;
+    // how far the Info window is scrolled (tests set it; a mouse wheel moves it)
+    in-out property <length> info-y;
+    // "Version 4.0.0 · build 2026-12-24"
+    in property <string> ver;
+    // the desktop app: NDI®, Spout / Syphon and the Add-ons are shown
+    in property <bool> desk;
+    in property <string> ndi-inc;
+    in property <string> upd-msg;
+    // the Update now / Download button ("" = no buttons)
+    in property <string> upd-dl;
+    in property <bool> upd-busy;
+    in property <bool> upd-auto;
+    in property <[AddonRow]> addons;
+    in property <bool> addon-busy;
+    in property <bool> addon-ask;
+    in property <int> font;
+    in property <int> lang;
+    // the window's font family (Preferences › UI font)
+    in property <string> font-family: "JetBrains Mono";
+    in-out property <bool> confirm-reset;
+    in property <string> copied;
+    // the notices in the bottom-right corner ("" = none): a newer version, missing add-ons
+    in property <string> note-upd;
+    in property <string> note-upd-btn;
+    in property <string> note-add;
+    callback show(bool);
+    callback link(string);
+    callback upd-check();
+    callback upd-get();
+    callback pref(string, string);
+    callback addon(string);
+    callback addon-re();
+    callback ndi-lic();
+    callback sh-lic();
+    callback reset();
+    callback copy-email();
+    callback manual();
+    // a notice's button: upd-dl, upd-notes, upd-x, add-go, add-x, add-never
+    callback note(string);
+    // Report a bug: the screenshot with the markup, its size in pixels, the pen
+    in-out property <bool> bug-open;
+    in property <image> bug-img;
+    in property <float> bug-w: 1;
+    in property <float> bug-h: 1;
+    in-out property <color> pen: #e5484d;
+    in-out property <float> pen-w: 4;
+    callback bug();
+    callback bug-down(float, float);
+    callback bug-move(float, float);
+    callback bug-up();
+    callback bug-undo();
+    callback bug-clear();
+    callback bug-send(string);
+    callback bug-cancel();
+}
+
 component AccentSlider inherits Rectangle {
     in property <float> minimum: 0;
     in property <float> maximum: 1;
@@ -125,7 +195,7 @@ component Btn inherits Rectangle {
     background: on || (ta.has-hover && enabled) ? C.btn-on : C.btn;
     animate background, border-color { duration: 120ms; }
     lbl := Text {
-        text: root.text;
+        text: L.t(root.text);
         color: !enabled ? C.off : on ? C.ac : C.tx;
         font-size: 13px;
         horizontal-alignment: center;
@@ -141,10 +211,10 @@ component KVRow inherits Rectangle {
     background: r.kind == 1 ? C.am.with-alpha(0.12) : transparent;
     hl := HorizontalLayout {
         padding-top: 5px; padding-bottom: 5px; spacing: 10px;
-        if r.kind == 2: Text { text: r.k; color: C.tx; font-weight: 700; font-size: 13px; wrap: word-wrap; }
-        if r.kind == 3: Text { text: r.k; color: C.mu; font-size: 12px; wrap: word-wrap; }
-        if r.kind < 2: Text { text: r.k; color: r.kind == 1 ? C.am : C.tx; font-weight: r.kind == 1 ? 700 : 400; font-size: 13px; wrap: word-wrap; vertical-alignment: top; max-width: 150px; horizontal-stretch: 0; }
-        if r.kind < 2: Text { text: r.v; color: r.kind == 1 ? C.am : C.tx; font-size: 13px; wrap: word-wrap; horizontal-alignment: right; vertical-alignment: top; horizontal-stretch: 1; }
+        if r.kind == 2: Text { text: L.t(r.k); color: C.tx; font-weight: 700; font-size: 13px; wrap: word-wrap; }
+        if r.kind == 3: Text { text: L.t(r.k); color: C.mu; font-size: 12px; wrap: word-wrap; }
+        if r.kind < 2: Text { text: L.t(r.k); color: r.kind == 1 ? C.am : C.tx; font-weight: r.kind == 1 ? 700 : 400; font-size: 13px; wrap: word-wrap; vertical-alignment: top; max-width: 150px; horizontal-stretch: 0; }
+        if r.kind < 2: Text { text: L.t(r.v); color: r.kind == 1 ? C.am : C.tx; font-size: 13px; wrap: word-wrap; horizontal-alignment: right; vertical-alignment: top; horizontal-stretch: 1; }
     }
     Rectangle { y: parent.height - 1px; height: 1px; background: C.row; }
 }
@@ -154,10 +224,10 @@ component Head inherits VerticalLayout {
     HorizontalLayout {
         spacing: 8px;
         alignment: start;
-        Text { text: "TileSmith"; font-size: 20px; font-weight: 700; color: C.tx; }
-        Text { text: S.version; font-size: 11px; color: C.am; vertical-alignment: center; }
+        Text { text: L.t("TileSmith"); font-size: 20px; font-weight: 700; color: C.tx; }
+        Text { text: L.t(S.version); font-size: 11px; color: C.am; vertical-alignment: center; }
     }
-    Text { text: "LED Wall Pixel Map & Test Pattern Generator"; color: C.mu; font-size: 13px; wrap: word-wrap; }
+    Text { text: L.t("LED Wall Pixel Map & Test Pattern Generator"); color: C.mu; font-size: 13px; wrap: word-wrap; }
 }
 
 // ---------- the left panel: Rust (panel.rs) describes every row; these components draw them and send edits back
@@ -215,7 +285,7 @@ component CheckField inherits Rectangle {
             animate background { duration: 120ms; }
             Text { text: "✓"; visible: f.on; color: C.on-ac; font-size: 13px; font-weight: 700; }
         }
-        Text { text: f.label; color: C.tx; font-size: 13px; wrap: word-wrap; vertical-alignment: center; horizontal-stretch: 1; }
+        Text { text: L.t(f.label); color: C.tx; font-size: 13px; wrap: word-wrap; vertical-alignment: center; horizontal-stretch: 1; }
     }
     TouchArea { clicked => { P.set(f.key, f.on ? "false" : "true"); } }
 }
@@ -231,7 +301,7 @@ component RangeField inherits HorizontalLayout {
         released(v) => { P.set(f.key, v); }
     }
     // the shown value (e.g. "1 (classic)", "60%") until the slider is moved
-    Text { text: sl.value == f.num && f.text != "" ? f.text : sl.value; color: C.tx; font-size: 13px; vertical-alignment: center; min-width: 32px; }
+    Text { text: L.t(sl.value == f.num && f.text != "" ? f.text : sl.value); color: C.tx; font-size: 13px; vertical-alignment: center; min-width: 32px; }
 }
 
 component FieldView inherits VerticalLayout {
@@ -239,7 +309,7 @@ component FieldView inherits VerticalLayout {
     min-width: 50px;
     spacing: 3px;
     alignment: end;
-    if f.kind != 2: Text { text: f.label; color: C.mu; font-size: 12px; wrap: word-wrap; }
+    if f.kind != 2: Text { text: L.t(f.label); color: C.mu; font-size: 12px; wrap: word-wrap; }
     if f.kind == 0 || f.kind == 3: TextField { f: root.f; }
     if f.kind == 1: SelField { f: root.f; }
     if f.kind == 2: CheckField { f: root.f; }
@@ -251,7 +321,7 @@ component FieldView inherits VerticalLayout {
     if f.kind == 5: RangeField { f: root.f; }
     if f.kind == 6: Rectangle {
         height: 32px; border-radius: 4px; background: C.row;
-        Text { x: 8px; text: f.text; color: C.tx; font-size: 13px; }
+        Text { x: 8px; text: L.t(f.text); color: C.tx; font-size: 13px; }
     }
 }
 
@@ -263,8 +333,8 @@ component ItemView inherits VerticalLayout {
         Rectangle { y: 0; height: 1px; background: C.ln; }
         HorizontalLayout {
             spacing: 8px;
-            Text { text: it.open ? "▾" : "▸"; color: C.ac; vertical-alignment: center; font-size: 14px; }
-            Text { text: it.title; color: C.ac; font-weight: 700; font-size: 14px; vertical-alignment: center; horizontal-stretch: 1; }
+            Text { text: L.t(it.open ? "▾" : "▸"); color: C.ac; vertical-alignment: center; font-size: 14px; }
+            Text { text: L.t(it.title); color: C.ac; font-weight: 700; font-size: 14px; vertical-alignment: center; horizontal-stretch: 1; }
         }
         TouchArea { clicked => { P.toggle(it.id); } double-clicked => { P.keep(it.id); } }
     }
@@ -274,9 +344,9 @@ component ItemView inherits VerticalLayout {
         background: sta.has-hover ? C.row : transparent;
         HorizontalLayout {
             padding-left: 4px; padding-right: 4px; spacing: 6px;
-            Text { text: it.open ? "▾" : "▸"; color: C.mu; vertical-alignment: center; }
-            Text { text: it.title; color: C.tx; font-weight: 700; font-size: 13px; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
-            if it.text != "": Text { text: it.text; color: C.am; font-size: 11px; vertical-alignment: center; overflow: elide; max-width: 120px; }
+            Text { text: L.t(it.open ? "▾" : "▸"); color: C.mu; vertical-alignment: center; }
+            Text { text: L.t(it.title); color: C.tx; font-weight: 700; font-size: 13px; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+            if it.text != "": Text { text: L.t(it.text); color: C.am; font-size: 11px; vertical-alignment: center; overflow: elide; max-width: 120px; }
         }
         sta := TouchArea { clicked => { P.toggle(it.id); } double-clicked => { P.keep(it.id); } }
     }
@@ -288,13 +358,13 @@ component ItemView inherits VerticalLayout {
     }
     if it.kind == 3: FlexboxLayout {
         spacing: 6px;
-        for a in it.acts: Btn { text: a.label; on: a.on; enabled: a.enabled; clicked => { P.act(a.a, a.v); } }
+        for a in it.acts: Btn { text: L.t(a.label); on: a.on; enabled: a.enabled; clicked => { P.act(a.a, a.v); } }
     }
     if it.kind == 4: Text {
-        text: it.text; wrap: word-wrap; font-size: 12px;
+        text: L.t(it.text); wrap: word-wrap; font-size: 12px;
         color: it.tone == 1 ? C.am : it.tone == 2 ? #ff6b6b : it.tone == 3 ? C.tx : C.mu;
     }
-    if it.kind == 5: Text { text: it.title; color: C.mu; font-weight: 700; font-size: 12px; wrap: word-wrap; }
+    if it.kind == 5: Text { text: L.t(it.title); color: C.mu; font-weight: 700; font-size: 12px; wrap: word-wrap; }
     if it.kind == 6: VerticalLayout {
         spacing: 4px;
         for a in it.acts: Rectangle {
@@ -304,8 +374,8 @@ component ItemView inherits VerticalLayout {
             background: a.on || lta.has-hover ? C.btn-on : C.btn;
             VerticalLayout {
                 padding: 7px; spacing: 2px;
-                Text { text: a.label; color: a.on ? C.ac : C.tx; font-weight: 700; font-size: 13px; overflow: elide; }
-                if a.sub != "": Text { text: a.sub; color: C.mu; font-size: 11px; wrap: word-wrap; }
+                Text { text: L.t(a.label); color: a.on ? C.ac : C.tx; font-weight: 700; font-size: 13px; overflow: elide; }
+                if a.sub != "": Text { text: L.t(a.sub); color: C.mu; font-size: 11px; wrap: word-wrap; }
             }
             lta := TouchArea { clicked => { P.act(a.a, a.v); } }
         }
@@ -441,18 +511,18 @@ component MenuRow inherits Rectangle {
     height: 28px;
     border-radius: 4px;
     background: ta.has-hover && enabled ? C.btn-on : transparent;
-    Text { x: 8px; text: root.text; color: enabled ? C.tx : C.off; font-size: 13px; overflow: elide; width: parent.width - 16px; }
+    Text { x: 8px; text: L.t(root.text); color: enabled ? C.tx : C.off; font-size: 13px; overflow: elide; width: parent.width - 16px; }
     ta := TouchArea { enabled: root.enabled; clicked => { root.clicked(); } }
 }
 
 component Toolbar inherits FlexboxLayout {
     spacing: 6px;
     padding: 6px;
-    Btn { text: "New Project"; clicked => { S.new-project(); } }
-    Btn { text: "Save"; clicked => { S.save-project(); } }
-    Btn { text: "Open"; clicked => { S.open-project(); } }
+    Btn { text: L.t("New Project"); clicked => { S.new-project(); } }
+    Btn { text: L.t("Save"); clicked => { S.save-project(); } }
+    Btn { text: L.t("Open"); clicked => { S.open-project(); } }
     undo-btn := Btn {
-        text: S.undo-labels.length > 0 ? "Undo (" + S.undo-labels.length + ") ▾" : "Undo ▾";
+        text: L.t(S.undo-labels.length > 0 ? "Undo (" + S.undo-labels.length + ") ▾" : "Undo ▾");
         clicked => { undo-menu.show(); }
         undo-menu := PopupWindow {
             x: 0; y: parent.height + 2px;
@@ -462,31 +532,31 @@ component Toolbar inherits FlexboxLayout {
                 drop-shadow-blur: 12px; drop-shadow-color: #00000060;
                 VerticalLayout {
                     padding: 4px; spacing: 0;
-                    if S.redo-label != "": MenuRow { text: "Redo: " + S.redo-label; clicked => { S.redo(); } }
-                    if S.undo-labels.length > 0: Text { text: "Click a change to go back to just before it"; color: C.mu; font-size: 11px; }
-                    for l[i] in S.undo-labels: MenuRow { text: (i + 1) + ". " + l; clicked => { S.undo(i + 1); } }
-                    if S.undo-labels.length == 0: MenuRow { text: "Nothing to undo yet"; enabled: false; }
+                    if S.redo-label != "": MenuRow { text: L.t("Redo: " + S.redo-label); clicked => { S.redo(); } }
+                    if S.undo-labels.length > 0: Text { text: L.t("Click a change to go back to just before it"); color: C.mu; font-size: 11px; }
+                    for l[i] in S.undo-labels: MenuRow { text: L.t((i + 1) + ". " + l); clicked => { S.undo(i + 1); } }
+                    if S.undo-labels.length == 0: MenuRow { text: L.t("Nothing to undo yet"); enabled: false; }
                 }
             }
         }
     }
-    Btn { text: "Show entire canvas"; clicked => { V.fit(); } }
-    Btn { text: "Center canvas"; clicked => { V.center(); } }
-    Btn { text: "Data"; on: S.tog-data; clicked => { P.act("dwtog", ""); } }
-    Btn { text: "Power"; on: S.tog-pow; clicked => { P.act("pwtog", ""); } }
-    Btn { text: "Phase"; on: S.tog-phase; clicked => { P.act("phtog", ""); } }
-    Btn { text: "Next pattern"; clicked => { S.next-pattern(); } }
+    Btn { text: L.t("Show entire canvas"); clicked => { V.fit(); } }
+    Btn { text: L.t("Center canvas"); clicked => { V.center(); } }
+    Btn { text: L.t("Data"); on: S.tog-data; clicked => { P.act("dwtog", ""); } }
+    Btn { text: L.t("Power"); on: S.tog-pow; clicked => { P.act("pwtog", ""); } }
+    Btn { text: L.t("Phase"); on: S.tog-phase; clicked => { P.act("phtog", ""); } }
+    Btn { text: L.t("Next pattern"); clicked => { S.next-pattern(); } }
     // desktop only: NDI® and Spout / Syphon output (sh-name is "" where neither exists)
-    if !S.phone: Btn { text: S.ndi-on ? "Stop NDI®" : "Start NDI®"; on: S.ndi-on; clicked => { P.act("ndi", ""); } }
-    if !S.phone && S.sh-name != "": Btn { text: (S.sh-on ? "Stop " : "Start ") + S.sh-name; on: S.sh-on; clicked => { P.act("share", ""); } }
-    Btn { text: S.bld-on ? "Stop LED Build" : "Start LED Build"; on: S.bld-on; clicked => { P.act("bldgo", ""); } }
-    Btn { text: S.dvd-on ? "Stop DVD Screensaver" : "Start DVD Screensaver"; on: S.dvd-on; clicked => { P.act("dvdgo", ""); } }
-    Btn { text: S.gl-on ? "Stop Tile Faults" : "Start Tile Faults"; on: S.gl-on; clicked => { P.act("glgo", ""); } }
-    Btn { text: "Export PNG"; clicked => { S.export-png(); } }
-    Btn { text: "Export PDF"; clicked => { S.export-pdf(); } }
-    Btn { text: "Export binder"; clicked => { P.act("binder", ""); } }
+    if !S.phone: Btn { text: L.t(S.ndi-on ? "Stop NDI®" : "Start NDI®"); on: S.ndi-on; clicked => { P.act("ndi", ""); } }
+    if !S.phone && S.sh-name != "": Btn { text: L.t((S.sh-on ? "Stop " : "Start ") + S.sh-name); on: S.sh-on; clicked => { P.act("share", ""); } }
+    Btn { text: L.t(S.bld-on ? "Stop LED Build" : "Start LED Build"); on: S.bld-on; clicked => { P.act("bldgo", ""); } }
+    Btn { text: L.t(S.dvd-on ? "Stop DVD Screensaver" : "Start DVD Screensaver"); on: S.dvd-on; clicked => { P.act("dvdgo", ""); } }
+    Btn { text: L.t(S.gl-on ? "Stop Tile Faults" : "Start Tile Faults"); on: S.gl-on; clicked => { P.act("glgo", ""); } }
+    Btn { text: L.t("Export PNG"); clicked => { S.export-png(); } }
+    Btn { text: L.t("Export PDF"); clicked => { S.export-pdf(); } }
+    Btn { text: L.t("Export binder"); clicked => { P.act("binder", ""); } }
     Btn {
-        text: "Export layers ▾";
+        text: L.t("Export layers ▾");
         clicked => { S.lyr-open(); lyr-menu.show(); }
         lyr-menu := PopupWindow {
             x: 0; y: parent.height + 2px;
@@ -497,14 +567,14 @@ component Toolbar inherits FlexboxLayout {
                 drop-shadow-blur: 12px; drop-shadow-color: #00000060;
                 VerticalLayout {
                     padding: 12px; spacing: 8px;
-                    Text { text: "Export layers"; color: C.tx; font-size: 15px; font-weight: 700; }
-                    Text { text: "The pixel map as one file with the pattern, tile grid, labels and paths on separate layers, for Photoshop, Illustrator, Inkscape, GIMP or Photopea. One file per canvas."; color: C.mu; font-size: 12px; wrap: word-wrap; }
+                    Text { text: L.t("Export layers"); color: C.tx; font-size: 15px; font-weight: 700; }
+                    Text { text: L.t("The pixel map as one file with the pattern, tile grid, labels and paths on separate layers, for Photoshop, Illustrator, Inkscape, GIMP or Photopea. One file per canvas."); color: C.mu; font-size: 12px; wrap: word-wrap; }
                     HorizontalLayout {
                         spacing: 6px; alignment: start;
-                        Btn { text: "SVG"; on: S.lyr-fmt == "svg"; clicked => { S.lyr-set-fmt("svg"); } }
-                        Btn { text: "PSD (Photoshop layers)"; on: S.lyr-fmt == "psd"; clicked => { S.lyr-set-fmt("psd"); } }
+                        Btn { text: L.t("SVG"); on: S.lyr-fmt == "svg"; clicked => { S.lyr-set-fmt("svg"); } }
+                        Btn { text: L.t("PSD (Photoshop layers)"); on: S.lyr-fmt == "psd"; clicked => { S.lyr-set-fmt("psd"); } }
                     }
-                    Text { text: "Layers"; color: C.tx; font-size: 13px; font-weight: 600; }
+                    Text { text: L.t("Layers"); color: C.tx; font-size: 13px; font-weight: 600; }
                     for l in S.lyr-items: Rectangle {
                         height: 24px;
                         HorizontalLayout {
@@ -517,22 +587,22 @@ component Toolbar inherits FlexboxLayout {
                                 background: l.on && l.enabled ? C.ac : transparent;
                                 Text { text: "✓"; visible: l.on && l.enabled; color: C.on-ac; font-size: 13px; font-weight: 700; }
                             }
-                            Text { text: l.label + (l.enabled ? "" : " (" + l.sub + ")"); color: l.enabled ? C.tx : C.off; font-size: 13px; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+                            Text { text: L.t(l.label + (l.enabled ? "" : " (" + l.sub + ")")); color: l.enabled ? C.tx : C.off; font-size: 13px; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
                         }
                         TouchArea { enabled: l.enabled; clicked => { S.lyr-toggle(l.a); } }
                     }
-                    Text { text: "Labels and paths follow what the canvas shows: Tile IDs and positions, Data and Power. Every layer is a picture."; color: C.mu; font-size: 12px; wrap: word-wrap; }
+                    Text { text: L.t("Labels and paths follow what the canvas shows: Tile IDs and positions, Data and Power. Every layer is a picture."); color: C.mu; font-size: 12px; wrap: word-wrap; }
                     HorizontalLayout {
                         alignment: end; spacing: 6px;
-                        Btn { text: "Cancel"; clicked => { lyr-menu.close(); } }
-                        Btn { text: "Save"; on: true; clicked => { lyr-menu.close(); S.lyr-save(); } }
+                        Btn { text: L.t("Cancel"); clicked => { lyr-menu.close(); } }
+                        Btn { text: L.t("Save"); on: true; clicked => { lyr-menu.close(); S.lyr-save(); } }
                     }
                 }
             }
         }
     }
     Btn {
-        text: "Resolume XML ▾";
+        text: L.t("Resolume XML ▾");
         clicked => { res-menu.show(); }
         res-menu := PopupWindow {
             x: 0; y: parent.height + 2px;
@@ -542,19 +612,22 @@ component Toolbar inherits FlexboxLayout {
                 drop-shadow-blur: 12px; drop-shadow-color: #00000060;
                 VerticalLayout {
                     padding: 4px; spacing: 0;
-                    for o in ["One slice per LED wall", "One slice per tile"]: MenuRow { text: o; clicked => { S.export-resolume(o); } }
+                    for o in ["One slice per LED wall", "One slice per tile"]: MenuRow { text: L.t(o); clicked => { S.export-resolume(o); } }
                 }
             }
         }
     }
-    Btn { text: S.hide-eng ? "Show Engineering Data" : "Hide Engineering Data"; clicked => { P.act("engtog", ""); } }
+    Btn { text: L.t("ⓘ Info"); clicked => { I.show(true); } }
+    Btn { text: L.t("📖 Manual"); clicked => { I.manual(); } }
+    Btn { text: L.t("Report a bug / feedback"); clicked => { I.bug(); } }
+    Btn { text: L.t(S.hide-eng ? "Show Engineering Data" : "Hide Engineering Data"); clicked => { P.act("engtog", ""); } }
     HorizontalLayout {
         spacing: 8px;
-        Text { text: "Zoom"; color: C.mu; font-size: 11px; vertical-alignment: center; }
+        Text { text: L.t("Zoom"); color: C.mu; font-size: 11px; vertical-alignment: center; }
         ZoomSlider { width: 130px; }
-        Text { text: round(V.z * 100) + "%" + S.fps; color: C.mu; font-size: 13px; vertical-alignment: center; }
+        Text { text: L.t(round(V.z * 100) + "%" + S.fps); color: C.mu; font-size: 13px; vertical-alignment: center; }
     }
-    Text { text: S.status; color: C.mu; font-size: 12px; vertical-alignment: center; wrap: word-wrap; width: min(self.preferred-width, max(200px, V.vw - 12px)); }
+    Text { text: L.t(S.status); color: C.mu; font-size: 12px; vertical-alignment: center; wrap: word-wrap; width: min(self.preferred-width, max(200px, V.vw - 12px)); }
 }
 
 // the Locations strip above the viewport: a chip per location hides or shows its walls in the viewport
@@ -562,7 +635,7 @@ component ZStrip inherits Rectangle {
     background: C.pn;
     HorizontalLayout {
         padding: 6px; padding-left: 10px; spacing: 6px; alignment: start;
-        Text { text: "Locations"; color: C.tx; font-weight: 700; font-size: 13px; vertical-alignment: center; }
+        Text { text: L.t("Locations"); color: C.tx; font-weight: 700; font-size: 13px; vertical-alignment: center; }
         for ch in V.zchips: Rectangle {
             height: 27px;
             min-width: zl.preferred-width + 34px;
@@ -572,10 +645,10 @@ component ZStrip inherits Rectangle {
             background: C.btn;
             opacity: ch.on ? 1 : 0.5;
             Rectangle { x: 9px; width: 12px; height: 12px; border-radius: 6px; background: ch.col; }
-            zl := Text { x: 26px; text: ch.label; color: C.tx; font-size: 12px; }
+            zl := Text { x: 26px; text: L.t(ch.label); color: C.tx; font-size: 12px; }
             zta := TouchArea { clicked => { V.keys-req += 1; P.act(ch.a, ch.v); } }
         }
-        if V.zany-hidden: Btn { text: "Show all"; height: 27px; clicked => { P.act("zshowall", ""); } }
+        if V.zany-hidden: Btn { text: L.t("Show all"); height: 27px; clicked => { P.act("zshowall", ""); } }
     }
 }
 
@@ -624,8 +697,8 @@ component TrayChip inherits Rectangle {
         padding: 5px; padding-left: 7px; padding-right: 7px; spacing: 4px;
         HorizontalLayout {
             spacing: 6px;
-            Text { text: c.name; color: C.tx; font-size: 12px; font-weight: 700; horizontal-stretch: 0; }
-            Text { text: c.sub; color: C.mu; font-size: 12px; overflow: elide; horizontal-stretch: 1; }
+            Text { text: L.t(c.name); color: C.tx; font-size: 12px; font-weight: 700; horizontal-stretch: 0; }
+            Text { text: L.t(c.sub); color: C.mu; font-size: 12px; overflow: elide; horizontal-stretch: 1; }
         }
         for row in [c.circs, c.circs2]: HorizontalLayout {
             spacing: 3px; alignment: start;
@@ -634,7 +707,7 @@ component TrayChip inherits Rectangle {
                 width: cl.preferred-width + 8px;
                 border-radius: 4px; border-width: 1px;
                 border-color: x.has-col ? x.col : C.ln;
-                cl := Text { text: x.label; color: C.tx; font-size: 10.5px; }
+                cl := Text { text: L.t(x.label); color: C.tx; font-size: 10.5px; }
             }
         }
     }
@@ -696,8 +769,8 @@ component TraySlot inherits TrayDrop {
         padding: 6px; spacing: 4px;
         HorizontalLayout {
             spacing: 4px;
-            Text { text: s.name; color: C.mu; font-size: 11px; }
-            Text { text: s.prev; color: C.ac; font-size: 11px; horizontal-stretch: 1; overflow: elide; }
+            Text { text: L.t(s.name); color: C.mu; font-size: 11px; }
+            Text { text: L.t(s.prev); color: C.ac; font-size: 11px; horizontal-stretch: 1; overflow: elide; }
             if s.has: Rectangle {
                 width: 20px; height: 18px; border-radius: 3px;
                 background: xa.has-hover ? C.btn-on : transparent;
@@ -706,7 +779,7 @@ component TraySlot inherits TrayDrop {
             }
         }
         if s.has: TrayChip { c: s.chip; }
-        if !s.has: Text { text: "empty"; color: C.mu; font-size: 12px; }
+        if !s.has: Text { text: L.t("empty"); color: C.mu; font-size: 12px; }
     }
 }
 
@@ -716,18 +789,18 @@ component Tray inherits Rectangle {
         padding: 6px; padding-left: 10px; padding-right: 10px; spacing: 6px;
         HorizontalLayout {
             spacing: 8px;
-            Text { text: "Power tray"; color: C.tx; font-weight: 700; font-size: 13px; vertical-alignment: center; }
+            Text { text: L.t("Power tray"); color: C.tx; font-weight: 700; font-size: 13px; vertical-alignment: center; }
             VerticalLayout {
                 alignment: center;
                 Rectangle {
                     height: 20px; width: fl.preferred-width + 18px; border-radius: 10px; border-width: 1px;
                     border-color: T.flag-kind == 0 ? #22c55e : T.flag-kind == 1 ? #ef4444 : C.mu;
-                    fl := Text { text: T.flag; font-size: 11px; color: T.flag-kind == 0 ? #22c55e : T.flag-kind == 1 ? #ef4444 : C.mu; }
+                    fl := Text { text: L.t(T.flag); font-size: 11px; color: T.flag-kind == 0 ? #22c55e : T.flag-kind == 1 ? #ef4444 : C.mu; }
                 }
             }
-            Text { text: T.hint; color: C.mu; font-size: 12px; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
-            Btn { text: "Balance"; clicked => { T.act("balall", ""); } }
-            Btn { text: T.open ? "Hide" : "Show"; clicked => { T.act("tray", ""); } }
+            Text { text: L.t(T.hint); color: C.mu; font-size: 12px; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+            Btn { text: L.t("Balance"); clicked => { T.act("balall", ""); } }
+            Btn { text: L.t(T.open ? "Hide" : "Show"); clicked => { T.act("tray", ""); } }
         }
         if T.open: VerticalLayout {
             spacing: 8px;
@@ -738,15 +811,15 @@ component Tray inherits Rectangle {
                     padding: 8px; spacing: 6px;
                     HorizontalLayout {
                         spacing: 8px;
-                        Text { text: d.title; color: C.tx; font-weight: 700; font-size: 12px; horizontal-stretch: 0; }
-                        Text { text: d.sub; color: C.mu; font-size: 12px; wrap: word-wrap; horizontal-stretch: 1; }
+                        Text { text: L.t(d.title); color: C.tx; font-weight: 700; font-size: 12px; horizontal-stretch: 0; }
+                        Text { text: L.t(d.sub); color: C.mu; font-size: 12px; wrap: word-wrap; horizontal-stretch: 1; }
                     }
                     if d.slots.length > 0: FlexboxLayout {
                         spacing: 6px;
                         for sl in d.slots: TraySlot { s: sl; }
                     }
-                    if d.note != "": Text { text: d.note; color: C.mu; font-size: 12px; wrap: word-wrap; }
-                    if d.other != "": Text { text: d.other; color: C.mu; font-size: 11px; wrap: word-wrap; }
+                    if d.note != "": Text { text: L.t(d.note); color: C.mu; font-size: 12px; wrap: word-wrap; }
+                    if d.other != "": Text { text: L.t(d.other); color: C.mu; font-size: 11px; wrap: word-wrap; }
                 }
             }
             TrayDrop {
@@ -758,8 +831,8 @@ component Tray inherits Rectangle {
                     padding: 8px; spacing: 6px;
                     HorizontalLayout {
                         spacing: 8px;
-                        Text { text: "Not patched"; color: C.tx; font-weight: 700; font-size: 12px; horizontal-stretch: 0; }
-                        Text { text: "drop a cable here to unpatch it"; color: C.mu; font-size: 12px; horizontal-stretch: 1; }
+                        Text { text: L.t("Not patched"); color: C.tx; font-weight: 700; font-size: 12px; horizontal-stretch: 0; }
+                        Text { text: L.t("drop a cable here to unpatch it"); color: C.mu; font-size: 12px; horizontal-stretch: 1; }
                     }
                     if T.un.length > 0: FlexboxLayout {
                         spacing: 6px;
@@ -769,7 +842,7 @@ component Tray inherits Rectangle {
                             uc := TrayChip { c: c; }
                         }
                     }
-                    if T.un.length == 0: Text { text: "none"; color: C.mu; font-size: 12px; }
+                    if T.un.length == 0: Text { text: L.t("none"); color: C.mu; font-size: 12px; }
                 }
             }
         }
@@ -817,9 +890,9 @@ component Wall inherits Rectangle {
             if !t.hidden: Rectangle { x: 3px; y: 3px; width: parent.width - 6px; height: parent.height - 6px; border-width: 3px; border-color: t.c; }
             if !t.hidden: Rectangle {
                 x: 0; y: 0; width: min(parent.width, tl.preferred-width + 10px); height: 17px; background: t.c; clip: true;
-                tl := Text { x: 5px; y: 2px; text: t.name; color: #ffffff; font-size: 11px; font-weight: 600; }
+                tl := Text { x: 5px; y: 2px; text: L.t(t.name); color: #ffffff; font-size: 11px; font-weight: 600; }
             }
-            if t.hidden: Text { x: 4px; y: 4px; text: t.name + " · hidden"; color: #8a96a0; font-size: 11px; font-weight: 600; }
+            if t.hidden: Text { x: 4px; y: 4px; text: L.t(t.name + " · hidden"); color: #8a96a0; font-size: 11px; font-weight: 600; }
         }
     }
     Path { x: V.x; y: V.y; width: cw; height: ch; viewbox-width: S.cw; viewbox-height: S.ch; commands: V.ol-other; stroke: #ffb30099; stroke-width: 2px; }
@@ -880,23 +953,23 @@ component Wall inherits Rectangle {
         drop-shadow-blur: 10px;
         drop-shadow-color: #00000080;
         drop-shadow-offset-y: 2px;
-        vpl := Text { text: S.gl-pick ? "STOP PICKING FAULTY TILES" : "FIX GLITCH"; color: #ffffff; font-weight: 800; font-size: 13px; letter-spacing: 0.5px; }
+        vpl := Text { text: L.t(S.gl-pick ? "STOP PICKING FAULTY TILES" : "FIX GLITCH"); color: #ffffff; font-weight: 800; font-size: 13px; letter-spacing: 0.5px; }
         TouchArea { mouse-cursor: pointer; clicked => { P.act(S.gl-pick ? "gledit" : "glfix", ""); } }
     }
 }
 
 component Data inherits VerticalLayout {
     spacing: 4px;
-    Text { text: "Engineering data"; font-size: 19px; font-weight: 700; color: C.tx; }
-    for f in S.fit: Text { text: f.k; color: f.kind == 0 ? #3fb950 : #ff6b6b; font-size: 12px; wrap: word-wrap; }
+    Text { text: L.t("Engineering data"); font-size: 19px; font-weight: 700; color: C.tx; }
+    for f in S.fit: Text { text: L.t(f.k); color: f.kind == 0 ? #3fb950 : #ff6b6b; font-size: 12px; wrap: word-wrap; }
     Rectangle { height: 1px; background: C.ln; }
     for sec in S.data: VerticalLayout {
         Rectangle {
             height: 30px;
             HorizontalLayout {
                 spacing: 8px;
-                Text { text: sec.open ? "▾" : "▸"; color: C.ac; vertical-alignment: center; }
-                Text { text: sec.title; color: C.ac; font-weight: 700; font-size: 13px; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+                Text { text: L.t(sec.open ? "▾" : "▸"); color: C.ac; vertical-alignment: center; }
+                Text { text: L.t(sec.title); color: C.ac; font-weight: 700; font-size: 13px; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
             }
             TouchArea { clicked => { S.data-toggle(sec.key); } }
         }
@@ -911,12 +984,263 @@ component Data inherits VerticalLayout {
     }
 }
 
+// ---------- the Info window, Report a bug, and the notices at start (info.rs, bug.rs)
+// a heading and its text in the Info window (dt / dd)
+component DT inherits VerticalLayout {
+    in property <string> k;
+    spacing: 2px;
+    Text { text: L.t(k); color: C.mu; font-size: 12px; font-weight: 700; }
+    @children
+}
+component DD inherits Text {
+    color: C.tx; font-size: 13px; wrap: word-wrap;
+}
+component Small inherits Text {
+    color: C.mu; font-size: 12px; wrap: word-wrap;
+}
+component Link inherits Text {
+    in property <string> url;
+    color: C.ac; font-size: 13px; wrap: word-wrap;
+    TouchArea { mouse-cursor: pointer; clicked => { I.link(root.url); } }
+}
+component Check inherits Rectangle {
+    in property <string> text;
+    in property <bool> on;
+    callback toggled;
+    min-height: max(24px, hl.min-height);
+    preferred-height: max(24px, hl.preferred-height);
+    hl := HorizontalLayout {
+        spacing: 8px;
+        Rectangle {
+            width: 18px; height: 18px; y: 3px; border-radius: 4px;
+            border-width: on ? 0 : 1px; border-color: C.mu; background: on ? C.ac : transparent;
+            Text { text: "✓"; visible: on; color: C.on-ac; font-size: 13px; font-weight: 700; }
+        }
+        Text { text: L.t(root.text); color: C.tx; font-size: 13px; wrap: word-wrap; vertical-alignment: center; horizontal-stretch: 1; }
+    }
+    TouchArea { clicked => { root.toggled(); } }
+}
+component Box inherits VerticalLayout {
+    in property <string> title;
+    spacing: 8px;
+    Rectangle { height: 1px; background: C.ln; }
+    Text { text: L.t(title); color: C.tx; font-size: 13px; font-weight: 700; }
+    @children
+}
+
+component InfoDlg inherits Rectangle {
+    background: #000000a0;
+    TouchArea { clicked => { I.show(false); } }
+    dlg := Rectangle {
+        width: min(640px, root.width - 24px);
+        height: min(body.preferred-height + 2px, root.height - 24px);
+        background: C.pn; border-radius: 10px; border-width: 1px; border-color: C.ln;
+        drop-shadow-blur: 24px; drop-shadow-color: #00000090;
+        TouchArea { }
+        // Copy email puts this text on the clipboard
+        mail := TextInput { x: 0; y: 0; width: 1px; height: 1px; opacity: 0; text: "tilesmithapp@gmail.com"; read-only: true; }
+        sv := ScrollView {
+            content-y <=> I.info-y;
+            body := VerticalLayout {
+                width: sv.visible-width;
+                padding: 20px; spacing: 10px; alignment: start;
+                Text { text: L.t("TileSmith - LED Wall Builder"); color: C.tx; font-size: 20px; font-weight: 700; wrap: word-wrap; }
+                Small { text: L.t(I.ver); }
+                Text { text: L.t("Pixel mapping and an animated tech to build the wall."); color: C.mu; font-size: 13px; wrap: word-wrap; }
+                DT { k: "Concept & development"; DD { text: L.t("Callum Davenport-Lambton"); } }
+                DT { k: "Licence"; DD { text: L.t("© 2026 Callum Davenport-Lambton. The program is free software under the GNU General Public License v3 or later, without any warranty. The animated technician’s artwork, character design, name and logo are not under the GPL: all rights reserved. Third-party parts keep their own licences."); } }
+                DT { k: "Contact"; Link { text: L.t("tilesmithapp@gmail.com"); url: "mailto:tilesmithapp@gmail.com"; } }
+                DT {
+                    k: "Support the project";
+                    HorizontalLayout {
+                        alignment: start;
+                        Rectangle {
+                            width: kt.preferred-width + 28px; height: 36px; border-radius: 9px;
+                            background: kta.has-hover ? #45b9e8 : #29abe0;
+                            kt := Text { text: L.t("☕ Support on Ko-fi"); color: #ffffff; font-weight: 700; font-size: 13px; }
+                            kta := TouchArea { mouse-cursor: pointer; clicked => { I.link("https://ko-fi.com/kingof9x"); } }
+                        }
+                    }
+                }
+                if I.desk: DT {
+                    k: "NDI® output";
+                    DD { text: L.t("TileSmith uses NDI® to send its master canvas over your network as a live video source. Learn about NDI® at:"); }
+                    Link { text: L.t("https://ndi.video/"); url: "https://ndi.video/"; }
+                    DD { text: L.t("The full NDI® Tools (Studio Monitor, Webcam, Screen Capture and more) are available from:"); }
+                    Link { text: L.t("https://ndi.video/tools/"); url: "https://ndi.video/tools/"; }
+                    DD { text: L.t("NDI® is a registered trademark of Vizrt NDI AB."); font-weight: 700; }
+                }
+                if I.desk: DT {
+                    k: "NDI® license";
+                    Small { text: L.t(I.ndi-inc + " It is distributed under, and its use is subject to, the NDI® SDK License Agreement:"); }
+                    Link { text: L.t("ndi.link/ndisdk_license"); url: "https://ndi.link/ndisdk_license"; font-size: 12px; }
+                    Small { text: L.t("The NDI® runtime uses third-party libraries; their license notices are included with TileSmith. NDI® Tools are not included and are not distributed with TileSmith."); }
+                    HorizontalLayout { alignment: start; Btn { text: L.t("View NDI® license notices"); clicked => { I.ndi-lic(); } } }
+                }
+                if I.desk: DT {
+                    k: "Spout and Syphon";
+                    Small { text: L.t("The Windows app can include SpoutDX from the Spout SDK by Lynn Jarvis (spout.zeal.co), Simplified BSD licence. The Mac app can include the Syphon framework by Tom Butterworth & Anton Marini (syphon.github.io), BSD licence. Their licence texts ship with TileSmith."); }
+                    HorizontalLayout { alignment: start; Btn { text: L.t("View Spout / Syphon licences"); clicked => { I.sh-lic(); } } }
+                }
+                DT { k: "Fonts"; Small { text: L.t("JetBrains Mono by JetBrains s.r.o. and OpenDyslexic by Abbie Gonzalez, both under the SIL Open Font License 1.1."); } }
+                Box {
+                    title: "Updates";
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Btn { text: L.t("Check for updates"); enabled: !I.upd-busy; clicked => { I.upd-check(); } }
+                        Text { text: L.t(I.upd-msg); color: C.tx; font-size: 13px; wrap: word-wrap; vertical-alignment: center; horizontal-stretch: 1; }
+                    }
+                    if I.upd-dl != "": HorizontalLayout {
+                        spacing: 8px; alignment: start;
+                        Btn { text: L.t(I.upd-dl); on: true; enabled: !I.upd-busy; clicked => { I.upd-get(); } }
+                        Btn { text: L.t("Release notes"); clicked => { I.note("upd-notes"); } }
+                    }
+                    if I.desk: Check { text: L.t("Check for updates when TileSmith starts"); on: I.upd-auto; toggled => { I.pref("updAuto", I.upd-auto ? "false" : "true"); } }
+                    Text { text: L.t("Looks for a newer release on GitHub. Nothing is downloaded or installed until you choose Download."); color: C.mu; font-size: 11px; wrap: word-wrap; }
+                }
+                if I.desk: Box {
+                    title: "Add-ons";
+                    Small { text: L.t("Some features use free software from other companies. TileSmith does not include it: it is downloaded from its maker only when you choose to, and you accept its own licence."); }
+                    for a in I.addons: Rectangle {
+                        border-width: 1px; border-color: C.ln; border-radius: 6px;
+                        VerticalLayout {
+                            padding: 8px; padding-left: 10px; padding-right: 10px; spacing: 4px;
+                            HorizontalLayout {
+                                Text { text: L.t(a.name); color: C.tx; font-size: 13px; font-weight: 700; horizontal-stretch: 1; }
+                                Text { text: L.t(a.st); color: a.ok ? C.ac : C.am; font-size: 12px; }
+                            }
+                            if a.btn != "": HorizontalLayout { alignment: start; Btn { text: L.t(a.btn); enabled: !I.addon-busy; clicked => { I.addon(a.ad); } } }
+                            if a.note != "": Text { text: L.t(a.note); color: C.mu; font-size: 11px; wrap: word-wrap; }
+                        }
+                    }
+                    HorizontalLayout { alignment: start; Btn { text: L.t("Check again"); enabled: !I.addon-busy; clicked => { I.addon-re(); } } }
+                    Check { text: L.t("Tell me at start when an add-on is missing"); on: I.addon-ask; toggled => { I.pref("addonAsk", I.addon-ask ? "false" : "true"); } }
+                }
+                Box {
+                    title: "Preferences";
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Text { text: L.t("UI font"); color: C.tx; font-size: 13px; vertical-alignment: center; horizontal-stretch: 1; }
+                        fsel := ComboBox {
+                            width: 220px;
+                            model: [L.t("JetBrains Mono (default)"), "OpenDyslexic", L.t("Current (Barlow)")];
+                            current-index: I.font;
+                            selected(v) => { I.pref("font", self.current-index); }
+                        }
+                    }
+                    Text { text: L.t("Changes the font used by menus, labels and this window. OpenDyslexic is a typeface designed to help with reading. Your choice is saved and restored next time."); color: C.mu; font-size: 11px; wrap: word-wrap; }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Text { text: L.t("Language"); color: C.tx; font-size: 13px; vertical-alignment: center; horizontal-stretch: 1; }
+                        // each language in its own words (never translated)
+                        ComboBox {
+                            width: 220px;
+                            model: ["English", "Español", "Português (Brasil)", "Deutsch", "Français", "简体中文", "日本語", "한국어", "Italiano", "Nederlands"];
+                            current-index: I.lang;
+                            selected(v) => { I.pref("lang", self.current-index); }
+                        }
+                    }
+                    Text { text: L.t("Changes the language of menus, labels and messages. Product names, NDI®, Spout and Syphon stay in English. The translations are first drafts: tell us what reads wrong."); color: C.mu; font-size: 11px; wrap: word-wrap; }
+                }
+                Small { text: L.t("Your crew, canvas, wall, tile model, patterns, uploads and options are saved automatically and restored next time."); }
+                if I.confirm-reset: Text { text: L.t("Reset all saved settings, crew and uploads to defaults? You can undo it with Undo."); color: C.am; font-size: 13px; wrap: word-wrap; }
+                HorizontalLayout {
+                    spacing: 8px; alignment: end;
+                    if !I.confirm-reset: Btn { text: L.t("Reset saved settings"); clicked => { I.confirm-reset = true; } }
+                    if I.confirm-reset: Btn { text: L.t("Cancel"); clicked => { I.confirm-reset = false; } }
+                    if I.confirm-reset: Btn { text: L.t("Yes, reset"); on: true; clicked => { I.confirm-reset = false; I.reset(); } }
+                    Btn {
+                        text: L.t(I.copied != "" ? I.copied : "Copy email");
+                        clicked => { mail.select-all(); mail.copy(); mail.clear-selection(); I.copy-email(); }
+                    }
+                    Btn { text: L.t("Close"); on: true; clicked => { I.show(false); } }
+                }
+            }
+        }
+    }
+}
+
+// Report a bug / feedback: the screenshot to draw on, the pen, a description, then a PNG and a prepared e-mail
+component BugDlg inherits Rectangle {
+    background: #000000a0;
+    TouchArea { clicked => { I.bug-cancel(); } }
+    Rectangle {
+        width: min(1100px, root.width - 24px);
+        height: min(lay.preferred-height, root.height - 24px);
+        background: C.pn; border-radius: 10px; border-width: 1px; border-color: C.ln;
+        drop-shadow-blur: 24px; drop-shadow-color: #00000090;
+        TouchArea { }
+        lay := VerticalLayout {
+            padding: 20px; spacing: 10px;
+            Text { text: L.t("Report a bug / feedback"); color: C.tx; font-size: 20px; font-weight: 700; }
+            Text { text: L.t("Draw on the screenshot to point out the problem, then describe it below."); color: C.mu; font-size: 13px; wrap: word-wrap; }
+            pic := Rectangle {
+                // as large as the window allows, keeping the screenshot's shape
+                property <length> mw: self.width;
+                property <length> mh: max(120px, root.height - 24px - 420px);
+                height: min(mh, mw * I.bug-h / I.bug-w);
+                property <float> k: min(self.width / 1px / I.bug-w, self.height / 1px / I.bug-h);
+                property <length> iw: I.bug-w * k * 1px;
+                property <length> ih: I.bug-h * k * 1px;
+                border-width: 1px; border-color: C.ln;
+                im := Image {
+                    x: (parent.width - iw) / 2; y: (parent.height - ih) / 2; width: iw; height: ih;
+                    source: I.bug-img; image-fit: fill;
+                    TouchArea {
+                        mouse-cursor: crosshair;
+                        pointer-event(e) => {
+                            if e.kind == PointerEventKind.down && e.button == PointerEventButton.left { I.bug-down(self.mouse-x / 1px / pic.k, self.mouse-y / 1px / pic.k); }
+                            if e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel { I.bug-up(); }
+                        }
+                        moved => { if self.pressed { I.bug-move(self.mouse-x / 1px / pic.k, self.mouse-y / 1px / pic.k); } }
+                    }
+                }
+            }
+            HorizontalLayout {
+                spacing: 8px; alignment: start;
+                Text { text: L.t("Pen"); color: C.mu; font-size: 12px; vertical-alignment: center; }
+                for c in [#e5484d, #ffb300, #ffe14d, #3ddc84, #22d3ee, #4c8dff, #ffffff, #000000]: Rectangle {
+                    width: 24px; height: 24px; y: 4px; border-radius: 4px; background: c;
+                    border-width: I.pen == c ? 2px : 1px; border-color: I.pen == c ? C.tx : C.ln;
+                    TouchArea { clicked => { I.pen = c; } }
+                }
+                AccentSlider { width: 140px; y: 4px; minimum: 1; maximum: 14; step: 1; value: I.pen-w; released(v) => { I.pen-w = v; } }
+                Text { text: L.t(round(I.pen-w) + " px"); color: C.mu; font-size: 12px; vertical-alignment: center; }
+                Btn { text: L.t("Undo"); clicked => { I.bug-undo(); } }
+                Btn { text: L.t("Clear markup"); clicked => { I.bug-clear(); } }
+            }
+            Text { text: L.t("Description"); color: C.tx; font-size: 13px; }
+            desc := TextEdit { height: 100px; font-size: 13px; placeholder-text: L.t("What happened? What did you expect?"); wrap: word-wrap; }
+            Text { text: L.t("This saves the marked-up screenshot as a PNG in your Downloads folder, then opens an email to tilesmithapp@gmail.com with your description. Please attach the PNG before sending."); color: C.mu; font-size: 12px; wrap: word-wrap; }
+            HorizontalLayout {
+                spacing: 8px; alignment: end;
+                Btn { text: L.t("Cancel"); clicked => { I.bug-cancel(); } }
+                Btn { text: L.t("Save screenshot & open email"); on: true; clicked => { I.bug-send(desc.text); desc.text = ""; } }
+            }
+        }
+    }
+}
+
+// a notice in the bottom-right corner with its buttons
+component Note inherits Rectangle {
+    in property <string> text;
+    in property <[{a: string, t: string}]> btns;
+    height: nl.preferred-height;
+    background: C.pn; border-radius: 8px; border-width: 1px; border-color: C.am;
+    drop-shadow-blur: 24px; drop-shadow-color: #00000088;
+    nl := VerticalLayout {
+        padding: 10px; padding-left: 12px; padding-right: 12px; spacing: 8px;
+        Text { text: L.t(root.text); color: C.tx; font-size: 13px; wrap: word-wrap; }
+        HorizontalLayout { spacing: 8px; alignment: start; for b in btns: Btn { text: L.t(b.t); clicked => { I.note(b.a); } } }
+    }
+}
+
 export component AppWindow inherits Window {
     title: "TileSmith";
     preferred-width: 1600px;
     preferred-height: 900px;
     background: C.bg;
-    default-font-family: "JetBrains Mono";
+    default-font-family: I.font-family;
     // for screenshots only: MOCK_SCHEME=dark or light overrides the system setting (1 = dark, 2 = light)
     in property <int> force-scheme;
     // moving patterns are drawn in step with the screen's refresh, not on a timer of our own
@@ -928,6 +1252,13 @@ export component AppWindow inherits Window {
         width: 0; height: 0;
         init => { self.focus(); }
         key-pressed(e) => {
+            if e.text == Key.Escape && (I.open || I.bug-open) {
+                if I.bug-open { I.bug-cancel(); } else { I.show(false); }
+                return accept;
+            }
+            if (e.modifiers.control || e.modifiers.meta) && !e.modifiers.alt && I.bug-open {
+                if e.text == "z" || e.text == "Z" { I.bug-undo(); return accept; }
+            }
             if (e.modifiers.control || e.modifiers.meta) && !e.modifiers.alt {
                 if e.text == "z" || e.text == "Z" {
                     if e.modifiers.shift { S.redo(); } else { S.undo(1); }
@@ -985,12 +1316,21 @@ export component AppWindow inherits Window {
             }
         }
     }
+    if I.note-upd != "" || I.note-add != "": VerticalLayout {
+        x: root.width - self.width - 16px; y: root.height - self.preferred-height - 16px;
+        width: min(420px, root.width - 32px);
+        spacing: 8px;
+        if I.note-upd != "": Note { text: I.note-upd; btns: [{a: "upd-dl", t: I.note-upd-btn}, {a: "upd-notes", t: "Release notes"}, {a: "upd-x", t: "Not now"}]; }
+        if I.note-add != "": Note { text: I.note-add; btns: [{a: "add-go", t: "Set up"}, {a: "add-x", t: "Not now"}, {a: "add-never", t: "Don’t ask again"}]; }
+    }
+    if I.open: InfoDlg { width: root.width; height: root.height; }
+    if I.bug-open: BugDlg { width: root.width; height: root.height; }
     // the cable being dragged from the power tray follows the pointer
     if T.drag != "": Rectangle {
         x: T.dx + 10px; y: T.dy + 6px;
         width: gl.preferred-width + 16px; height: gl.preferred-height + 8px;
         border-radius: 4px; background: C.btn-on; border-width: 1px; border-color: C.ac;
-        gl := Text { text: T.drag-name; color: C.tx; font-size: 12px; font-weight: 700; }
+        gl := Text { text: L.t(T.drag-name); color: C.tx; font-size: 12px; font-weight: 700; }
     }
 }
 

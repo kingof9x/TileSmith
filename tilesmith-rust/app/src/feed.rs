@@ -518,6 +518,14 @@ pub mod ndi {
 
     static LIB: OnceLock<Lib> = OnceLock::new();
 
+    /// the NDI® runtime TileSmith would use and where it comes from, without loading it (the Info window's Add-ons)
+    pub fn find() -> Option<(PathBuf, &'static str)> {
+        if let Some(l) = LIB.get() {
+            return Some((PathBuf::new(), if l.from.contains("next to") { "next to TileSmith" } else { "installed" }));
+        }
+        candidates().into_iter().find(|(f, _)| f.is_file())
+    }
+
     pub fn load() -> Result<&'static Lib, String> {
         if let Some(l) = LIB.get() {
             return Ok(l);

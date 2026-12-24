@@ -70,7 +70,7 @@ fn args(name: &str, hap: &str) -> Vec<String> {
     a
 }
 
-fn hide(c: &mut Command) -> &mut Command {
+pub(crate) fn hide(c: &mut Command) -> &mut Command {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -114,6 +114,31 @@ fn candidates() -> Vec<PathBuf> {
         }
     }
     c
+}
+
+/// the ffmpeg video export would use, and whether it has the HAP encoder (the Info window's Add-ons): the first one
+/// that runs, or the first with HAP when there is one
+pub fn scan() -> Option<(PathBuf, bool)> {
+    let mut first = None;
+    for f in candidates() {
+        if !f.is_file() {
+            continue;
+        }
+        let Ok(o) = hide(Command::new(&f).args(["-hide_banner", "-encoders"])).stdin(Stdio::null()).stderr(Stdio::null()).output() else { continue };
+        let list = String::from_utf8_lossy(&o.stdout);
+        if list.trim().is_empty() {
+            continue;
+        }
+        let hap = list.lines().any(|l| {
+            let mut w = l.split_whitespace();
+            matches!((w.next(), w.next()), (Some(f), Some("hap")) if f.starts_with('V'))
+        });
+        if hap {
+            return Some((f, true));
+        }
+        first.get_or_insert((f, false));
+    }
+    first
 }
 
 /// the first ffmpeg that has video encoder `enc`

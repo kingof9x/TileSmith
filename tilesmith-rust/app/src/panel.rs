@@ -144,7 +144,7 @@ fn sel_v(key: &str, label: &str, cur: &str, opts: &[(String, String)]) -> Fld {
         .map(|i| i as i32)
         .unwrap_or(-1);
     Fld {
-        opts: model(opts.iter().map(|o| ss(&o.1)).collect()),
+        opts: model(opts.iter().map(|o| ss(&crate::lang::tr(&o.1))).collect()),
         vals: model(opts.iter().map(|o| ss(&o.0)).collect()),
         sel: i,
         text: ss(cur),

@@ -22,6 +22,9 @@ mod icons;
 mod feed;
 #[cfg(not(target_os = "android"))]
 mod video;
+mod bug;
+mod info;
+mod lang;
 mod out;
 mod panel;
 mod tray;
@@ -2128,6 +2131,7 @@ pub fn run() -> Result<(), slint::PlatformError> {
             files::autosave(&a.p);
         }
     };
+    info_wire(&ui, &a, refresh.clone());
     let pg = ui.global::<P>();
     let (ab, r, wk0) = (a.clone(), refresh.clone(), ui.as_weak());
     pg.on_set(move |k, t| {
@@ -2490,6 +2494,30 @@ pub fn run() -> Result<(), slint::PlatformError> {
                 if let Some(ui) = wk.upgrade() {
                     if let Some(key) = k.strip_prefix("set:") {
                         ui.global::<P>().invoke_set(key.into(), v.as_str().into());
+                    } else if let Some(key) = k.strip_prefix("i:") {
+                        // the Info window and Report a bug: i:show, i:bug, i:upd-check, i:pref=font,1 …
+                        let ig = ui.global::<I>();
+                        match key {
+                            "show" => ig.invoke_show(true),
+                            "bug" => ig.invoke_bug(),
+                            "send" => ig.invoke_bug_send(v.as_str().into()),
+                            "upd-check" => ig.invoke_upd_check(),
+                            "y" => ig.set_info_y(v.parse().unwrap_or(0.0)),
+                            "pref" => {
+                                let (a, b) = v.split_once(',').unwrap_or((v.as_str(), ""));
+                                ig.invoke_pref(a.into(), b.into());
+                            }
+                            "line" => {
+                                let n: Vec<f32> = v.split(',').filter_map(|x| x.parse().ok()).collect();
+                                if n.len() >= 4 {
+                                    ig.invoke_bug_down(n[0], n[1]);
+                                    ig.invoke_bug_move((n[0] + n[2]) / 2.0, (n[1] + n[3]) / 2.0 + 30.0);
+                                    ig.invoke_bug_move(n[2], n[3]);
+                                    ig.invoke_bug_up();
+                                }
+                            }
+                            _ => {}
+                        }
                     } else {
                         ui.global::<P>().invoke_act(k.as_str().into(), v.as_str().into());
                     }
@@ -2798,5 +2826,453 @@ mod tests {
             a.ui.open.insert(id.into(), true);
         }
         assert!(panel::items(&a.p, &a.ui, &a.icons).len() > n0);
+    }
+}
+
+// ---------- the Info window, 📖 Manual, Report a bug and the notices at start (info.rs, bug.rs)
+
+thread_local! {
+    /// the latest release found by Check for updates
+    static UPD: RefCell<Option<info::Rel>> = const { RefCell::new(None) };
+    /// the bug report being marked up
+    static BUG: RefCell<Option<bug::Bug>> = const { RefCell::new(None) };
+}
+
+/// the Preferences, Updates and Add-ons check boxes into the window
+fn info_prefs(ui: &AppWindow) {
+    let pr = info::prefs();
+    let ig = ui.global::<I>();
+    ig.set_upd_auto(pr.upd_auto);
+    ig.set_addon_ask(pr.addon_ask);
+    ig.set_font(info::FONTS.iter().position(|f| f.0 == pr.font).unwrap_or(0) as i32);
+    ig.set_font_family(info::font_family(&pr.font).into());
+    let lg = if pr.lang.is_empty() { lang::system_lang() } else { pr.lang.as_str() };
+    if lg != lang::lang() {
+        lang::set_lang(lg);
+        let l = ui.global::<L>();
+        l.set_rev(l.get_rev() + 1);
+    }
+    ig.set_lang(lang::LANGS.iter().position(|l| l.0 == lang::lang()).unwrap_or(0) as i32);
+}
+
+fn upd_show(ui: &AppWindow, u: &info::Upd) {
+    if let info::Upd::Err(e) = u {
+        files::log(&format!("update check: {e}"));
+    }
+    let (m, b) = info::upd_text(u);
+    let ig = ui.global::<I>();
+    ig.set_upd_msg(m.into());
+    ig.set_upd_dl(b.into());
+    if let info::Upd::Rel(r) = u {
+        UPD.with(|x| *x.borrow_mut() = Some(r.clone()));
+    }
+}
+
+/// Check for updates. Asked for (auto false): the result shows in the Info window. The daily check at start (auto
+/// true) only shows a notice when a newer version exists.
+fn upd_check(ui: &AppWindow, auto: bool) {
+    if !auto {
+        upd_show(ui, &info::Upd::Checking);
+        ui.global::<I>().set_upd_busy(true);
+    }
+    let wk = ui.as_weak();
+    std::thread::spawn(move || {
+        let u = info::fetch();
+        let _ = wk.upgrade_in_event_loop(move |ui| {
+            let mut pr = info::prefs();
+            pr.upd_last = info::now_ms();
+            info::set_prefs(pr);
+            ui.global::<I>().set_upd_busy(false);
+            if let info::Upd::Rel(r) = &u {
+                if auto && info::ver_newer(&r.tag, info::VERSION) {
+                    let tag = info::tag_v(&r.tag);
+                    let ig = ui.global::<I>();
+                    ig.set_note_upd(format!("TileSmith {tag} is available. You have v{}.", info::VERSION).into());
+                    ig.set_note_upd_btn(if info::plan(r).is_some() { format!("Update now ({tag})") } else { format!("Download {tag}") }.into());
+                }
+            }
+            if !auto || matches!(u, info::Upd::Rel(_)) {
+                upd_show(&ui, &u);
+            }
+        });
+    });
+}
+
+/// Update now (installs and restarts) where that works here, else the download opens in the browser
+fn upd_get(ui: &AppWindow) {
+    let Some(r) = UPD.with(|x| x.borrow().clone()) else { return };
+    if info::plan(&r).is_none() {
+        info::open_url(&r.url);
+        return;
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let ig = ui.global::<I>();
+        if ig.get_upd_busy() {
+            return;
+        }
+        ig.set_upd_busy(true);
+        let wk = ui.as_weak();
+        std::thread::spawn(move || {
+            let say = |t: String| {
+                let _ = wk.upgrade_in_event_loop(move |ui| {
+                    let ig = ui.global::<I>();
+                    ig.set_upd_msg(t.clone().into());
+                    if ig.get_note_upd() != "" {
+                        ig.set_note_upd(t.into());
+                    }
+                });
+            };
+            match info::install(&r, &say) {
+                // TileSmith closes; the update job waits for that, installs, then opens the new version
+                Ok(()) => {
+                    std::thread::sleep(std::time::Duration::from_millis(800));
+                    let _ = slint::invoke_from_event_loop(|| {
+                        let _ = slint::quit_event_loop();
+                    });
+                }
+                Err(e) => {
+                    say(format!("Update failed: {e}"));
+                    let _ = wk.upgrade_in_event_loop(|ui| ui.global::<I>().set_upd_busy(false));
+                }
+            }
+        });
+    }
+}
+
+/// the Add-ons list: whether the NDI® Runtime, ffmpeg and Spout / Syphon are there, with their buttons
+#[cfg(not(target_os = "android"))]
+fn addon_rows(sc: &info::Scan) -> Vec<AddonRow> {
+    let dir = files::addon_dir().map(|d| d.display().to_string()).unwrap_or_default();
+    let rt = info::ndi_rt();
+    let mut v = vec![AddonRow {
+        ad: if sc.ndi.is_some() { "".into() } else { "ndi".into() },
+        name: "NDI® output".into(),
+        ok: sc.ndi.is_some(),
+        st: match sc.ndi {
+            Some(true) => "Built in",
+            Some(false) => "Ready",
+            None => "Not installed",
+        }
+        .into(),
+        btn: if sc.ndi.is_some() { "" } else if rt.is_some() { "Install NDI® Runtime" } else { "Get NDI® Tools" }.into(),
+        note: if sc.ndi.is_some() {
+            ""
+        } else if rt.is_some() {
+            "From Vizrt (ndi.video): downloads NDI’s own Runtime installer and runs it. Windows asks for administrator approval; on a Mac, Apple’s Installer opens. Installing it means you accept NDI’s licence."
+        } else {
+            "From Vizrt (ndi.video): install the NDI® SDK or NDI® Tools for Linux, then click Check again."
+        }
+        .into(),
+    }];
+    let src = info::ff_src();
+    let src = src.first();
+    v.push(AddonRow {
+        ad: "ff".into(),
+        name: "Video export (ffmpeg)".into(),
+        ok: sc.ff.is_some(),
+        st: match sc.ff {
+            Some(true) => "Ready",
+            Some(false) => "Ready (no HAP encoder)",
+            None => "Not installed",
+        }
+        .into(),
+        btn: if sc.ff != Some(true) && src.is_some() { "Download ffmpeg" } else { "" }.into(),
+        note: match src {
+            Some((_, by)) => format!("From {by}. ffmpeg is free software by the FFmpeg developers (GPL). It is saved in TileSmith’s own folder: {dir}"),
+            None => "Install it with your package manager, for example: sudo apt install ffmpeg".into(),
+        }
+        .into(),
+    });
+    if cfg!(windows) || cfg!(target_os = "macos") {
+        let n = if cfg!(target_os = "macos") { "Syphon output" } else { "Spout output" };
+        v.push(AddonRow {
+            ad: "".into(),
+            name: n.into(),
+            ok: sc.sh,
+            st: if sc.sh { "Built in" } else { "Not in this build" }.into(),
+            btn: "".into(),
+            note: "".into(),
+        });
+    }
+    v
+}
+
+/// looks for the add-ons in the background (running ffmpeg to list its encoders takes a moment), then fills the list
+#[cfg(not(target_os = "android"))]
+fn addon_scan(ui: &AppWindow, then: impl FnOnce(&AppWindow, &info::Scan) + Send + 'static) {
+    let wk = ui.as_weak();
+    std::thread::spawn(move || {
+        let sc = info::scan();
+        let _ = wk.upgrade_in_event_loop(move |ui| {
+            ui.global::<I>().set_addons(Rc::new(slint::VecModel::from(addon_rows(&sc))).into());
+            then(&ui, &sc);
+        });
+    });
+}
+
+/// an add-on button: Install NDI® Runtime (or NDI® Tools' page) or Download ffmpeg, progress in that row's note
+#[cfg(not(target_os = "android"))]
+fn addon_get(ui: &AppWindow, ad: &str) {
+    if ad == "ndi" && info::ndi_rt().is_none() {
+        info::open_url(info::NDI_TOOLS);
+        return;
+    }
+    let ig = ui.global::<I>();
+    if ig.get_addon_busy() {
+        return;
+    }
+    ig.set_addon_busy(true);
+    let (wk, ad) = (ui.as_weak(), ad.to_string());
+    std::thread::spawn(move || {
+        let row = if ad == "ndi" { 0 } else { 1 };
+        let say = |t: String| {
+            let _ = wk.upgrade_in_event_loop(move |ui| {
+                let m = ui.global::<I>().get_addons();
+                if let Some(mut r) = m.row_data(row) {
+                    r.note = t.into();
+                    m.set_row_data(row, r);
+                }
+            });
+        };
+        let r = if ad == "ndi" { info::get_ndi(&say) } else { info::get_ff(&say) };
+        let wk2 = wk.clone();
+        let _ = wk.upgrade_in_event_loop(move |ui| {
+            ui.global::<I>().set_addon_busy(false);
+            match r {
+                Ok(()) => addon_scan(&ui, move |ui, sc| {
+                    if ad == "ndi" && sc.ndi.is_none() {
+                        let m = ui.global::<I>().get_addons();
+                        if let Some(mut r) = m.row_data(0) {
+                            r.note = "The NDI® Runtime was not found after installing. Click Check again, or restart TileSmith.".into();
+                            m.set_row_data(0, r);
+                        }
+                    }
+                }),
+                Err(e) => {
+                    let _ = wk2;
+                    let m = ui.global::<I>().get_addons();
+                    if let Some(mut x) = m.row_data(row) {
+                        x.note = format!("Download failed: {e}").into();
+                        m.set_row_data(row, x);
+                    }
+                }
+            }
+        });
+    });
+}
+
+fn info_wire<R: Fn(String) + Clone + 'static>(ui: &AppWindow, a: &Rc<RefCell<App>>, r: R) {
+    let ig = ui.global::<I>();
+    ig.set_ver(format!("Version {} · build {}", info::VERSION, env!("TS_BUILD_DATE")).into());
+    #[cfg(not(target_os = "android"))]
+    {
+        ig.set_desk(true);
+        let own = feed::ndi::find().is_some_and(|(_, from)| from.contains("next to"));
+        ig.set_ndi_inc(
+            if own {
+                "The desktop app includes the NDI® runtime library from the NDI® SDK (Processing.NDI.Lib.x64.dll on Windows, libndi.dylib on Mac), © Vizrt NDI AB."
+            } else {
+                "This build does not include the NDI® runtime, so NDI® output uses the NDI® Runtime or NDI® Tools installed on this computer (© Vizrt NDI AB)."
+            }
+            .into(),
+        );
+    }
+    ui.global::<L>().on_tr(|s, _| lang::tr(&s).into());
+    info_prefs(ui);
+    let wk = ui.as_weak();
+    ig.on_show(move |on| {
+        let ui = wk.unwrap();
+        let ig = ui.global::<I>();
+        ig.set_open(on);
+        ig.set_confirm_reset(false);
+        #[cfg(not(target_os = "android"))]
+        if on {
+            addon_scan(&ui, |_, _| {});
+        }
+    });
+    ig.on_link(|u| info::open_url(&u));
+    let wk = ui.as_weak();
+    ig.on_upd_check(move || upd_check(&wk.unwrap(), false));
+    let wk = ui.as_weak();
+    ig.on_upd_get(move || upd_get(&wk.unwrap()));
+    let (wk, rp) = (ui.as_weak(), r.clone());
+    ig.on_pref(move |k, v| {
+        let mut pr = info::prefs();
+        match k.as_str() {
+            "updAuto" => pr.upd_auto = v == "true",
+            "addonAsk" => pr.addon_ask = v == "true",
+            "font" => pr.font = info::FONTS.get(v.parse::<usize>().unwrap_or(0)).unwrap_or(&info::FONTS[0]).0.into(),
+            "lang" => pr.lang = lang::LANGS.get(v.parse::<usize>().unwrap_or(0)).unwrap_or(&lang::LANGS[0]).0.into(),
+            _ => {}
+        }
+        let relist = k == "lang";
+        info::set_prefs(pr);
+        info_prefs(&wk.unwrap());
+        // the panel's lists are translated when they are made
+        if relist {
+            rp(String::new());
+        }
+    });
+    #[cfg(not(target_os = "android"))]
+    {
+        let wk = ui.as_weak();
+        ig.on_addon(move |ad| addon_get(&wk.unwrap(), &ad));
+        let wk = ui.as_weak();
+        ig.on_addon_re(move || addon_scan(&wk.unwrap(), |_, _| {}));
+        ig.on_ndi_lic(info::ndi_licence);
+        ig.on_sh_lic(info::sh_licence);
+    }
+    // Reset saved settings: a new project and the preferences back to their defaults (Undo brings the design back)
+    let (wk, ab, rr) = (ui.as_weak(), a.clone(), r.clone());
+    ig.on_reset(move || {
+        ab.borrow_mut().p = Project::default();
+        info::set_prefs(info::Prefs::default());
+        let ui = wk.unwrap();
+        info_prefs(&ui);
+        rr("Reset saved settings".into());
+        ui.global::<S>().set_status("Saved settings, crew and uploads are back to their defaults.".into());
+    });
+    let wk = ui.as_weak();
+    ig.on_copy_email(move || {
+        let ui = wk.unwrap();
+        ui.global::<I>().set_copied("Copied!".into());
+        let wk = ui.as_weak();
+        slint::Timer::single_shot(std::time::Duration::from_millis(1500), move || {
+            if let Some(ui) = wk.upgrade() {
+                ui.global::<I>().set_copied("".into());
+            }
+        });
+    });
+    let wk = ui.as_weak();
+    ig.on_manual(move || {
+        let ui = wk.unwrap();
+        info::open_url(&info::manual_url(ui.global::<S>().get_phone(), "en"));
+        ui.global::<S>().set_status("The manual opens in your browser.".into());
+    });
+    let wk = ui.as_weak();
+    ig.on_note(move |k| {
+        let ui = wk.unwrap();
+        let ig = ui.global::<I>();
+        let page = UPD.with(|x| x.borrow().as_ref().map(|r| r.page.clone())).unwrap_or(info::UPD_PAGE.into());
+        match k.as_str() {
+            "upd-dl" => {
+                upd_get(&ui);
+                if UPD.with(|x| x.borrow().as_ref().is_some_and(|r| info::plan(r).is_none())) {
+                    ig.set_note_upd("".into());
+                }
+            }
+            "upd-notes" => {
+                info::open_url(&page);
+                if k == "upd-notes" && !ig.get_upd_busy() {
+                    ig.set_note_upd("".into());
+                }
+            }
+            "upd-x" => ig.set_note_upd("".into()),
+            "add-go" => {
+                ig.set_note_add("".into());
+                ig.invoke_show(true);
+            }
+            "add-x" => ig.set_note_add("".into()),
+            "add-never" => {
+                ig.set_note_add("".into());
+                let mut pr = info::prefs();
+                pr.addon_ask = false;
+                info::set_prefs(pr);
+                info_prefs(&ui);
+            }
+            _ => {}
+        }
+    });
+    // Report a bug: the window's picture, taken before the dialog opens
+    let wk = ui.as_weak();
+    ig.on_bug(move || {
+        let ui = wk.unwrap();
+        let shot = ui.window().take_snapshot();
+        let b = shot.ok().and_then(|px| bug::Bug::new(px.as_bytes().to_vec(), px.width(), px.height()));
+        let Some(b) = b else {
+            ui.global::<S>().set_status("Could not capture a screenshot.".into());
+            return;
+        };
+        let ig = ui.global::<I>();
+        let (w, h) = b.size();
+        ig.set_bug_w(w as f32);
+        ig.set_bug_h(h as f32);
+        ig.set_bug_img(b.image());
+        BUG.with(|x| *x.borrow_mut() = Some(b));
+        ig.set_open(false);
+        ig.set_bug_open(true);
+    });
+    fn bug_do(ui: &AppWindow, f: impl FnOnce(&mut bug::Bug)) {
+        BUG.with(|x| {
+            if let Some(b) = x.borrow_mut().as_mut() {
+                f(b);
+                ui.global::<I>().set_bug_img(b.image());
+            }
+        });
+    }
+    let wk = ui.as_weak();
+    ig.on_bug_down(move |x, y| {
+        let ui = wk.unwrap();
+        let ig = ui.global::<I>();
+        let c = ig.get_pen();
+        // the pen width is in the screenshot's pixels, like today's app
+        let w = ig.get_pen_w();
+        bug_do(&ui, |b| b.down(x, y, [c.red(), c.green(), c.blue(), 255], w));
+    });
+    let wk = ui.as_weak();
+    ig.on_bug_move(move |x, y| bug_do(&wk.unwrap(), |b| b.moved(x, y)));
+    let wk = ui.as_weak();
+    ig.on_bug_up(move || bug_do(&wk.unwrap(), |b| b.up()));
+    let wk = ui.as_weak();
+    ig.on_bug_undo(move || bug_do(&wk.unwrap(), |b| b.undo()));
+    let wk = ui.as_weak();
+    ig.on_bug_clear(move || bug_do(&wk.unwrap(), |b| b.clear()));
+    let wk = ui.as_weak();
+    ig.on_bug_cancel(move || {
+        BUG.with(|x| *x.borrow_mut() = None);
+        let ui = wk.unwrap();
+        ui.global::<I>().set_bug_open(false);
+        ui.global::<I>().set_bug_img(slint::Image::default());
+    });
+    let wk = ui.as_weak();
+    ig.on_bug_send(move |desc| {
+        let ui = wk.unwrap();
+        let msg = BUG.with(|x| x.borrow().as_ref().map(|b| bug::send(b, &desc)));
+        ui.global::<I>().invoke_bug_cancel();
+        if let Some(m) = msg {
+            ui.global::<S>().set_status(m.into());
+        }
+    });
+    // at start: the daily update check (4 s after opening) and the missing add-ons notice (2.5 s)
+    let pr = info::prefs();
+    if !cfg!(target_os = "android") && pr.upd_auto && info::now_ms() - pr.upd_last > 864e5 && std::env::var_os("MOCK_SCHEME").is_none() {
+        let wk = ui.as_weak();
+        slint::Timer::single_shot(std::time::Duration::from_secs(4), move || {
+            if let Some(ui) = wk.upgrade() {
+                upd_check(&ui, true);
+            }
+        });
+    }
+    #[cfg(not(target_os = "android"))]
+    if pr.addon_ask {
+        let wk = ui.as_weak();
+        slint::Timer::single_shot(std::time::Duration::from_millis(2500), move || {
+            let Some(ui) = wk.upgrade() else { return };
+            addon_scan(&ui, |ui, sc| {
+                let mut miss = vec![];
+                if sc.ndi.is_none() {
+                    miss.push("NDI® Runtime (NDI® output)");
+                }
+                if sc.ff.is_none() {
+                    miss.push("ffmpeg (video export)");
+                }
+                if !miss.is_empty() && info::prefs().addon_ask {
+                    ui.global::<I>().set_note_add(
+                        format!("Some features need free software from other companies: {}.", miss.join(", ")).into(),
+                    );
+                }
+            });
+        });
     }
 }

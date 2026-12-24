@@ -50,7 +50,7 @@ pub fn set_build_on(on: bool) {
     }
 }
 
-fn settings_dir() -> Option<PathBuf> {
+pub(crate) fn settings_dir() -> Option<PathBuf> {
     let home = |v: &str| std::env::var_os(v).map(PathBuf::from);
     if cfg!(windows) {
         home("APPDATA").map(|p| p.join("TileSmith"))
