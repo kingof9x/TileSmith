@@ -261,9 +261,9 @@ fn draw_canvas(ui: &AppWindow, a: &App) {
         }
     }
     // a canvas with moving patterns keeps what does not move, so each frame only redraws the moving walls
-    let an = tilesmith_render::Anim::new(c, &a.p.s, a.p.ac, t);
-    match &an {
-        Some(x) => put_canvas(ui, a.p.ac, &x.frame),
+    let mut an = tilesmith_render::Anim::new(c, &a.p.s, a.p.ac, t);
+    match &mut an {
+        Some(x) => put_anim(ui, a.p.ac, x),
         None => put_canvas(ui, a.p.ac, &tilesmith_render::render_at(c, &a.p.s, a.p.ac, t)),
     }
     *a.anim.borrow_mut() = an;
@@ -358,6 +358,47 @@ fn put_canvas(ui: &AppWindow, cv: usize, pm: &tilesmith_render::tiny_skia::Pixma
     set_pic(ui, cv, slint::Image::from_rgba8_premultiplied(buf));
 }
 
+thread_local! {
+    /// the moving canvas's frames handed to the window: two pictures used in turn, each redrawn in place where walls
+    /// move (the other picture is still on screen); the Anim and canvas they belong to
+    static FB: RefCell<(u64, usize, usize, [Option<slint::SharedPixelBuffer<slint::Rgba8Pixel>>; 2])> = const { RefCell::new((0, 0, 0, [None, None])) };
+}
+
+/// a new moving canvas to the window: its first frame becomes both pictures, and the Anim keeps no copy of its own
+fn put_anim(ui: &AppWindow, cv: usize, an: &mut tilesmith_render::Anim) {
+    let pm = an.take_frame();
+    let (w, h) = (pm.width(), pm.height());
+    let b = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(pm.data(), w, h);
+    let b2 = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(pm.data(), w, h);
+    FB.with(|fb| *fb.borrow_mut() = (an.id, 0, cv, [Some(b.clone()), Some(b2)]));
+    set_pic(ui, cv, slint::Image::from_rgba8_premultiplied(b));
+}
+
+/// the next frame of a moving canvas, drawn into the picture not on screen; false when the pictures are not this
+/// Anim's (set it up again)
+fn step_anim(ui: &AppWindow, cv: usize, an: &mut tilesmith_render::Anim, c: &tilesmith_core::project::Canvas, s: &serde_json::Map<String, serde_json::Value>, t: f64) -> bool {
+    let img = FB.with(|fb| {
+        let mut fb = fb.borrow_mut();
+        if fb.0 != an.id || fb.2 != cv {
+            return None;
+        }
+        let k = 1 - fb.1;
+        fb.1 = k;
+        let buf = fb.3[k].as_mut()?;
+        let (w, h) = (buf.width(), buf.height());
+        // copied first if something still holds this picture (a display showing it)
+        an.step_into(c, s, t, buf.make_mut_bytes(), w, h);
+        Some(slint::Image::from_rgba8_premultiplied(buf.clone()))
+    });
+    match img {
+        Some(img) => {
+            set_pic(ui, cv, img);
+            true
+        }
+        None => false,
+    }
+}
+
 /// the edited canvas's new picture: in the viewport and on every display showing it
 fn set_pic(ui: &AppWindow, cv: usize, img: slint::Image) {
     out::push(cv, &img);
@@ -381,8 +422,11 @@ fn step_canvas(ui: &AppWindow, a: &App) {
     let mut an = a.anim.borrow_mut();
     match an.as_mut() {
         Some(x) => {
-            x.step(a.p.canvas(), &a.p.s, clock());
-            put_canvas(ui, a.p.ac, &x.frame);
+            if !step_anim(ui, a.p.ac, x, a.p.canvas(), &a.p.s, clock()) {
+                *an = None;
+                drop(an);
+                draw_canvas(ui, a);
+            }
         }
         None => {
             drop(an);
@@ -1789,6 +1833,16 @@ fn disp_act(ui: &AppWindow, ab: &Rc<RefCell<App>>, tick: &Rc<dyn Fn(bool)>, k: &
 }
 
 pub fn run() -> Result<(), slint::PlatformError> {
+    // Linux (glibc): big pictures freed go back to the system. Left alone, glibc raises the size it hands to the
+    // system after each big free, so every frame's or build step's pictures were kept and memory use climbed
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    {
+        unsafe extern "C" {
+            fn mallopt(param: std::os::raw::c_int, value: std::os::raw::c_int) -> std::os::raw::c_int;
+        }
+        // M_MMAP_THRESHOLD: 1 MB
+        unsafe { mallopt(-3, 1 << 20) };
+    }
     #[cfg(windows)]
     crash::catch();
     // a crash goes into the log too (the Windows app has no console to show it)
@@ -1881,6 +1935,11 @@ pub fn run() -> Result<(), slint::PlatformError> {
                 "  card for way {way}: {} ({:?})",
                 i.name, i.backend
             ));
+            // no graphics card, only the system drawing "card" on the processor (llvmpipe, WARP, SwiftShader): the
+            // app's own CPU drawing is faster, so use that (SLINT_WGPU_CPU keeps it, for testing the card's drawing)
+            if i.device_type == wgpu::DeviceType::Cpu && std::env::var_os("SLINT_WGPU_CPU").is_none() {
+                return Err("no graphics card, only drawing on the processor: the app's own CPU drawing is used".into());
+            }
             let r = poll_now(ad.request_device(&wgpu::DeviceDescriptor {
                 required_features: ad.features() - wgpu::Features::all_experimental_mask(),
                 required_limits: lim.using_resolution(ad.limits()),
@@ -1892,10 +1951,12 @@ pub fn run() -> Result<(), slint::PlatformError> {
             files::log("  the card answered");
             r
         };
+        let mut refused = false;
         while way < 3 {
             files::log(&format!("trying the graphics card, way {way}"));
             if let Err(e) = probe(way) {
                 files::log(&format!("  the card refused: {e}"));
+                refused = true;
                 way += 1;
                 continue;
             }
@@ -1910,7 +1971,9 @@ pub fn run() -> Result<(), slint::PlatformError> {
         }
         if way == 3 {
             files::gpu_trial(None);
-            if files::gpu_on() {
+            if files::gpu_on() && refused {
+                files::log("no graphics card that works: drawing on the CPU");
+            } else if files::gpu_on() {
                 files::log("the graphics card did not work in earlier starts: drawing on the CPU (turn Draw with the graphics card off and on again to retry)");
             }
             let r = sel("software");

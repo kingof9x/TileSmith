@@ -528,6 +528,14 @@ thread_local! {
     /// the animation time, for the ink lines' wobble (they move 9 times a second, like today's app)
     static T: Cell<f64> = const { Cell::new(0.0) };
 }
+/// this thread's animation time (for drawing threads started from it)
+pub(crate) fn time() -> f64 {
+    T.with(|x| x.get())
+}
+/// sets the animation time as given (time() of another thread)
+pub(crate) fn set_time_raw(t: f64) {
+    T.with(|x| x.set(t));
+}
 pub(crate) fn set_time(t: f64) {
     // TS_INK_T fixes the wobble for the picture checks against today's app (tools/build.js)
     static FIX: OnceLock<Option<f64>> = OnceLock::new();

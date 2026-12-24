@@ -18,7 +18,7 @@ struct St {
     cap: bool,
     dash: Vec<f32>,
     dash_off: f32,
-    clip: Option<Rc<Mask>>,
+    clip: Option<Rc<Clip>>,
 }
 
 pub struct C2<'a> {
@@ -201,7 +201,7 @@ impl<'a> C2<'a> {
         let mut pt = Paint::default();
         pt.set_color(self.st.fill);
         pt.anti_alias = true;
-        self.pm.fill_path(&p, &pt, FillRule::Winding, self.st.t, self.st.clip.as_deref());
+        self.pm.fill_path(&p, &pt, FillRule::Winding, self.st.t, self.st.clip.as_deref().map(|c| &c.0));
     }
     pub fn stroke(&mut self) {
         let Some(p) = self.path() else { return };
@@ -227,7 +227,7 @@ impl<'a> C2<'a> {
             }
             st.dash = StrokeDash::new(d, self.st.dash_off.rem_euclid(per.max(1e-3)));
         }
-        self.pm.stroke_path(&p, &pt, &st, self.st.t, self.st.clip.as_deref());
+        self.pm.stroke_path(&p, &pt, &st, self.st.t, self.st.clip.as_deref().map(|c| &c.0));
     }
     pub fn fill_rect(&mut self, x: f64, y: f64, w: f64, h: f64) {
         let keep = std::mem::take(&mut self.pb);
@@ -244,14 +244,14 @@ impl<'a> C2<'a> {
     /// clip to the current path (intersected with any clip already set)
     pub fn clip(&mut self) {
         let Some(p) = self.path() else { return };
-        let Some(mut m) = Mask::new(self.pm.width(), self.pm.height()) else { return };
+        let Some(mut m) = Clip::get(self.pm.width(), self.pm.height()) else { return };
         m.fill_path(&p, FillRule::Winding, true, self.st.t);
         if let Some(old) = &self.st.clip {
-            for (a, b) in m.data_mut().iter_mut().zip(old.data()) {
+            for (a, b) in m.data_mut().iter_mut().zip(old.0.data()) {
                 *a = ((*a as u32 * *b as u32 + 127) / 255) as u8;
             }
         }
-        self.st.clip = Some(Rc::new(m));
+        self.st.clip = Some(Rc::new(Clip(m)));
     }
     /// fillText with textBaseline 'middle', centred, in bold sans-serif at px (in current units); the text stays
     /// upright (the transform's scale and place are used, not its rotation or mirroring)
@@ -282,7 +282,7 @@ impl<'a> C2<'a> {
         }
         let t = self.st.t.pre_translate(x as f32, y as f32).pre_scale((w / im.width() as f64) as f32, (h / im.height() as f64) as f32);
         let q = if smooth { tiny_skia::FilterQuality::Bilinear } else { tiny_skia::FilterQuality::Nearest };
-        self.pm.draw_pixmap(0, 0, im.as_ref(), &tiny_skia::PixmapPaint { opacity: a.min(1.0) as f32, quality: q, ..Default::default() }, t, self.st.clip.as_deref());
+        self.pm.draw_pixmap(0, 0, im.as_ref(), &tiny_skia::PixmapPaint { opacity: a.min(1.0) as f32, quality: q, ..Default::default() }, t, self.st.clip.as_deref().map(|c| &c.0));
     }
     /// drawImage(im, x, y, w, h) in current units (no rotation)
     pub fn image(&mut self, im: &Pixmap, x: f64, y: f64, w: f64, h: f64) {
@@ -302,7 +302,47 @@ impl<'a> C2<'a> {
                 ..Default::default()
             },
             t,
-            self.st.clip.as_deref(),
+            self.st.clip.as_deref().map(|c| &c.0),
         );
+    }
+}
+
+/// a clip mask, given back to this thread's spare masks when done with: the crew is clipped several times a frame,
+/// and a new picture-sized mask each time made the memory use climb
+pub struct Clip(Mask);
+
+thread_local! {
+    static SPARE: std::cell::RefCell<Vec<Mask>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+impl Clip {
+    /// a cleared mask of this size
+    fn get(w: u32, h: u32) -> Option<Mask> {
+        let m = SPARE.with(|s| {
+            let mut s = s.borrow_mut();
+            let k = s.iter().position(|m| m.width() == w && m.height() == h)?;
+            Some(s.swap_remove(k))
+        });
+        match m {
+            Some(mut m) => {
+                m.data_mut().fill(0);
+                Some(m)
+            }
+            None => Mask::new(w, h),
+        }
+    }
+}
+
+impl Drop for Clip {
+    fn drop(&mut self) {
+        let m = std::mem::replace(&mut self.0, Mask::new(1, 1).expect("1 x 1"));
+        SPARE.with(|s| {
+            let mut s = s.borrow_mut();
+            s.push(m);
+            // a few in use at once (walls of different sizes, nested clips): keep up to 64 MB of them
+            while s.len() > 1 && s.iter().map(|m| m.data().len()).sum::<usize>() > 64 << 20 {
+                s.remove(0);
+            }
+        });
     }
 }

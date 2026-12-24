@@ -561,6 +561,11 @@ thread_local! {
     static LOOP_T: std::cell::Cell<Option<f64>> = const { std::cell::Cell::new(None) };
 }
 
+/// this thread's set_loop_time() (for drawing threads started from it)
+pub(crate) fn loop_time() -> Option<f64> {
+    LOOP_T.with(|c| c.get())
+}
+
 /// sets (or clears) the perfect loop's clock for pictures drawn on this thread
 pub fn set_loop_time(t: Option<f64>) {
     LOOP_T.with(|c| c.set(t));

@@ -4,7 +4,7 @@
 //! the window, the display windows, NDI®/Spout/Syphon and video export all show the same moment.
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::rc::Rc;
+use std::sync::Arc as Rc;
 use std::sync::Mutex;
 use tilesmith_core::eng::{pieces, Pieces, W};
 use tilesmith_core::project::Canvas;
@@ -160,6 +160,11 @@ pub fn active(t: f64) -> bool {
 /// video export: draw this build time on this thread (None = the normal clock)
 pub fn set_time(u: Option<Option<f64>>) {
     OVR.with(|o| o.set(u));
+}
+
+/// this thread's set_time() (for drawing threads started from it)
+pub(crate) fn get_time() -> Option<Option<f64>> {
+    OVR.with(|o| o.get())
 }
 
 /// is this thread drawing a video export (set_time)
