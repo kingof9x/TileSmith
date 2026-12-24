@@ -31,6 +31,7 @@ pub mod glitch;
 pub mod repair;
 pub mod wfx;
 pub(crate) mod cx;
+mod pxsculpt;
 
 /// an RGBA picture of the whole canvas `cc` of the project, as render() draws it in today's app (a still frame of a
 /// finished build): background, then per wall its pattern, tile borders and labels, data and power paths
@@ -584,7 +585,7 @@ pub(crate) fn build_sprites(
         let st = s.get("tstyle").and_then(|v| v.as_str()).unwrap_or("Classic");
         if cx::style_on(st) {
             if ws.ph != build::Ph::Hoist && ws.ph != build::Ph::Wait && ws.ph != build::Ph::Done && ws.n > 0 {
-                let det = s.get("pxDetail").and_then(|v| v.as_f64()).unwrap_or(56.0);
+                let det = cx::px_of(s);
                 cx::draw_build(pm, ox, oy, &wall, ws, &crew::Look::of(s), &crew::crew(), st, det, crew::tech_box(&wall).0);
             }
         } else {

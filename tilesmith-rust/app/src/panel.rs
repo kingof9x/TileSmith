@@ -1650,10 +1650,6 @@ fn tech_rows(p: &Project) -> Vec<N> {
         "Pixel" => {
             v.push(note("Pixel-art workers with an ink outline, making the same moves as the other styles."));
             v.push(N::Row(vec![wide(sel(p, "pxShade", "Pixel shading", &["Flat", "Sculpted", "Splat-painted"]))]));
-            let sh = p.get_s("pxShade");
-            if sh != "Flat" && !sh.is_empty() {
-                v.push(N::Note(format!("{sh} is not part of the Rust version yet: the flat Pixel figure is shown for now."), 1));
-            }
             v.push(N::Row(vec![rng(p, "pxDetail", "Pixel detail", 32.0, 240.0, 8.0, format!("{} px", js(p.get_f("pxDetail"))))]));
             v.push(note("Pixel detail is how many art pixels tall a tech is drawn (never more than their size on screen). Raise it for very large screens. Sculpted shades each tech as a 3D figure lit from the top left. Splat-painted adds small hand-painted dabs on top."));
         }

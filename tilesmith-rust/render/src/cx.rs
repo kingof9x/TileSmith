@@ -218,23 +218,23 @@ impl Default for Po {
 
 /// every joint of a technician at one moment
 pub(crate) struct J {
-    bd: Bd,
-    p: V3,
-    sp: V3,
-    yaw_p: f64,
-    yaw_c: f64,
-    yaw_h: f64,
-    hp: f64,
-    hc: V3,
-    hip: [V3; 2],
-    kn: [V3; 2],
-    an: [V3; 2],
-    heel: [V3; 2],
-    toe: [V3; 2],
-    sh: [V3; 2],
-    el: [V3; 2],
-    wr: [V3; 2],
-    pub hd: [V3; 2],
+    pub(crate) bd: Bd,
+    pub(crate) p: V3,
+    pub(crate) sp: V3,
+    pub(crate) yaw_p: f64,
+    pub(crate) yaw_c: f64,
+    pub(crate) yaw_h: f64,
+    pub(crate) hp: f64,
+    pub(crate) hc: V3,
+    pub(crate) hip: [V3; 2],
+    pub(crate) kn: [V3; 2],
+    pub(crate) an: [V3; 2],
+    pub(crate) heel: [V3; 2],
+    pub(crate) toe: [V3; 2],
+    pub(crate) sh: [V3; 2],
+    pub(crate) el: [V3; 2],
+    pub(crate) wr: [V3; 2],
+    pub(crate) hd: [V3; 2],
 }
 
 /// solve(o): the skeleton for one moment: feet planted for 60 % of the walk cycle, hips and spine, then arms and legs
@@ -1007,6 +1007,7 @@ fn pixel(
     m: &Mem,
     lk: &Look,
     detail: f64,
+    shade: u8,
     tile: Option<Tl>,
 ) {
     let art = (detail.round()).min(sz.round()).max(10.0);
@@ -1016,6 +1017,38 @@ fn pixel(
     let Some(mut pm) = Pixmap::new(bw as u32, bh as u32) else {
         return;
     };
+    // Pixel shading: Sculpted and Splat-painted
+    if shade > 0 {
+        let pal = px_pal(m, lk);
+        let c3 = |h: &str| rgb3(h).map(|v| v / 255.0);
+        let cols = [
+            &pal.skin, &pal.hair, &pal.shirt, &pal.pants, &pal.boot, &pal.glove, &pal.vest,
+            &pal.band, &pal.hat,
+        ]
+        .map(|h| c3(h));
+        let tl = tile.map(|t| Tl {
+            tw: t.tw / k,
+            th: t.th / k,
+            ..t
+        });
+        let o = crate::pxsculpt::sculpt(j, tl, art, k, shade == 2, cols, bw, bh, ox, oy);
+        for (px, q) in pm.pixels_mut().iter_mut().zip(&o) {
+            let a = q[3] as f32 / 255.0;
+            let f = |v: u8| (v as f32 * a).round() as u8;
+            *px = tiny_skia::PremultipliedColorU8::from_rgba(f(q[0]), f(q[1]), f(q[2]), q[3])
+                .unwrap();
+        }
+        c.image_alpha(
+            &pm,
+            (x - ox * k).round(),
+            (y - oy * k).round(),
+            (bw as f64 * k).round(),
+            (bh as f64 * k).round(),
+            1.0,
+            false,
+        );
+        return;
+    }
     {
         let mut f = C2::new(&mut pm);
         let tl = tile.map(|t| Tl {
@@ -1110,6 +1143,17 @@ fn pixel(
     );
 }
 
+/// Pixel detail and Pixel shading (0 Flat, 1 Sculpted, 2 Splat-painted)
+pub(crate) fn px_of(s: &serde_json::Map<String, serde_json::Value>) -> (f64, u8) {
+    let d = s.get("pxDetail").and_then(|v| v.as_f64()).unwrap_or(56.0);
+    let sh = match s.get("pxShade").and_then(|v| v.as_str()) {
+        Some("Sculpted") => 1,
+        Some("Splat-painted") => 2,
+        _ => 0,
+    };
+    (if d == 0.0 { 56.0 } else { d }, sh)
+}
+
 /// is this Character style drawn here (not Classic)
 pub fn style_on(st: &str) -> bool {
     st == "Backlit" || st == "Pixel"
@@ -1120,7 +1164,7 @@ pub fn style_on(st: &str) -> bool {
 pub(crate) fn draw_actor(
     c: &mut C2,
     st: &str,
-    detail: f64,
+    px: (f64, u8),
     o: &Po,
     x: f64,
     yy: f64,
@@ -1131,7 +1175,7 @@ pub(crate) fn draw_actor(
 ) -> J {
     let j = solve(o);
     if st == "Pixel" {
-        pixel(c, &j, x, yy, sz, m, lk, detail, tile);
+        pixel(c, &j, x, yy, sz, m, lk, px.0, px.1, tile);
     } else {
         backlit(c, &j, x, yy, sz, m, lk, tile);
     }
@@ -1150,7 +1194,7 @@ pub fn draw_build(
     lk: &Look,
     crew: &[Mem],
     st: &str,
-    detail: f64,
+    px: (f64, u8),
     sz_box: f64,
 ) {
     let (rx, ry, tw, th) = w.slot;
@@ -1320,5 +1364,5 @@ pub fn draw_build(
         );
         tl = None;
     }
-    draw_actor(&mut c, st, detail, &o, x, yy, sz, m, lk, tl);
+    draw_actor(&mut c, st, px, &o, x, yy, sz, m, lk, tl);
 }

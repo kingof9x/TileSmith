@@ -692,7 +692,7 @@ pub fn draw(pm: &mut Pixmap, ox: f64, oy: f64, s: &Map<String, Value>, c: &Canva
     };
     let st = s.get("tstyle").and_then(|v| v.as_str()).unwrap_or("Classic");
     let cx3 = crate::cx::style_on(st);
-    let det = s.get("pxDetail").and_then(|v| v.as_f64()).unwrap_or(56.0);
+    let det = crate::cx::px_of(s);
     let ncrew = crew.len() as i64;
     let ixo = |j: i64| if ncrew > 0 { j.rem_euclid(ncrew) } else { 0 };
     // each technician's height (Backlit and Pixel bodies differ) and pose
