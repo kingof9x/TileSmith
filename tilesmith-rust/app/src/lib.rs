@@ -1795,9 +1795,6 @@ pub fn run() -> Result<(), slint::PlatformError> {
             feed_show(&ui, &a);
         });
     }
-            });
-        });
-    }
     if let Some(mut p) = files::autoload() {
         tilesmith_core::ds::ds_sync(&mut p);
         let mut a = a.borrow_mut();
