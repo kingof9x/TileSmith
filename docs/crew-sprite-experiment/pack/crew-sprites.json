@@ -1,0 +1,77 @@
+{
+ "targetHeight": 360,
+ "characters": {
+  "f": {
+   "atlas": "crew-f-atlas.png",
+   "animations": {
+    "walk_carry": {
+     "row": 0,
+     "frames": 8
+    },
+    "walk_empty": {
+     "row": 1,
+     "frames": 8
+    },
+    "place": {
+     "row": 2,
+     "frames": 8
+    },
+    "turn": {
+     "row": 3,
+     "frames": 8
+    }
+   },
+   "logoPanel": {
+    "animation": "turn",
+    "frame": 4,
+    "x": 120,
+    "y": 118,
+    "w": 33,
+    "h": 47
+   }
+  },
+  "m": {
+   "atlas": "crew-m-atlas.png",
+   "animations": {
+    "walk_carry": {
+     "row": 0,
+     "frames": 8
+    },
+    "walk_empty": {
+     "row": 1,
+     "frames": 8
+    },
+    "place": {
+     "row": 2,
+     "frames": 8
+    },
+    "turn": {
+     "row": 3,
+     "frames": 8
+    }
+   },
+   "logoPanel": {
+    "animation": "turn",
+    "frame": 4,
+    "x": 119,
+    "y": 119,
+    "w": 37,
+    "h": 50
+   }
+  }
+ },
+ "cell": {
+  "w": 274,
+  "h": 398
+ },
+ "anchor": {
+  "x": 137,
+  "y": 393
+ },
+ "keyColors": {
+  "skin": "#D9A066",
+  "hair": "#1E50FF",
+  "vest": "#B6FF00",
+  "note": "approximate; select by hue range, see README"
+ }
+}

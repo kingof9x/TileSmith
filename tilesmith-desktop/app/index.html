@@ -6357,9 +6357,22 @@ function cfgRows(){const plan=portPlan(),pp=Math.max(1,S.pports|0),rows=[];
 // cfgScreens(rows): turns the cabling rows (one per tile, from cfgRows) into one screen description per wall: position
 // on the canvas, size in tiles and, per tile, its sending card, port, order on the cable and pixel rectangle. Input
 // for the processor config writers.
-function cfgScreens(rows){return walls.map((w,wi)=>{const R=rows.filter(r=>r.wi==wi).sort((a,b)=>a.col-b.col||a.row-b.row),Q=pieces(w);
- return{name:w.name||'Wall '+(wi+1),x:Math.max(0,w.ox),y:Math.max(0,w.oy),cols:Q.lay?Q.g.uc:w.cols,rows:Q.lay?Q.g.ur:w.rows,
-  regions:R.map(r=>({s:r.sender-1,p:r.portOnSender-1,ci:r.order-1,x:Math.max(0,r.x),y:Math.max(0,r.y),xi:r.col,yi:r.row,w:r.w,h:r.h}))}}).filter(s=>s.regions.length)}
+// A NovaLCT standard screen holds exactly cols x rows regions, column by column (the decoder reads that many, it does not
+// store a count). Grid cells with no wired cabinet (removed tiles, the second unit of a full tile in a half-tile layout,
+// unwired tiles) are written as empty regions: sending card 255 (unassigned), which NovaLCT and the decoder skip.
+const SCR_EMPTY=255;
+function cfgScreens(rows){return walls.map((w,wi)=>{const Q=pieces(w),C=Q.lay?Q.g.uc:w.cols,RW=Q.lay?Q.g.ur:w.rows,at=new Map;
+ rows.forEach(r=>{if(r.wi==wi&&r.col>=0&&r.row>=0&&r.col<C&&r.row<RW)at.set(r.col*RW+r.row,r)});const regions=[];
+ for(let c=0;c<C;c++)for(let k=0;k<RW;k++){const r=at.get(c*RW+k);
+  regions.push(r?{s:r.sender-1,p:r.portOnSender-1,ci:r.order-1,x:Math.max(0,r.x),y:Math.max(0,r.y),xi:c,yi:k,w:r.w,h:r.h}:{s:SCR_EMPTY,p:255,ci:65535,x:0,y:0,xi:c,yi:k,w:0,h:0})}
+ return{name:w.name||'Wall '+(wi+1),x:Math.max(0,w.ox),y:Math.max(0,w.oy),cols:C,rows:RW,cabinets:at.size,regions}}).filter(s=>s.cabinets)}
+// why a canvas can't be written as a .scr (null = it can): NovaLCT positions are 0..65535 px, so a tile off the top or left
+// edge of the canvas has no place in the file (clamping it to 0 would shift its picture and overlap its neighbour)
+function scrProblem(rows,sc){const off=[...new Set(rows.filter(r=>r.x<0||r.y<0).map(r=>r.wall))];
+ if(off.length)return `${off.join(', ')} ${off.length==1?'starts':'start'} left of or above the canvas (NovaLCT can't place cabinets there). Move ${off.length==1?'it':'them'} onto the canvas`;
+ if(rows.some(r=>r.x+r.w>65535||r.y+r.h>65535))return 'a tile is beyond 65535 px';
+ if(sc.length>255)return 'more than 255 walls';
+ if(sc.some(s=>s.cols*s.rows>65535)||rows.some(r=>r.sender>SCR_EMPTY||r.portOnSender>256))return 'too many sending cards or ports for the file';return null}
 // a .zip without compression (stored), so the files open anywhere
 const CRCT=(()=>{const t=new Uint32Array(256);for(let n=0;n<256;n++){let c=n;for(let k=0;k<8;k++)c=c&1?0xedb88320^(c>>>1):c>>>1;t[n]=c>>>0}return t})();
 const crc32=b=>{let c=0xffffffff;for(let i=0;i<b.length;i++)c=CRCT[(c^b[i])&255]^(c>>>8);return(c^0xffffffff)>>>0};
@@ -6373,18 +6386,19 @@ function zipStore(files){const enc=new TextEncoder(),parts=[],cen=[];let off=0;c
 // exportConfig(): Export processor config. For every canvas, writes the cabling as a CSV (port, card, order, tile
 // rectangle) plus the processor's own format where one is known (NovaStar), zips them with zipStore and saves or
 // downloads the zip. Asks for a processor first.
-function exportConfig(){storeWall();if(!procOn()){toast('Pick an LED processor first.');return}const nova=cfgNova(),files=[],sum=[];let none=true;
+function exportConfig(){storeWall();if(!procOn()){toast('Pick an LED processor first.');return}const nova=cfgNova(),files=[],sum=[],skipped=[];let none=true;
  eachCv(()=>{const rows=cfgRows(),tag=cvTag()||'',cvn=CVS[cc]?CVS[cc].name:'Canvas';if(!rows.length)return;none=false;
   const csv=['Port,Sending card,Port on card,Order on cable,Wall,Tile,Column,Row,X px,Y px,Width px,Height px,Half tile,Tile model'].concat(rows.map(r=>[r.port,r.sender,r.portOnSender,r.order,r.wall,r.tile,r.col+1,r.row+1,r.x,r.y,r.w,r.h,r.half?'yes':'no',r.model].map(v=>/[",\n]/.test(String(v))?'"'+String(v).replace(/"/g,'""')+'"':v).join(','))).join('\r\n');
   files.push({name:`wiring${tag}.csv`,data:csv},{name:`wiring${tag}.json`,data:JSON.stringify({app:'TileSmith',experimental:true,canvas:{name:cvn,width:S.cw,height:S.ch},processor:S.proc,pixelsPerPort:S.ppx,portsPerCard:S.pports,returnPorts:(()=>{const R=redPlan();return walls.map((w,i)=>({wall:w.name,redundancy:R.got[i]}))})(),
    walls:walls.map(w=>({name:w.name,x:w.ox,y:w.oy,cols:w.cols,rows:w.rows,tile:{model:w.preset,px:[w.tw,w.th],mm:[w.wmm,w.hmm,w.dmm],pitch:w.pitch}})),tiles:rows},null,1)});
-  if(nova){const sc=cfgScreens(rows),big=sc.some(s=>s.regions.some(r=>r.s>255||r.p>255));if(!big&&sc.length<=255){files.push({name:`novastar-screen${tag}.scr`,data:scrBytes(S.cw,S.ch,sc)});sum.push(`${cvn}: ${sc.length} screen${sc.length==1?'':'s'}, ${rows.length} cabinets`)}}});
+  if(nova){const sc=cfgScreens(rows),why=scrProblem(rows,sc);if(!why){files.push({name:`novastar-screen${tag}.scr`,data:scrBytes(S.cw,S.ch,sc)});sum.push(`${cvn}: ${sc.length} screen${sc.length==1?'':'s'}, ${rows.length} cabinets`)}
+   else{skipped.push(`${cvn}: no .scr file, because ${why}.`)}}});
  {const used=new Map();CVS.forEach((c,i)=>(i==cc?walls:c.walls).forEach(w=>{const r=RC.get(w.rcfg);if(!r)return;if(!used.has(r.id))used.set(r.id,{r,walls:[]});used.get(r.id).walls.push((CVS.length>1?c.name+' / ':'')+(w.name||'wall')+' ('+w.preset+')')}));
   const seen=new Set();used.forEach(({r,walls:ws})=>{let nm=`receiving-card-files/${r.name}`;while(seen.has(nm))nm=nm.replace(/(\.rcfgx?)$/i,'-'+r.id.slice(0,6)+'$1');seen.add(nm);files.push({name:nm,data:r.data});sum.push(`${r.name}: ${ws.join(', ')}`)});
   if(used.size){none=false;files.push({name:'receiving-card-files/README.txt',data:['NovaStar receiving card files used in this project','',...[...used.values()].map(({r,walls:ws})=>`${r.name}${r.vendor?' | vendor/source: '+r.vendor:''}${r.revision?' | revision: '+r.revision:''}\r\n  used on: ${ws.join(', ')}`),'','Send them to the receiving cards in NovaLCT (Screen Configuration > Receiving Card > Load from File, then Send and Save) only on cabinets that match the file.'].join('\r\n')})}}
  if(none){toast('Wire some data first (Data wiring), then download the config file.',5000);return}
- files.push({name:'README.txt',data:['TileSmith processor config (EXPERIMENTAL)','',`Processor: ${S.proc}`,'',nova?'novastar-screen*.scr: NovaLCT screen connection file. In NovaLCT open Screen Configuration > Screen Connection, load the file (Load from File), compare the cabinet map with your cables, then Send to HW and Save. Each wall is one screen; each tile is a cabinet with its sending card, port and order on the cable. Return / backup ports are not included (set redundancy in NovaLCT). NovaStar COEX units managed in VMP (VX Pro, MX series) use VMP project files and may not accept .scr files.':'No loadable configuration file format is published for this processor, so only the wiring sheet is included.','','wiring*.csv / wiring*.json: every wired tile with its port, sending card, order on the cable and pixel position on the canvas.','','Made by TileSmith. Verify everything on the processor before use.'].join('\r\n')});
- const fn=`tilesmith-${nova?'novastar-config':'wiring'}${CVS.length>1?'':cvTag()}.zip`;dl(zipStore(files),fn);if(!NAT)toast(`Saved ${fn}${sum.length?' ('+sum.join('; ')+')':''}. Experimental: check everything on the processor.`,7000)}
+ files.push({name:'README.txt',data:['TileSmith processor config (EXPERIMENTAL)','',`Processor: ${S.proc}`,'',nova?'novastar-screen*.scr: NovaLCT screen connection file. In NovaLCT open Screen Configuration > Screen Connection, load the file (Load from File), compare the cabinet map with your cables, then Send to HW and Save. Each wall is one screen; each tile is a cabinet with its sending card, port and order on the cable. Return / backup ports are not included (set redundancy in NovaLCT). NovaStar COEX units managed in VMP (VX Pro, MX series) use VMP project files and may not accept .scr files.':'No loadable configuration file format is published for this processor, so only the wiring sheet is included.',...(skipped.length?['',...skipped]:[]),'','wiring*.csv / wiring*.json: every wired tile with its port, sending card, order on the cable and pixel position on the canvas.','','Made by TileSmith. Verify everything on the processor before use.'].join('\r\n')});
+ const fn=`tilesmith-${nova?'novastar-config':'wiring'}${CVS.length>1?'':cvTag()}.zip`;dl(zipStore(files),fn);if(skipped.length)toast(skipped.join(' '),9000);else if(!NAT)toast(`Saved ${fn}${sum.length?' ('+sum.join('; ')+')':''}. Experimental: check everything on the processor.`,7000)}
 // ---------- Resolume Arena Advanced Output preset (XmlState > ScreenSetup > Screen > Slice), composition = canvas, one virtual output the size of the canvas
 function resolumeXML(){storeWall();const P=(n,t,v)=>`<Param name="${n}" T="${t}" value="${esc(v)}"/>`,V=(x,y,w,h)=>[[x,y],[x+w,y],[x+w,y+h],[x,y+h]].map(([a,b])=>`<v x="${a}" y="${b}"/>`).join('');let id=Date.now();
 const rects=[];walls.forEach((w,i)=>{const nm=w.name||'Wall '+(i+1);if(/per tile/.test(S.resSl))[...pieces(w).list].sort((a,b)=>a.id-b.id).forEach(R=>rects.push([`${nm} T${pad(R.id-1)}${R.half?' half':''}`,w.ox+R.x,w.oy+R.y,R.w,R.h]));else rects.push([nm,w.ox,w.oy,wW(w),wH(w)])});
