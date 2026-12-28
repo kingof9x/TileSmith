@@ -89,7 +89,10 @@ impl<'a> C2<'a> {
     }
     /// radians, clockwise on screen like the canvas
     pub fn rotate(&mut self, a: f64) {
-        self.st.t = self.st.t.pre_concat(Transform::from_rotate(a.to_degrees() as f32));
+        self.st.t = self
+            .st
+            .t
+            .pre_concat(Transform::from_rotate(a.to_degrees() as f32));
     }
     pub fn fill_style(&mut self, c: Color) {
         self.st.fill = c;
@@ -144,7 +147,9 @@ impl<'a> C2<'a> {
     }
     /// ellipse(cx, cy, rx, ry, rotation, a0, a1) as a polyline, joined to the path like the canvas does
     pub fn ellipse_arc(&mut self, cx: f64, cy: f64, rx: f64, ry: f64, rot: f64, a0: f64, a1: f64) {
-        let n = (((a1 - a0).abs() / std::f64::consts::TAU) * 48.0).ceil().max(6.0) as usize;
+        let n = (((a1 - a0).abs() / std::f64::consts::TAU) * 48.0)
+            .ceil()
+            .max(6.0) as usize;
         let (sr, cr) = rot.sin_cos();
         for k in 0..=n {
             let a = a0 + (a1 - a0) * k as f64 / n as f64;
@@ -201,7 +206,13 @@ impl<'a> C2<'a> {
         let mut pt = Paint::default();
         pt.set_color(self.st.fill);
         pt.anti_alias = true;
-        self.pm.fill_path(&p, &pt, FillRule::Winding, self.st.t, self.st.clip.as_deref().map(|c| &c.0));
+        self.pm.fill_path(
+            &p,
+            &pt,
+            FillRule::Winding,
+            self.st.t,
+            self.st.clip.as_deref().map(|c| &c.0),
+        );
     }
     pub fn stroke(&mut self) {
         let Some(p) = self.path() else { return };
@@ -218,16 +229,31 @@ impl<'a> C2<'a> {
         if self.st.round {
             st.line_join = LineJoin::Round;
         }
-        st.line_cap = if self.st.cap { LineCap::Round } else { LineCap::Butt };
+        st.line_cap = if self.st.cap {
+            LineCap::Round
+        } else {
+            LineCap::Butt
+        };
         if !self.st.dash.is_empty() {
-            let per: f32 = self.st.dash.iter().sum::<f32>() * if self.st.dash.len() % 2 == 1 { 2.0 } else { 1.0 };
+            let per: f32 = self.st.dash.iter().sum::<f32>()
+                * if self.st.dash.len() % 2 == 1 {
+                    2.0
+                } else {
+                    1.0
+                };
             let mut d = self.st.dash.clone();
             if d.len() % 2 == 1 {
                 d.extend(self.st.dash.clone());
             }
             st.dash = StrokeDash::new(d, self.st.dash_off.rem_euclid(per.max(1e-3)));
         }
-        self.pm.stroke_path(&p, &pt, &st, self.st.t, self.st.clip.as_deref().map(|c| &c.0));
+        self.pm.stroke_path(
+            &p,
+            &pt,
+            &st,
+            self.st.t,
+            self.st.clip.as_deref().map(|c| &c.0),
+        );
     }
     pub fn fill_rect(&mut self, x: f64, y: f64, w: f64, h: f64) {
         let keep = std::mem::take(&mut self.pb);
@@ -244,7 +270,36 @@ impl<'a> C2<'a> {
     /// clip to the current path (intersected with any clip already set)
     pub fn clip(&mut self) {
         let Some(p) = self.path() else { return };
-        let Some(mut m) = Clip::get(self.pm.width(), self.pm.height()) else { return };
+        // a rectangle holding the whole picture clips nothing: no mask (the crew clip to their wall, which is often
+        // the whole picture)
+        let t = self.st.t;
+        if t.kx == 0.0 && t.ky == 0.0 && p.points().len() <= 5 {
+            let b = p.bounds();
+            let pts = p.points();
+            let corner = |q: &tiny_skia::Point| {
+                (q.x == b.left() || q.x == b.right()) && (q.y == b.top() || q.y == b.bottom())
+            };
+            if pts.len() >= 4 && pts.iter().all(corner) {
+                let (x0, x1) = (
+                    (b.left() * t.sx + t.tx).min(b.right() * t.sx + t.tx),
+                    (b.left() * t.sx + t.tx).max(b.right() * t.sx + t.tx),
+                );
+                let (y0, y1) = (
+                    (b.top() * t.sy + t.ty).min(b.bottom() * t.sy + t.ty),
+                    (b.top() * t.sy + t.ty).max(b.bottom() * t.sy + t.ty),
+                );
+                if x0 <= 0.0
+                    && y0 <= 0.0
+                    && x1 >= self.pm.width() as f32
+                    && y1 >= self.pm.height() as f32
+                {
+                    return;
+                }
+            }
+        }
+        let Some(mut m) = Clip::get(self.pm.width(), self.pm.height()) else {
+            return;
+        };
         m.fill_path(&p, FillRule::Winding, true, self.st.t);
         if let Some(old) = &self.st.clip {
             for (a, b) in m.data_mut().iter_mut().zip(old.0.data()) {
@@ -276,13 +331,40 @@ impl<'a> C2<'a> {
     }
     /// drawImage(im, x, y, w, h) with globalAlpha a, smoothed or not (imageSmoothingEnabled)
     #[allow(clippy::too_many_arguments)]
-    pub fn image_alpha(&mut self, im: &Pixmap, x: f64, y: f64, w: f64, h: f64, a: f64, smooth: bool) {
+    pub fn image_alpha(
+        &mut self,
+        im: &Pixmap,
+        x: f64,
+        y: f64,
+        w: f64,
+        h: f64,
+        a: f64,
+        smooth: bool,
+    ) {
         if im.width() == 0 || im.height() == 0 || a <= 0.0 {
             return;
         }
-        let t = self.st.t.pre_translate(x as f32, y as f32).pre_scale((w / im.width() as f64) as f32, (h / im.height() as f64) as f32);
-        let q = if smooth { tiny_skia::FilterQuality::Bilinear } else { tiny_skia::FilterQuality::Nearest };
-        self.pm.draw_pixmap(0, 0, im.as_ref(), &tiny_skia::PixmapPaint { opacity: a.min(1.0) as f32, quality: q, ..Default::default() }, t, self.st.clip.as_deref().map(|c| &c.0));
+        let t = self.st.t.pre_translate(x as f32, y as f32).pre_scale(
+            (w / im.width() as f64) as f32,
+            (h / im.height() as f64) as f32,
+        );
+        let q = if smooth {
+            tiny_skia::FilterQuality::Bilinear
+        } else {
+            tiny_skia::FilterQuality::Nearest
+        };
+        self.pm.draw_pixmap(
+            0,
+            0,
+            im.as_ref(),
+            &tiny_skia::PixmapPaint {
+                opacity: a.min(1.0) as f32,
+                quality: q,
+                ..Default::default()
+            },
+            t,
+            self.st.clip.as_deref().map(|c| &c.0),
+        );
     }
     /// drawImage(im, x, y, w, h) in current units (no rotation)
     pub fn image(&mut self, im: &Pixmap, x: f64, y: f64, w: f64, h: f64) {

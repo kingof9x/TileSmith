@@ -4,16 +4,32 @@
 pub fn threads() -> usize {
     use std::sync::OnceLock;
     static N: OnceLock<usize> = OnceLock::new();
-    *N.get_or_init(|| std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1).clamp(1, 16))
+    let n = *N.get_or_init(|| {
+        std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(1)
+            .clamp(1, 16)
+    });
+    CAP.with(|c| c.get()).min(n)
+}
+
+thread_local! {
+    /// at most this many threads for drawing started on this thread (1 for work done beside the frames)
+    static CAP: std::cell::Cell<usize> = const { std::cell::Cell::new(usize::MAX) };
+}
+
+/// drawing started on this thread stays on it (a set-up made while frames go on being drawn)
+pub fn one_thread() {
+    CAP.with(|c| c.set(1));
 }
 
 /// what drawing reads from the thread it runs on (video export clocks, the ink lines' time, the layers drawn), taken
 /// from the calling thread and set on each drawing thread
 #[derive(Clone, Copy)]
-struct Tls(Option<Option<f64>>, Option<f64>, f64, u8, usize);
+pub(crate) struct Tls(Option<Option<f64>>, Option<f64>, f64, u8, usize);
 
 impl Tls {
-    fn get() -> Tls {
+    pub(crate) fn get() -> Tls {
         Tls(
             crate::build::get_time(),
             crate::dvd::loop_time(),
@@ -22,7 +38,7 @@ impl Tls {
             crate::overlay::LIT.with(|l| l.get()),
         )
     }
-    fn set(self) {
+    pub(crate) fn set(self) {
         crate::build::set_time(self.0);
         crate::dvd::set_loop_time(self.1);
         crate::hd::set_time_raw(self.2);
@@ -107,4 +123,30 @@ pub fn map<T: Send, F: Fn(usize) -> T + Sync>(n: usize, nt: usize, f: F) -> Vec<
     });
     out.sort_by_key(|x| x.0);
     out.into_iter().map(|x| x.1).collect()
+}
+
+/// this thread gives way to the others (a set-up made while frames go on being drawn)
+pub fn low_priority() {
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    {
+        extern "C" {
+            fn setpriority(which: i32, who: u32, prio: i32) -> i32;
+        }
+        // on Linux this sets the calling thread's nice value
+        unsafe {
+            setpriority(0, 0, 10);
+        }
+    }
+    #[cfg(windows)]
+    {
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn GetCurrentThread() -> isize;
+            fn SetThreadPriority(h: isize, p: i32) -> i32;
+        }
+        // THREAD_PRIORITY_BELOW_NORMAL
+        unsafe {
+            SetThreadPriority(GetCurrentThread(), -1);
+        }
+    }
 }

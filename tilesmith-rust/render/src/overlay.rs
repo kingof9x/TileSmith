@@ -32,6 +32,16 @@ thread_local! {
 fn lit_n() -> usize {
     LIT.with(|l| l.get())
 }
+// what borders_labels() draws: 1 the tiles' borders, labels and position markers, 2 the position label, 4 the footer;
+// and only the tiles that meet this rectangle (x0, y0, x1, y1 in the wall's own pixels) when set. For drawing part of
+// a wall again (the LED build, one tile at a time)
+thread_local! {
+    pub static PARTS: std::cell::Cell<u8> = const { std::cell::Cell::new(7) };
+    pub static TILE_IN: std::cell::Cell<Option<(f64, f64, f64, f64)>> = const { std::cell::Cell::new(None) };
+}
+fn part(b: u8) -> bool {
+    PARTS.with(|p| p.get() & b != 0)
+}
 
 /// power circuit colours (POWC)
 pub(crate) const POWC: [&str; 6] = [
@@ -146,6 +156,16 @@ struct PosLabel {
     y: f64,
     w: f64,
     h: f64,
+}
+
+/// the position label's tile (its place in build order) and box (x, y, w, h in the wall's pixels)
+pub(crate) fn pos_box(m: &Map<String, Value>, pc: &Pieces) -> Option<(usize, f64, f64, f64, f64)> {
+    pos_label(m, pc).map(|p| (pc.list[p.p].b, p.x, p.y, p.w, p.h))
+}
+
+/// does borders_labels() draw the footer over the tiles (a tile-shade pattern that does not scroll)
+pub(crate) fn has_footer(m: &Map<String, Value>, scrolling: bool) -> bool {
+    is_shade(sv(m, "pat")) && !scrolling
 }
 
 fn pos_label(m: &Map<String, Value>, pc: &Pieces) -> Option<PosLabel> {
@@ -353,7 +373,14 @@ pub fn borders_labels(
     });
     let bt = nf(s, "bt");
     let cnt = lit_n();
-    for r in pc.list.iter().filter(|r| r.b < cnt) {
+    let tin = TILE_IN.with(|t| t.get());
+    let meets = |r: &tilesmith_core::eng::Piece| {
+        tin.is_none_or(|(x0, y0, x1, y1)| {
+            let (x, y) = (r.x as f64, r.y as f64);
+            x < x1 && x + r.w as f64 > x0 && y < y1 && y + r.h as f64 > y0
+        })
+    };
+    for r in pc.list.iter().filter(|r| r.b < cnt && part(1) && meets(r)) {
         let (x, y, tw, th) = (ox + r.x as f64, oy + r.y as f64, r.w as f64, r.h as f64);
         let fs = 8f64.max((tw / 9.0).min(th / 7.0));
         let pn = 4f64.max(bt * 2.0);
@@ -467,7 +494,7 @@ pub fn borders_labels(
     if !lyr(crate::L_LAB) {
         return;
     }
-    if let Some(p) = pl.as_ref().filter(|p| pc.list[p.p].b < cnt) {
+    if let Some(p) = pl.as_ref().filter(|p| pc.list[p.p].b < cnt && part(2)) {
         fill_rect(
             c,
             ox + p.x,
@@ -491,7 +518,7 @@ pub fn borders_labels(
         );
     }
     // the footer again over the tile borders, clipped to the tiles
-    if is_shade(pat) && !scrolling && cnt > 0 {
+    if is_shade(pat) && !scrolling && cnt > 0 && part(4) {
         if let Some(mut q) = Pixmap::new(pc.bw.max(1) as u32, pc.bh.max(1) as u32) {
             let name = sv(m, "name");
             footer(
@@ -544,7 +571,17 @@ fn cab_tag(c: &mut Pixmap, x: f64, y: f64, t: &str, col: Color, f: f64) {
     let mut pb = PathBuilder::new();
     round_rect(&mut pb, x - tw / 2.0, y - f * 0.65, tw, f * 1.3, f * 0.3);
     fill(c, pb, rgba(0, 0, 0, 0.72));
-    text::draw_in(c, Face::Bold, t, x, y + f * 0.05, f, col, Align::Center, None);
+    text::draw_in(
+        c,
+        Face::Bold,
+        t,
+        x,
+        y + f * 0.05,
+        f,
+        col,
+        Align::Center,
+        None,
+    );
 }
 
 /// group B of a wall: the data paths (a line per port through its tiles, arrows, P and R badges) and the power paths
@@ -591,7 +628,15 @@ pub fn paths(
     };
     let mn = tw.min(th);
     let cab = cable::cab_on(s);
-    let fib = if cab { cable::c_fib(s, m, ports) } else { cable::Fib { far: 0.0, by: false, fib: false } };
+    let fib = if cab {
+        cable::c_fib(s, m, ports)
+    } else {
+        cable::Fib {
+            far: 0.0,
+            by: false,
+            fib: false,
+        }
+    };
     // data paths
     let r0 = 7f64.max(mn / 7.0);
     let lw = 2f64.max(mn / 30.0);
@@ -666,8 +711,19 @@ pub fn paths(
             // the home-run length under the start badge
             if cab {
                 if let Some((x, y)) = dp(a) {
-                    let m_ = if fib.fib { cable::c_tail_m(s, m, a) } else { cable::c_run_m(s, m, a, false) };
-                    cab_tag(c, x - d, y + r0 * 1.25, &cable::c_fmt(s, cable::c_to_u(s, m_)), col, r0 * 0.8);
+                    let m_ = if fib.fib {
+                        cable::c_tail_m(s, m, a)
+                    } else {
+                        cable::c_run_m(s, m, a, false)
+                    };
+                    cab_tag(
+                        c,
+                        x - d,
+                        y + r0 * 1.25,
+                        &cable::c_fmt(s, cable::c_to_u(s, m_)),
+                        col,
+                        r0 * 0.8,
+                    );
                 }
             }
         }
@@ -774,7 +830,14 @@ pub fn paths(
             );
             if cab {
                 let m_ = cable::c_run_m(s, m, ci.tiles[0], true);
-                cab_tag(c, x, y + r1 * 1.45, &cable::c_fmt(s, cable::c_to_u(s, m_)), col, r1 * 0.75);
+                cab_tag(
+                    c,
+                    x,
+                    y + r1 * 1.45,
+                    &cable::c_fmt(s, cable::c_to_u(s, m_)),
+                    col,
+                    r1 * 0.75,
+                );
             }
         }
     }

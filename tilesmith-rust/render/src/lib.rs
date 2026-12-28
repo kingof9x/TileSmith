@@ -11,8 +11,8 @@ mod cid;
 pub mod img;
 pub mod layers;
 mod overlay;
-pub mod pdf;
 mod par;
+pub mod pdf;
 pub mod scene;
 pub mod sig;
 pub mod text;
@@ -24,16 +24,20 @@ pub struct Ctx<'a> {
     pub cids: &'a [tilesmith_core::wiring::Cab],
 }
 pub use tiny_skia;
+/// how many pictures a caller of Anim::step_into() may draw into in turn (the window uses 3: one on screen, one
+/// just taken off it, one being drawn)
+pub const PICS: usize = 3;
 pub mod build;
 mod c2d;
 pub mod crew;
-pub mod dvd;
-pub mod glitch;
-pub mod repair;
-pub mod wfx;
 pub(crate) mod cx;
+pub mod dvd;
+mod fastbuild;
+pub mod glitch;
 mod hd;
 mod pxsculpt;
+pub mod repair;
+pub mod wfx;
 
 /// an RGBA picture of the whole canvas `cc` of the project, as render() draws it in today's app (a still frame of a
 /// finished build): background, then per wall its pattern, tile borders and labels, data and power paths
@@ -72,6 +76,13 @@ pub struct Anim {
     ps: std::sync::Arc<Plans>,
     /// a number of its own: a new Anim means the whole frame changed
     pub id: u64,
+    /// the canvas being set up again on another thread (renew()), the frame to write whole for the next frames
+    /// once it took over, and whether nothing moves any more (set it up again)
+    next: Option<std::sync::mpsc::Receiver<Option<Anim>>>,
+    blit: Option<(u8, Pixmap)>,
+    dead: bool,
+    /// walls whose kept build parts another Anim hands over (not set up here)
+    lazy: Vec<usize>,
 }
 
 struct AnimWall {
@@ -92,6 +103,8 @@ struct AnimWall {
     fx: Option<(tilesmith_core::eng::Pieces, Option<Vec<u8>>)>,
     /// the moving pattern and the wall's finished pixels, kept from frame to frame
     buf: std::sync::Mutex<(Option<Pixmap>, Option<Pixmap>)>,
+    /// a wall being built drawn from kept parts (only what changed is drawn again)
+    fast: std::sync::Mutex<Option<fastbuild::FastWall>>,
 }
 
 /// special_frame()'s cache: what it was drawn for, the wall's picture up to the tile borders and labels (without the
@@ -124,13 +137,24 @@ fn fx_only(s: &Map<String, Value>) -> bool {
     wfx::on(s) && !glitch::on(s) && !repair::any()
 }
 
-
 /// walls drawn whole each frame on canvas cc at clock t: walls being built (only while the build plays when `play`),
 /// and walls whose tile faults move or that have a fault over a moving pattern
-pub(crate) fn special(c: &Canvas, s: &Map<String, Value>, cc: usize, t: f64, play: bool) -> Vec<usize> {
+pub(crate) fn special(
+    c: &Canvas,
+    s: &Map<String, Value>,
+    cc: usize,
+    t: f64,
+    play: bool,
+) -> Vec<usize> {
     let mut v: Vec<usize> = if !play || build::playing() {
         build::state(c, cc, t)
-            .map(|(_, v)| v.iter().enumerate().filter(|(_, w)| !w.done()).map(|(i, _)| i).collect())
+            .map(|(_, v)| {
+                v.iter()
+                    .enumerate()
+                    .filter(|(_, w)| !w.done())
+                    .map(|(i, _)| i)
+                    .collect()
+            })
             .unwrap_or_default()
     } else {
         vec![]
@@ -145,7 +169,9 @@ pub(crate) fn special(c: &Canvas, s: &Map<String, Value>, cc: usize, t: f64, pla
 
 /// tile faults that make wall i drawn whole each frame
 pub(crate) fn fx_special(c: &Canvas, s: &Map<String, Value>, cc: usize, i: usize, t: f64) -> bool {
-    let Some(m) = c.walls.get(i) else { return false };
+    let Some(m) = c.walls.get(i) else {
+        return false;
+    };
     // a wiring animation plays over every wall
     if wfx::on(s) {
         return true;
@@ -154,7 +180,8 @@ pub(crate) fn fx_special(c: &Canvas, s: &Map<String, Value>, cc: usize, i: usize
         return false;
     }
     let pc = pieces(&W::of(m));
-    glitch::wall_moves(s, c, cc, i, &pc, t) || (moves_in(m, s) && glitch::wall_on(s, c, cc, i, &pc, t))
+    glitch::wall_moves(s, c, cc, i, &pc, t)
+        || (moves_in(m, s) && glitch::wall_on(s, c, cc, i, &pc, t))
 }
 
 /// what the moving parts of canvas cc were set up for: the walls being built and the walls drawn whole for tile
@@ -165,9 +192,9 @@ pub fn sig(c: &Canvas, s: &Map<String, Value>, cc: usize, t: f64) -> u64 {
         k = k.wrapping_mul(31).wrapping_add(7);
         for i in 0..c.walls.len() {
             let pc = pieces(&W::of(&c.walls[i]));
-            k = k
-                .wrapping_mul(131)
-                .wrapping_add(fx_special(c, s, cc, i, t) as u64 * 2 + glitch::wall_on(s, c, cc, i, &pc, t) as u64);
+            k = k.wrapping_mul(131).wrapping_add(
+                fx_special(c, s, cc, i, t) as u64 * 2 + glitch::wall_on(s, c, cc, i, &pc, t) as u64,
+            );
         }
     }
     k
@@ -175,14 +202,27 @@ pub fn sig(c: &Canvas, s: &Map<String, Value>, cc: usize, t: f64) -> u64 {
 
 /// one frame of a wall drawn whole (see `special`), in a picture of the wall's rectangle: the wall as built so far,
 /// its tile faults, the paths, then the crew (LED build, Fix glitch). `cache` keeps what does not change each frame.
-pub(crate) fn special_frame(c: &Canvas, s: &Map<String, Value>, cc: usize, i: usize, t: f64, cache: &mut Option<SpPic>) -> Option<Pixmap> {
+pub(crate) fn special_frame(
+    c: &Canvas,
+    s: &Map<String, Value>,
+    cc: usize,
+    i: usize,
+    t: f64,
+    cache: &mut Option<SpPic>,
+) -> Option<Pixmap> {
     let bw = build_of(c, cc, i, t);
     special_draw(c, s, cc, i, t, cache, false, bw, None).cloned()
 }
 
 /// wall i's build plan and progress at clock t, while it is being built
-pub(crate) fn build_of(c: &Canvas, cc: usize, i: usize, t: f64) -> Option<(std::sync::Arc<build::CPlan>, build::WS)> {
-    build::state(c, cc, t).and_then(|(pl, v)| v.get(i).filter(|w| !w.done()).cloned().map(|w| (pl, w)))
+pub(crate) fn build_of(
+    c: &Canvas,
+    cc: usize,
+    i: usize,
+    t: f64,
+) -> Option<(std::sync::Arc<build::CPlan>, build::WS)> {
+    build::state(c, cc, t)
+        .and_then(|(pl, v)| v.get(i).filter(|w| !w.done()).cloned().map(|w| (pl, w)))
 }
 
 /// special_frame() drawn into the cache's own picture; `cut` draws only the part of the wall on the canvas
@@ -203,7 +243,10 @@ pub(crate) fn special_draw<'a>(
         Some((pl, _)) => pl.walls.get(i)?.pc.clone(),
         None => std::sync::Arc::new(pieces(&W::of(m))),
     };
-    let (cnt, fdy) = bw.as_ref().map(|(_, w)| (w.cnt, w.fdy)).unwrap_or((pc.list.len(), 0.0));
+    let (cnt, fdy) = bw
+        .as_ref()
+        .map(|(_, w)| (w.cnt, w.fdy))
+        .unwrap_or((pc.list.len(), 0.0));
     let gl = glitch::wall_on(s, c, cc, i, &pc, t);
     // a moving pattern is drawn each frame between the parts kept; everything else only when the build moves on
     let mvp = moves_in(m, s);
@@ -219,25 +262,60 @@ pub(crate) fn special_draw<'a>(
     if cache.as_ref().is_none_or(|b| b.key != key) {
         let ps = plans(c, s, cc);
         // only the part on the canvas is drawn
-        let cap = if cut { vis(ox as i32, oy as i32, full.0, full.1, c.cw as f64, c.ch as f64) } else { full };
+        let cap = if cut {
+            vis(
+                ox as i32,
+                oy as i32,
+                full.0,
+                full.1,
+                c.cw as f64,
+                c.ch as f64,
+            )
+        } else {
+            full
+        };
         *cache = if mvp {
             let lo = build_pic_p(c, s, cc, i, &pc, cnt, fdy, t, 0xff, &ps, true, 1, cap);
             let up = build_pic_p(c, s, cc, i, &pc, cnt, fdy, t, 0xff, &ps, true, 4, cap);
-            match (lo.map(|(p, b)| (onto(under, p), b)), up, lit_mask(&pc, cnt, cap)) {
-                (Some((lo, _)), Some((a, b)), Some(lit)) => Some(SpPic { key, a, lo: Some((lo, lit)), b, ps: std::sync::Arc::new(ps), work: None, q: None }),
+            match (
+                lo.map(|(p, b)| (onto(under, p), b)),
+                up,
+                lit_mask(&pc, cnt, cap),
+            ) {
+                (Some((lo, _)), Some((a, b)), Some(lit)) => Some(SpPic {
+                    key,
+                    a,
+                    lo: Some((lo, lit)),
+                    b,
+                    ps: std::sync::Arc::new(ps),
+                    work: None,
+                    q: None,
+                }),
                 _ => None,
             }
         } else {
             build_pic_p(c, s, cc, i, &pc, cnt, fdy, t, 0xff, &ps, true, 7, cap)
                 .map(|(a, b)| (onto(under, a), b))
-                .map(|(a, b)| SpPic { key, a, lo: None, b, ps: std::sync::Arc::new(ps), work: None, q: None })
+                .map(|(a, b)| SpPic {
+                    key,
+                    a,
+                    lo: None,
+                    b,
+                    ps: std::sync::Arc::new(ps),
+                    work: None,
+                    q: None,
+                })
         };
     }
     let sp = cache.as_mut()?;
     let ps = sp.ps.clone();
     // the frame starts from the kept picture (what is under the pattern when it moves)
     let base = sp.lo.as_ref().map(|l| &l.0).unwrap_or(&sp.a);
-    if sp.work.as_ref().is_none_or(|w| w.width() != base.width() || w.height() != base.height()) {
+    if sp
+        .work
+        .as_ref()
+        .is_none_or(|w| w.width() != base.width() || w.height() != base.height())
+    {
         sp.work = Some(base.clone());
     } else if let Some(w) = sp.work.as_mut() {
         w.data_mut().copy_from_slice(base.data());
@@ -249,7 +327,11 @@ pub(crate) fn special_draw<'a>(
             // what is under the pattern, the pattern through the installed tiles (moved down by a flown wall's
             // hang), then the borders and labels
             let (pw, ph) = (lo.width() as usize, lo.height() as usize);
-            let mut q = match sp.q.take().filter(|q| q.width() as usize == pw && q.height() as usize == ph) {
+            let mut q = match sp
+                .q
+                .take()
+                .filter(|q| q.width() as usize == pw && q.height() as usize == ph)
+            {
                 Some(mut q) => {
                     q.fill(Color::TRANSPARENT);
                     q
@@ -261,7 +343,15 @@ pub(crate) fn special_draw<'a>(
                 cids: ps.cids.get(i).map(|v| v.as_slice()).unwrap_or(&[]),
             };
             let pat = m.get("pat").and_then(|v| v.as_str()).unwrap_or("tileshade");
-            img::pat(&mut q, &ctx, m, pat, pc.bw.max(1) as f64, pc.bh.max(1) as f64, t);
+            img::pat(
+                &mut q,
+                &ctx,
+                m,
+                pat,
+                pc.bw.max(1) as f64,
+                pc.bh.max(1) as f64,
+                t,
+            );
             dvd::draw(&mut q, s, cc, i, ox, oy + fdy, c.cw as f64, c.ch as f64, t);
             let (qd, md, ad) = (q.data(), lit.data(), sp.a.data());
             let dy = fdy.round() as i64;
@@ -278,7 +368,9 @@ pub(crate) fn special_draw<'a>(
                                 let pa = (qd[k * 4 + 3] as u32 * a + 127) / 255;
                                 for j in 0..4 {
                                     let p = (qd[k * 4 + j] as u32 * a + 127) / 255;
-                                    row[d + j] = (p + (row[d + j] as u32 * (255 - pa) + 127) / 255).min(255) as u8;
+                                    row[d + j] = (p + (row[d + j] as u32 * (255 - pa) + 127) / 255)
+                                        .min(255)
+                                        as u8;
                                 }
                             }
                         }
@@ -288,7 +380,9 @@ pub(crate) fn special_draw<'a>(
                             row[d..d + 4].copy_from_slice(&ad[b..b + 4]);
                         } else if ua != 0 {
                             for j in 0..4 {
-                                row[d + j] = (ad[b + j] as u32 + (row[d + j] as u32 * (255 - ua) + 127) / 255).min(255) as u8;
+                                row[d + j] = (ad[b + j] as u32
+                                    + (row[d + j] as u32 * (255 - ua) + 127) / 255)
+                                    .min(255) as u8;
                             }
                         }
                     }
@@ -312,25 +406,41 @@ pub(crate) fn special_draw<'a>(
     sp.work.as_ref()
 }
 
-/// copies a w x h picture (rows of w pixels) onto the frame (rows of fw pixels) at x, y, cut to the frame, on up to
-/// nt threads
+/// copies the part r (x0, y0, x1, y1) of a w x h picture (rows of w pixels) onto the frame (rows of fw pixels)
+/// with the picture at x, y, cut to the frame, on up to nt threads
 #[allow(clippy::too_many_arguments)]
-fn copy_rect(fd: &mut [u8], fw: i32, fh: i32, px: &[u8], w: i32, h: i32, x: i32, y: i32, nt: usize) {
-    let (x0, x1) = ((-x).max(0), w.min(fw - x));
-    let (r0, r1) = (y.max(0), (y + h).min(fh));
+fn copy_sub(
+    fd: &mut [u8],
+    fw: i32,
+    fh: i32,
+    px: &[u8],
+    w: i32,
+    h: i32,
+    x: i32,
+    y: i32,
+    r: (i32, i32, i32, i32),
+    nt: usize,
+) {
+    let (x0, x1) = ((-x).max(0).max(r.0), w.min(fw - x).min(r.2));
+    let (r0, r1) = ((y + r.1).max(y).max(0), (y + h.min(r.3)).min(fh));
     if x1 <= x0 || r1 <= r0 {
         return;
     }
     let row = (fw * 4) as usize;
     let n = ((x1 - x0) * 4) as usize;
-    par::rows(&mut fd[r0 as usize * row..r1 as usize * row], row, nt, |b0, band| {
-        for (r, dst) in band.chunks_exact_mut(row).enumerate() {
-            let sy = r0 + (b0 + r) as i32 - y;
-            let s0 = ((sy * w + x0) * 4) as usize;
-            let d0 = ((x + x0) * 4) as usize;
-            dst[d0..d0 + n].copy_from_slice(&px[s0..s0 + n]);
-        }
-    });
+    par::rows(
+        &mut fd[r0 as usize * row..r1 as usize * row],
+        row,
+        nt,
+        |b0, band| {
+            for (r, dst) in band.chunks_exact_mut(row).enumerate() {
+                let sy = r0 + (b0 + r) as i32 - y;
+                let s0 = ((sy * w + x0) * 4) as usize;
+                let d0 = ((x + x0) * 4) as usize;
+                dst[d0..d0 + n].copy_from_slice(&px[s0..s0 + n]);
+            }
+        },
+    );
 }
 
 /// p drawn over `under` when given (same size), else p
@@ -346,23 +456,60 @@ fn onto(under: Option<&Pixmap>, p: Pixmap) -> Pixmap {
 }
 
 pub(crate) fn crop(src: &Pixmap, x: i32, y: i32, w: u32, h: u32) -> Option<Pixmap> {
+    // rows copied (the same as drawing src at -x, -y onto a clear picture)
     let mut o = Pixmap::new(w, h)?;
-    o.draw_pixmap(
-        -x,
-        -y,
-        src.as_ref(),
-        &tiny_skia::PixmapPaint::default(),
-        Transform::identity(),
-        None,
-    );
+    let (sw, sh) = (src.width() as i32, src.height() as i32);
+    let (x0, x1) = (x.max(0), (x + w as i32).min(sw));
+    if x1 > x0 {
+        let (sd, od) = (src.data(), o.data_mut());
+        for r in y.max(0)..(y + h as i32).min(sh) {
+            let so = ((r * sw + x0) * 4) as usize;
+            let oo = (((r - y) * w as i32 + (x0 - x)) * 4) as usize;
+            let n = ((x1 - x0) * 4) as usize;
+            od[oo..oo + n].copy_from_slice(&sd[so..so + n]);
+        }
+    }
     Some(o)
+}
+
+/// src over dst (premultiplied, the same size), on every core
+pub(crate) fn over_all(dst: &mut Pixmap, src: &Pixmap) {
+    if (dst.width(), dst.height()) != (src.width(), src.height()) {
+        return over_at(dst, src, 0, 0);
+    }
+    let stride = dst.width() as usize * 4;
+    let sd = src.data();
+    par::rows(dst.data_mut(), stride, par::threads(), |y0, band| {
+        let s = &sd[y0 * stride..y0 * stride + band.len()];
+        for (d, p) in band.chunks_exact_mut(4).zip(s.chunks_exact(4)) {
+            let a = p[3] as u32;
+            if a == 255 {
+                d.copy_from_slice(p);
+            } else if a != 0 {
+                for j in 0..4 {
+                    d[j] = (p[j] as u32 + (d[j] as u32 * (255 - a) + 127) / 255).min(255) as u8;
+                }
+            }
+        }
+    });
 }
 
 /// one moving wall's pixels on the canvas (its visible rectangle, rows of vw pixels): the pattern through the tile
 /// mask over what is under the wall, the overlays on top, then the wiring animation. Also the picture to keep when
 /// the pattern under a wiring animation is still.
 #[allow(clippy::too_many_arguments)]
-fn anim_wall(aw: &AnimWall, c: &Canvas, s: &Map<String, Value>, cc: usize, cids: &[Vec<tilesmith_core::wiring::Cab>], t: f64, ps: &Plans, nt: usize) -> Option<Option<Vec<u8>>> {
+#[allow(clippy::too_many_arguments)]
+fn anim_wall(
+    aw: &AnimWall,
+    c: &Canvas,
+    s: &Map<String, Value>,
+    cc: usize,
+    cids: &[Vec<tilesmith_core::wiring::Cab>],
+    t: f64,
+    ps: &Plans,
+    nt: usize,
+    vb: (i32, i32, i32, i32),
+) -> Option<Option<Vec<u8>>> {
     let w = c.walls.get(aw.i)?;
     let mask = aw.mask.as_ref()?;
     let (vw, vh) = (aw.vw as usize, aw.vh as usize);
@@ -370,14 +517,30 @@ fn anim_wall(aw: &AnimWall, c: &Canvas, s: &Map<String, Value>, cc: usize, cids:
     let mut keep = None;
     let mut bufs = aw.buf.lock().ok()?;
     let (qb, ob) = &mut *bufs;
-    let fresh = |b: &mut Option<Pixmap>| -> Option<()> {
+    let fresh = |b: &mut Option<Pixmap>, clear: bool| -> Option<()> {
         match b {
-            Some(p) if p.width() as usize == vw && p.height() as usize == vh => p.fill(Color::TRANSPARENT),
+            Some(p) if p.width() as usize == vw && p.height() as usize == vh => {
+                if clear {
+                    p.fill(Color::TRANSPARENT)
+                }
+            }
             _ => *b = Some(Pixmap::new(vw as u32, vh as u32)?),
         }
         Some(())
     };
-    fresh(ob)?;
+    // every pixel of the wall's picture that is used is written below
+    fresh(ob, false)?;
+    // only the rows and columns shown (all of them under a wiring animation, which reads the whole picture)
+    let (bx0, by0, bx1, by1) = if aw.fx.is_some() {
+        (0, 0, vw, vh)
+    } else {
+        (
+            vb.0.max(0) as usize,
+            vb.1.max(0) as usize,
+            (vb.2.max(0) as usize).min(vw),
+            (vb.3.max(0) as usize).min(vh),
+        )
+    };
     let out = ob.as_mut()?;
     match aw.fx.as_ref().and_then(|f| f.1.as_ref()).filter(|_| still) {
         Some(b) => out.data_mut().copy_from_slice(b),
@@ -387,38 +550,59 @@ fn anim_wall(aw: &AnimWall, c: &Canvas, s: &Map<String, Value>, cc: usize, cids:
                 cids: cids.get(aw.i).map(|v| v.as_slice()).unwrap_or(&[]),
             };
             let (ww, wh) = (mask.width() as usize, mask.height() as usize);
-            fresh(qb)?;
+            fresh(qb, true)?;
             let q = qb.as_mut()?;
             let pat = w.get("pat").and_then(|v| v.as_str()).unwrap_or("tileshade");
             img::pat(q, &ctx, w, pat, ww as f64, wh as f64, t);
-            dvd::draw(q, s, cc, aw.i, aw.x as f64, aw.y as f64, c.cw as f64, c.ch as f64, t);
+            dvd::draw(
+                q,
+                s,
+                cc,
+                aw.i,
+                aw.x as f64,
+                aw.y as f64,
+                c.cw as f64,
+                c.ch as f64,
+                t,
+            );
             let (m, u, o, pq) = (mask.data(), aw.under.data(), aw.over.data(), q.data());
-            par::rows(out.data_mut(), vw * 4, nt, |y0, band| {
-                for (r, row) in band.chunks_exact_mut(vw * 4).enumerate() {
-                    let y = y0 + r;
-                    for x in 0..vw {
-                        let b = (y * vw + x) * 4;
-                        let d = x * 4;
-                        // the pattern through the tile mask (coverage a) over what is under the wall
-                        let a = m[y * ww + x] as u32;
-                        let oa = o[b + 3] as u32;
-                        // most pixels: a whole tile with nothing over it, or opaque overlay
-                        if oa == 255 {
-                            row[d..d + 4].copy_from_slice(&o[b..b + 4]);
-                            continue;
-                        }
-                        if oa == 0 && (a == 255 || a == 0) {
-                            row[d..d + 4].copy_from_slice(if a == 255 { &pq[b..b + 4] } else { &u[b..b + 4] });
-                            continue;
-                        }
-                        for j in 0..4 {
-                            let px = (pq[b + j] as u32 * a + u[b + j] as u32 * (255 - a) + 127) / 255;
-                            // the overlays on top (premultiplied source-over)
-                            row[d + j] = (o[b + j] as u32 + (px * (255 - oa) + 127) / 255).min(255) as u8;
+            par::rows(
+                &mut out.data_mut()[by0 * vw * 4..by1.max(by0) * vw * 4],
+                vw * 4,
+                nt,
+                |y0, band| {
+                    for (r, row) in band.chunks_exact_mut(vw * 4).enumerate() {
+                        let y = by0 + y0 + r;
+                        for x in bx0..bx1 {
+                            let b = (y * vw + x) * 4;
+                            let d = x * 4;
+                            // the pattern through the tile mask (coverage a) over what is under the wall
+                            let a = m[y * ww + x] as u32;
+                            let oa = o[b + 3] as u32;
+                            // most pixels: a whole tile with nothing over it, or opaque overlay
+                            if oa == 255 {
+                                row[d..d + 4].copy_from_slice(&o[b..b + 4]);
+                                continue;
+                            }
+                            if oa == 0 && (a == 255 || a == 0) {
+                                row[d..d + 4].copy_from_slice(if a == 255 {
+                                    &pq[b..b + 4]
+                                } else {
+                                    &u[b..b + 4]
+                                });
+                                continue;
+                            }
+                            for j in 0..4 {
+                                let px = (pq[b + j] as u32 * a + u[b + j] as u32 * (255 - a) + 127)
+                                    / 255;
+                                // the overlays on top (premultiplied source-over)
+                                row[d + j] = (o[b + j] as u32 + (px * (255 - oa) + 127) / 255)
+                                    .min(255) as u8;
+                            }
                         }
                     }
-                }
-            });
+                },
+            );
             let _ = wh;
             if still {
                 keep = Some(out.data().to_vec());
@@ -435,12 +619,83 @@ fn anim_wall(aw: &AnimWall, c: &Canvas, s: &Map<String, Value>, cc: usize, cids:
 impl Anim {
     /// draws canvas cc at clock t and keeps what the next frames need; None when nothing on it moves
     pub fn new(c: &Canvas, s: &Map<String, Value>, cc: usize, t: f64) -> Option<Anim> {
+        Self::new_after(c, s, cc, t, None)
+    }
+
+    /// new() taking over what `prev` (the same canvas set up before, about to be dropped) keeps of the walls still
+    /// being built, so a wall starting or finishing does not mean drawing the others again from nothing
+    pub fn new_after(
+        c: &Canvas,
+        s: &Map<String, Value>,
+        cc: usize,
+        t: f64,
+        prev: Option<&mut Anim>,
+    ) -> Option<Anim> {
+        Self::make(c, s, cc, t, prev, &[])
+    }
+
+    /// the canvas set up again on another thread (walls starting or finishing during the LED build) while this
+    /// one goes on drawing frames; step_into() takes the new one over when it is ready, with the same id (the
+    /// window's pictures stay), and writes its frame whole. dead() tells when nothing moves any more.
+    pub fn renew(&mut self, c: &Canvas, s: &Map<String, Value>, t: f64) {
+        let have: Vec<usize> = self
+            .walls
+            .iter()
+            .filter(|w| w.fast.lock().map(|f| f.is_some()).unwrap_or(false))
+            .map(|w| w.i)
+            .collect();
+        let (c, s, cc) = (c.clone(), s.clone(), self.cc);
+        let (tx, rx) = std::sync::mpsc::channel();
+        let tls = par::Tls::get();
+        let ok = std::thread::Builder::new()
+            .name("canvas set-up".into())
+            .spawn(move || {
+                tls.set();
+                // beside the frames on one core, unless nothing is handed over (the build starting): then on all of
+                // them, so it starts soon, still giving way to the frames
+                if !have.is_empty() {
+                    par::one_thread();
+                }
+                par::low_priority();
+                let _ = tx.send(Self::make(&c, &s, cc, t, None, &have));
+            });
+        if ok.is_ok() {
+            self.next = Some(rx);
+        } else {
+            self.dead = true;
+        }
+    }
+
+    /// nothing moves any more (after renew()): the caller draws the canvas again
+    pub fn dead(&self) -> bool {
+        self.dead
+    }
+
+    /// is a renew() still being set up
+    pub fn renewing(&self) -> bool {
+        self.next.is_some()
+    }
+
+    fn make(
+        c: &Canvas,
+        s: &Map<String, Value>,
+        cc: usize,
+        t: f64,
+        prev: Option<&mut Anim>,
+        lazy: &[usize],
+    ) -> Option<Anim> {
         let fxo = fx_only(s);
         let mut busy: Vec<usize> = special(c, s, cc, t, false);
         if fxo {
             // only the walls being built are drawn whole; the wiring animation goes over the others
             let bl: Vec<usize> = build::state(c, cc, t)
-                .map(|(_, v)| v.iter().enumerate().filter(|(_, w)| !w.done()).map(|(i, _)| i).collect())
+                .map(|(_, v)| {
+                    v.iter()
+                        .enumerate()
+                        .filter(|(_, w)| !w.done())
+                        .map(|(i, _)| i)
+                        .collect()
+                })
                 .unwrap_or_default();
             busy.retain(|i| bl.contains(i));
         }
@@ -456,7 +711,16 @@ impl Anim {
         }
         let (cw, ch) = (c.cw as f64, c.ch as f64);
         let under = render_layers_at(c, s, cc, L_BG | L_PAT, None, t, &mv, BLD_ANIM);
-        let over = render_layers_at(c, s, cc, L_GRID | L_LAB | L_DATA | L_POW, None, t, &[], BLD_ANIM);
+        let over = render_layers_at(
+            c,
+            s,
+            cc,
+            L_GRID | L_LAB | L_DATA | L_POW,
+            None,
+            t,
+            &[],
+            BLD_ANIM,
+        );
         let mut walls = vec![];
         for &i in &mv {
             let w = &c.walls[i];
@@ -481,6 +745,7 @@ impl Anim {
                 bld: Default::default(),
                 fx: fxo.then_some((pc, None)),
                 buf: Default::default(),
+                fast: Default::default(),
             });
         }
         for &i in &busy {
@@ -503,30 +768,63 @@ impl Anim {
                 bld: Default::default(),
                 fx: None,
                 buf: Default::default(),
+                fast: Default::default(),
             });
         }
         // the walls in the canvas's order, so where walls overlap the later one is on top as in render()
         walls.sort_by_key(|w| w.i);
+        if let Some(p) = prev.filter(|p| p.cc == cc) {
+            for aw in walls.iter_mut().filter(|w| w.mask.is_none()) {
+                let Some(pw) = p
+                    .walls
+                    .iter_mut()
+                    .find(|q| q.i == aw.i && q.mask.is_none() && (q.x, q.y) == (aw.x, aw.y))
+                else {
+                    continue;
+                };
+                if let (Ok(mut a), Ok(mut b)) = (pw.fast.lock(), aw.fast.lock()) {
+                    *b = a.take();
+                    if let Some(f) = b.as_mut() {
+                        f.renew();
+                    }
+                }
+            }
+        }
         let mut frame = under;
-        frame.draw_pixmap(
-            0,
-            0,
-            over.as_ref(),
-            &tiny_skia::PixmapPaint::default(),
-            Transform::identity(),
-            None,
-        );
+        over_all(&mut frame, &over);
         let ps = std::sync::Arc::new(plans(c, s, cc));
         static ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         let id = ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let mut a = Anim { frame, walls, cc, bsig: sig(c, s, cc, t), ps, id };
+        let mut a = Anim {
+            frame,
+            walls,
+            cc,
+            bsig: sig(c, s, cc, t),
+            ps,
+            id,
+            next: None,
+            blit: None,
+            dead: false,
+            lazy: lazy.to_vec(),
+        };
         a.step(c, s, t);
+        a.lazy.clear();
         Some(a)
     }
 
     /// the rectangles step() redraws (x, y, width, height; may reach past the frame's edges)
     pub fn regions(&self) -> Vec<(i32, i32, u32, u32)> {
-        self.walls.iter().map(|w| (w.x, w.y, w.vw.max(w.under.width()), w.vh.max(w.under.height()))).collect()
+        self.walls
+            .iter()
+            .map(|w| {
+                (
+                    w.x,
+                    w.y,
+                    w.vw.max(w.under.width()),
+                    w.vh.max(w.under.height()),
+                )
+            })
+            .collect()
     }
 
     /// redraws the moving walls at clock t
@@ -545,7 +843,70 @@ impl Anim {
 
     /// step() into another copy of the frame (premultiplied RGBA rows of fw pixels), which must hold the frame as
     /// drawn when this was set up everywhere outside regions()
-    pub fn step_into(&mut self, c: &Canvas, s: &Map<String, Value>, t: f64, fd: &mut [u8], fw: u32, fh: u32) {
+    pub fn step_into(
+        &mut self,
+        c: &Canvas,
+        s: &Map<String, Value>,
+        t: f64,
+        fd: &mut [u8],
+        fw: u32,
+        fh: u32,
+    ) {
+        // a new set-up ready: it takes over (the kept build parts of the walls handed over), with this one's id
+        let ready = match self.next.as_ref().map(|r| r.try_recv()) {
+            Some(Ok(n)) => Some(n),
+            Some(Err(std::sync::mpsc::TryRecvError::Disconnected)) => Some(None),
+            _ => None,
+        };
+        if let Some(n) = ready {
+            self.next = None;
+            match n {
+                None => {
+                    self.dead = true;
+                    return;
+                }
+                Some(mut n) => {
+                    for aw in n.walls.iter_mut().filter(|w| w.mask.is_none()) {
+                        let Some(pw) = self
+                            .walls
+                            .iter_mut()
+                            .find(|q| q.i == aw.i && q.mask.is_none())
+                        else {
+                            continue;
+                        };
+                        if let (Ok(mut a), Ok(mut b)) = (pw.fast.lock(), aw.fast.lock()) {
+                            if b.is_none() {
+                                *b = a.take();
+                            }
+                        }
+                    }
+                    for aw in &n.walls {
+                        if let Ok(mut f) = aw.fast.lock() {
+                            if let Some(f) = f.as_mut() {
+                                f.renew();
+                            }
+                        }
+                    }
+                    let fr = std::mem::replace(&mut n.frame, Pixmap::new(1, 1).expect("1 x 1"));
+                    n.id = self.id;
+                    n.blit = Some((PICS as u8, fr));
+                    *self = n;
+                }
+            }
+        }
+        if let Some((k, fr)) = self.blit.as_mut() {
+            if fr.data().len() == fd.len() {
+                let stride = fw as usize * 4;
+                let src = fr.data();
+                par::rows(fd, stride, par::threads(), |y0, band| {
+                    band.copy_from_slice(&src[y0 * stride..y0 * stride + band.len()])
+                });
+            }
+            *k -= 1;
+            if *k == 0 {
+                self.blit = None;
+            }
+        }
         let cids = if c
             .walls
             .iter()
@@ -560,24 +921,183 @@ impl Anim {
         // walls drawn whole (being built, tile faults, a repair) use this thread's caches, so they are drawn here
         // (on this thread when tile faults or a repair are on, which keep pictures per thread; else on every core)
         let st = build::state(c, self.cc, t);
-        let bw = |i: usize| st.as_ref().and_then(|(pl, v)| v.get(i).filter(|w| !w.done()).cloned().map(|w| (pl.clone(), w)));
-        let sp: Vec<usize> = (0..self.walls.len()).filter(|&k| self.walls[k].mask.is_none()).collect();
+        let bw = |i: usize| {
+            st.as_ref().and_then(|(pl, v)| {
+                v.get(i)
+                    .filter(|w| !w.done())
+                    .cloned()
+                    .map(|w| (pl.clone(), w))
+            })
+        };
+        // a wall drawn from kept build parts goes on that way when it is finished, until the canvas is set up again
+        let done_ws = |i: usize| -> Option<(std::sync::Arc<build::CPlan>, build::WS)> {
+            if let Some((pl, v)) = st.as_ref() {
+                return v.get(i).cloned().map(|w| (pl.clone(), w));
+            }
+            let pl = build::plan(c, self.cc);
+            let n = pl.walls.get(i)?.pc.list.len();
+            Some((
+                pl,
+                build::WS {
+                    cnt: n,
+                    n,
+                    ph: build::Ph::Done,
+                    pt: 0.0,
+                    i: n,
+                    m: -1,
+                    fdy: 0.0,
+                    spark: None,
+                },
+            ))
+        };
+        let kept = |k: usize| {
+            self.walls[k]
+                .fast
+                .lock()
+                .map(|f| f.is_some())
+                .unwrap_or(false)
+        };
+        let bw = |i: usize| {
+            bw(i).or_else(|| {
+                self.walls
+                    .iter()
+                    .position(|w| w.i == i)
+                    .filter(|&k| kept(k))
+                    .and_then(|_| done_ws(i))
+            })
+        };
+        let sp_all: Vec<usize> = (0..self.walls.len())
+            .filter(|&k| self.walls[k].mask.is_none())
+            .collect();
+        // walls being built with nothing else moving on them: only what changed is drawn again
+        let (fsp, sp): (Vec<usize>, Vec<usize>) = sp_all
+            .into_iter()
+            .partition(|&k| bw(self.walls[k].i).is_some_and(|(_, w)| fastbuild::ok(s, &w)));
+        let (ps, cc) = (&*self.ps, self.cc);
+        let wsof = |k: usize| -> Option<(
+            std::sync::Arc<build::CPlan>,
+            build::WS,
+            std::sync::Arc<tilesmith_core::eng::Pieces>,
+        )> {
+            let (pl, ws) = bw(self.walls[k].i)?;
+            let pc = pl.walls.get(self.walls[k].i)?.pc.clone();
+            Some((pl, ws, pc))
+        };
+        // the tiles installed and the moving patterns, a wall at a time on every core
+        for &k in &fsp {
+            let aw = &self.walls[k];
+            let (Some((_, ws, pc)), Ok(mut f)) = (wsof(k), aw.fast.lock()) else {
+                continue;
+            };
+            if self.lazy.contains(&aw.i) && f.is_none() {
+                continue;
+            }
+            if !f
+                .as_ref()
+                .is_some_and(|f| f.fits(s, &c.walls[aw.i], &aw.under, ws.cnt, &pc))
+            {
+                *f = fastbuild::FastWall::new(c, s, cc, aw.i, pc, ws.cnt, t, ps, &aw.under);
+            }
+            if let Some(f) = f.as_mut() {
+                f.pre(c, s, cc, aw.i, t, &ws, ps);
+            }
+        }
+        // the technicians, the walls side by side on the cores
+        let fr = par::map(fsp.len(), nt, |j| {
+            let aw = &self.walls[fsp[j]];
+            let (pl, ws, _) = wsof(fsp[j])?;
+            let mut f = aw.fast.lock().ok()?;
+            Some(f.as_mut()?.sprites(c, s, aw.i, t, &pl, &ws))
+        });
+        let mut fdirty: Vec<Option<Vec<fastbuild::IRect>>> =
+            (0..self.walls.len()).map(|_| None).collect();
+        for (j, &k) in fsp.iter().enumerate() {
+            fdirty[k] = fr[j].clone();
+        }
+        // where walls overlap the later one is on top, and every wall drawn this frame writes its whole rectangle
+        // or keeps what it wrote: a wall writes nothing where a later one is
+        for &k in &fsp {
+            let a = &self.walls[k];
+            let Some(d) = fdirty[k].as_mut() else {
+                continue;
+            };
+            for b in &self.walls[k + 1..] {
+                let cut = (
+                    b.x - a.x,
+                    b.y - a.y,
+                    b.x - a.x + b.vw as i32,
+                    b.y - a.y + b.vh as i32,
+                );
+                *d = d.iter().flat_map(|&r| fastbuild::minus(r, cut)).collect();
+            }
+        }
         let draw = |k: usize| -> bool {
             let aw = &self.walls[k];
-            let Ok(mut b) = aw.bld.lock() else { return false };
-            special_draw(c, s, self.cc, aw.i, t, &mut b, true, bw(aw.i), Some(&aw.under)).is_some()
+            if let Ok(mut f) = aw.fast.lock() {
+                *f = None;
+            }
+            let Ok(mut b) = aw.bld.lock() else {
+                return false;
+            };
+            special_draw(
+                c,
+                s,
+                self.cc,
+                aw.i,
+                t,
+                &mut b,
+                true,
+                bw(aw.i),
+                Some(&aw.under),
+            )
+            .is_some()
         };
-        let ok: Vec<bool> = if glitch::on(s) || repair::any() { sp.iter().map(|&k| draw(k)).collect() } else { par::map(sp.len(), nt, |j| draw(sp[j])) };
+        let ok: Vec<bool> = if glitch::on(s) || repair::any() {
+            sp.iter().map(|&k| draw(k)).collect()
+        } else {
+            par::map(sp.len(), nt, |j| draw(sp[j]))
+        };
         let mut whole = vec![false; self.walls.len()];
         for (j, &k) in sp.iter().enumerate() {
             whole[k] = ok[j];
         }
         // the moving patterns, the walls spread over the cores (and each wall's rows when there are few walls)
-        let jobs: Vec<usize> = (0..self.walls.len()).filter(|&k| self.walls[k].mask.is_some()).collect();
+        // the parts of wall k's rectangle (in its own pixels) no later wall covers
+        let rects: Vec<(i32, i32, i32, i32)> = self
+            .walls
+            .iter()
+            .map(|w| (w.x, w.y, w.x + w.vw as i32, w.y + w.vh as i32))
+            .collect();
+        let uncovered = |k: usize| -> Vec<fastbuild::IRect> {
+            let (x, y) = (rects[k].0, rects[k].1);
+            let mut v = vec![(0, 0, rects[k].2 - x, rects[k].3 - y)];
+            for b in &rects[k + 1..] {
+                v = v
+                    .iter()
+                    .flat_map(|&r| fastbuild::minus(r, (b.0 - x, b.1 - y, b.2 - x, b.3 - y)))
+                    .collect();
+            }
+            v
+        };
+        let jobs: Vec<usize> = (0..self.walls.len())
+            .filter(|&k| self.walls[k].mask.is_some())
+            .collect();
         let inner = (nt / jobs.len().max(1)).max(1);
-        let (walls, ps, cc) = (&self.walls, &*self.ps, self.cc);
-        let done = par::map(jobs.len(), nt, |j| anim_wall(&walls[jobs[j]], c, s, cc, &cids, t, ps, inner));
-        let mut done = jobs.into_iter().zip(done).collect::<std::collections::HashMap<_, _>>();
+        let walls = &self.walls;
+        // a moving wall is put together only inside the box of its parts no later wall covers
+        let vbox = |k: usize| {
+            uncovered(k)
+                .into_iter()
+                .reduce(|a, b| (a.0.min(b.0), a.1.min(b.1), a.2.max(b.2), a.3.max(b.3)))
+        };
+        let done = par::map(jobs.len(), nt, |j| match vbox(jobs[j]) {
+            Some(v) => anim_wall(&walls[jobs[j]], c, s, cc, &cids, t, ps, inner, v),
+            None => Some(None),
+        });
+        let mut done = jobs
+            .into_iter()
+            .zip(done)
+            .collect::<std::collections::HashMap<_, _>>();
         for (k, aw) in self.walls.iter_mut().enumerate() {
             if let Some(r) = done.remove(&k) {
                 let Some(keep) = r else { continue };
@@ -585,20 +1105,49 @@ impl Anim {
                     fx.1 = Some(kp);
                 }
                 let Ok(bufs) = aw.buf.lock() else { continue };
-                let Some(px) = bufs.1.as_ref().map(|p| p.data()) else { continue };
-                // copy the wall's rows onto the canvas
-                copy_rect(fd, fw, fh, px, aw.vw as i32, aw.vh as i32, aw.x, aw.y, nt);
+                let Some(px) = bufs.1.as_ref().map(|p| p.data()) else {
+                    continue;
+                };
+                // copy the wall's rows onto the canvas, but not where a later wall is
+                for r in uncovered(k) {
+                    copy_sub(
+                        fd,
+                        fw,
+                        fh,
+                        px,
+                        aw.vw as i32,
+                        aw.vh as i32,
+                        aw.x,
+                        aw.y,
+                        r,
+                        nt,
+                    );
+                }
+                continue;
+            }
+            if let Some(d) = fdirty[k].take() {
+                if let Ok(f) = aw.fast.lock() {
+                    if let Some(f) = f.as_ref() {
+                        for r in d {
+                            f.put(r, &aw.under, fd, fw, fh, aw.x, aw.y, nt);
+                        }
+                    }
+                }
                 continue;
             }
             if !whole[k] {
                 continue;
             }
             let Ok(bg) = aw.bld.lock() else { continue };
-            let Some(pic) = bg.as_ref().and_then(|b| b.work.as_ref()) else { continue };
+            let Some(pic) = bg.as_ref().and_then(|b| b.work.as_ref()) else {
+                continue;
+            };
             // a wall drawn whole: already over what is under it when the sizes match, so its rows are copied
             let (ww, wh) = (pic.width() as i32, pic.height() as i32);
             if (pic.width(), pic.height()) == (aw.under.width(), aw.under.height()) {
-                copy_rect(fd, fw, fh, pic.data(), ww, wh, aw.x, aw.y, nt);
+                for r in uncovered(k) {
+                    copy_sub(fd, fw, fh, pic.data(), ww, wh, aw.x, aw.y, r, nt);
+                }
                 continue;
             }
             let (u, pq) = (aw.under.data(), pic.data());
@@ -627,7 +1176,9 @@ impl Anim {
                             row[d..d + 4].copy_from_slice(&u[bu..bu + 4]);
                         } else {
                             for j in 0..4 {
-                                row[d + j] = (pq[b + j] as u32 + (u[bu + j] as u32 * (255 - pa) + 127) / 255).min(255) as u8;
+                                row[d + j] = (pq[b + j] as u32
+                                    + (u[bu + j] as u32 * (255 - pa) + 127) / 255)
+                                    .min(255) as u8;
                             }
                         }
                     }
@@ -643,7 +1194,9 @@ pub fn anim_kind(c: &Canvas, s: &Map<String, Value>, cc: usize, t: f64) -> u8 {
     if !c.walls.is_empty() && (dvd::on(s) || build::moving(c, cc, t)) {
         return 2;
     }
-    if (glitch::on(s) || repair::any() || wfx::on(s)) && (0..c.walls.len()).any(|i| fx_special(c, s, cc, i, t)) {
+    if (glitch::on(s) || repair::any() || wfx::on(s))
+        && (0..c.walls.len()).any(|i| fx_special(c, s, cc, i, t))
+    {
         return 2;
     }
     let mut k = 0;
@@ -762,11 +1315,29 @@ pub(crate) fn build_pic(
     ps: &Plans,
     split: bool,
 ) -> Option<(Pixmap, Option<Pixmap>)> {
-    build_pic_p(c, s, cc, i, pc, cnt, fdy, t, bits, ps, split, 7, (pc.bw.max(1) as u32, pc.bh.max(1) as u32))
+    build_pic_p(
+        c,
+        s,
+        cc,
+        i,
+        pc,
+        cnt,
+        fdy,
+        t,
+        bits,
+        ps,
+        split,
+        7,
+        (pc.bw.max(1) as u32, pc.bh.max(1) as u32),
+    )
 }
 
 /// the installed tiles of a wall being built (the first `cnt` in build order), in a picture of size `cap`
-fn lit_mask(pc: &tilesmith_core::eng::Pieces, cnt: usize, cap: (u32, u32)) -> Option<tiny_skia::Mask> {
+fn lit_mask(
+    pc: &tilesmith_core::eng::Pieces,
+    cnt: usize,
+    cap: (u32, u32),
+) -> Option<tiny_skia::Mask> {
     let mut lit = tiny_skia::Mask::new(cap.0, cap.1)?;
     let mut pb = PathBuilder::new();
     for p in pc.list.iter().filter(|p| p.b < cnt) {
@@ -810,7 +1381,12 @@ fn build_pic_p(
     if cnt < n && bits & L_GRID != 0 && parts & 1 != 0 {
         let mut pb = PathBuilder::new();
         for p in pc.list.iter().filter(|p| p.b >= cnt) {
-            if let Some(r) = Rect::from_xywh(p.x as f32 + 0.5, p.y as f32 + 0.5, p.w as f32 - 1.0, p.h as f32 - 1.0) {
+            if let Some(r) = Rect::from_xywh(
+                p.x as f32 + 0.5,
+                p.y as f32 + 0.5,
+                p.w as f32 - 1.0,
+                p.h as f32 - 1.0,
+            ) {
                 pb.push_rect(r);
             }
         }
@@ -831,7 +1407,14 @@ fn build_pic_p(
             img::pat(&mut q, &ctx, m, pat, ww as f64, wh as f64, t);
             dvd::draw(&mut q, s, cc, i, ox, oy + fdy, c.cw as f64, c.ch as f64, t);
             q.apply_mask(&lit);
-            pic.draw_pixmap(0, fdy.round() as i32, q.as_ref(), &tiny_skia::PixmapPaint::default(), Transform::identity(), None);
+            pic.draw_pixmap(
+                0,
+                fdy.round() as i32,
+                q.as_ref(),
+                &tiny_skia::PixmapPaint::default(),
+                Transform::identity(),
+                None,
+            );
         }
     }
     if parts & 4 == 0 {
@@ -844,13 +1427,26 @@ fn build_pic_p(
     m2.insert("lox".into(), Value::from(ox));
     m2.insert("loy".into(), Value::from(oy));
     let _lit = overlay::LIT.with(|l| l.replace(cnt.min(n)));
-    overlay::borders_labels(&mut pic, s, &m2, pc, i, c.walls.len() > 1, &lit, img::scrolls(m));
+    overlay::borders_labels(
+        &mut pic,
+        s,
+        &m2,
+        pc,
+        i,
+        c.walls.len() > 1,
+        &lit,
+        img::scrolls(m),
+    );
     // tile faults go between the labels and the paths; `split` leaves them out and keeps the paths apart
     let gl = bits & L_PAT != 0 && glitch::wall_on(s, c, cc, i, pc, t);
     if gl && !split {
         glitch::draw(&mut pic, s, c, cc, i, pc, cnt, 0.0, fdy.round(), t);
     }
-    let mut b = if gl && split { Pixmap::new(pw, ph) } else { None };
+    let mut b = if gl && split {
+        Pixmap::new(pw, ph)
+    } else {
+        None
+    };
     overlay::paths(
         b.as_mut().unwrap_or(&mut pic),
         s,
@@ -879,7 +1475,9 @@ pub(crate) fn build_sprites(
     ws: &build::WS,
     t: f64,
 ) {
-    let (Some(m), Some(wp)) = (c.walls.get(i), pl.walls.get(i)) else { return };
+    let (Some(m), Some(wp)) = (c.walls.get(i), pl.walls.get(i)) else {
+        return;
+    };
     let w = W::of(m);
     let (ww, wh) = (wp.pc.bw as f64, wp.pc.bh as f64);
     if let Some(sl) = build::slot(wp, ws) {
@@ -893,12 +1491,30 @@ pub(crate) fn build_sprites(
             ch: c.ch as f64,
             cx: num(m, "ox"),
         };
-        let st = s.get("tstyle").and_then(|v| v.as_str()).unwrap_or("Classic");
+        let st = s
+            .get("tstyle")
+            .and_then(|v| v.as_str())
+            .unwrap_or("Classic");
         if cx::style_on(st) {
-            if ws.ph != build::Ph::Hoist && ws.ph != build::Ph::Wait && ws.ph != build::Ph::Done && ws.n > 0 {
+            if ws.ph != build::Ph::Hoist
+                && ws.ph != build::Ph::Wait
+                && ws.ph != build::Ph::Done
+                && ws.n > 0
+            {
                 let det = cx::px_of(s);
                 hd::set_time(t);
-                cx::draw_build(pm, ox, oy, &wall, ws, &crew::Look::of(s), &crew::crew(), st, det, crew::tech_box(&wall).0);
+                cx::draw_build(
+                    pm,
+                    ox,
+                    oy,
+                    &wall,
+                    ws,
+                    &crew::Look::of(s),
+                    &crew::crew(),
+                    st,
+                    det,
+                    crew::tech_box(&wall).0,
+                );
             }
         } else {
             crew::draw_tech(pm, ox, oy, &wall, ws, &crew::Look::of(s), &crew::crew(), t);
@@ -921,9 +1537,71 @@ pub(crate) fn build_sprites(
     }
 }
 
+/// a box (x0, y0, x1, y1, in the wall's pixels) that holds everything build_sprites() draws for wall i now
+pub(crate) fn sprite_box(
+    c: &Canvas,
+    pl: &build::CPlan,
+    i: usize,
+    ws: &build::WS,
+) -> Option<(f64, f64, f64, f64)> {
+    let (m, wp) = (c.walls.get(i)?, pl.walls.get(i)?);
+    let w = W::of(m);
+    let (ww, wh) = (wp.pc.bw as f64, wp.pc.bh as f64);
+    let mut b: Option<(f64, f64, f64, f64)> = None;
+    let mut add = |r: (f64, f64, f64, f64)| {
+        b = Some(match b {
+            Some(a) => (a.0.min(r.0), a.1.min(r.1), a.2.max(r.2), a.3.max(r.3)),
+            None => r,
+        })
+    };
+    if let Some(sl) = build::slot(wp, ws) {
+        let wall = crew::Wall {
+            ww,
+            wh,
+            tw: w.tw as f64,
+            th: w.th as f64,
+            corner: w.corner,
+            slot: sl,
+            ch: c.ch as f64,
+            cx: num(m, "ox"),
+        };
+        // every crew style stays inside the Classic technician's box (checked with each style)
+        let (x0, y0, x1, y1) = crew::tech_bounds(&wall);
+        add((
+            (x0 - 8.0).max(0.0),
+            (y0 - 8.0).max(0.0),
+            (x1 + 8.0).min(ww),
+            (y1 + 8.0).min(wh),
+        ));
+    }
+    if let Some((k, _)) = ws.spark {
+        if let Some(p) = wp.pc.seq.get(k).map(|&j| &wp.pc.list[j]) {
+            let r = (w.tw.max(w.th)) as f64 + 8.0;
+            let (x, y) = (
+                p.x as f64 + p.w as f64 / 2.0,
+                p.y as f64 + p.h as f64 / 2.0 + ws.fdy,
+            );
+            add((
+                (x - r).max(0.0),
+                (y - r).max(0.0),
+                (x + r).min(ww),
+                (y + r).min(wh),
+            ));
+        }
+    }
+    b
+}
+
 /// a over b, premultiplied, for the rectangle of `a` placed at x, y in `b`
 pub(crate) fn over_at(b: &mut Pixmap, a: &Pixmap, x: i32, y: i32) {
-    b.draw_pixmap(x, y, a.as_ref(), &tiny_skia::PixmapPaint::default(), Transform::identity(), None);
+    b.draw_pixmap(
+        x,
+        y,
+        a.as_ref(),
+        &tiny_skia::PixmapPaint::default(),
+        Transform::identity(),
+        None,
+    );
 }
 
 /// `skip`: walls whose pattern is left out
@@ -943,7 +1621,11 @@ pub(crate) fn render_layers_at(
     }
     let ps = plans(c, s, cc);
     let (plan, ppl, cids) = (&ps.plan, &ps.ppl, &ps.cids);
-    let bs = if bld == BLD_OFF { None } else { build::state(c, cc, t) };
+    let bs = if bld == BLD_OFF {
+        None
+    } else {
+        build::state(c, cc, t)
+    };
     let multi = c.walls.len() > 1;
     for (i, w) in c.walls.iter().enumerate() {
         if only.is_some_and(|o| o != i) {
@@ -952,7 +1634,19 @@ pub(crate) fn render_layers_at(
         if let Some((pl, v)) = &bs {
             if v.get(i).is_some_and(|x| !x.done()) {
                 if bld == BLD_DRAW {
-                    if let Some((mut pic, _)) = build_pic(c, s, cc, i, &pl.walls[i].pc, v[i].cnt, v[i].fdy, t, bits, &ps, false) {
+                    if let Some((mut pic, _)) = build_pic(
+                        c,
+                        s,
+                        cc,
+                        i,
+                        &pl.walls[i].pc,
+                        v[i].cnt,
+                        v[i].fdy,
+                        t,
+                        bits,
+                        &ps,
+                        false,
+                    ) {
                         if bits & L_PAT != 0 {
                             build_sprites(&mut pic, 0.0, 0.0, c, s, pl, i, &v[i], t);
                         }
@@ -973,11 +1667,29 @@ pub(crate) fn render_layers_at(
         let pc = pieces(&W::of(w));
         let Some(mask) = wall_mask(&pc) else { continue };
         if bits & L_PAT != 0 && !skip.contains(&i) {
-            wall(&mut pm, &ctx, w, &mask, t, (cc, i, c.cw as f64, c.ch as f64));
+            wall(
+                &mut pm,
+                &ctx,
+                w,
+                &mask,
+                t,
+                (cc, i, c.cw as f64, c.ch as f64),
+            );
         }
         overlay::borders_labels(&mut pm, s, w, &pc, i, multi, &mask, img::scrolls(w));
         if bits & L_PAT != 0 && glitch::wall_on(s, c, cc, i, &pc, t) {
-            glitch::draw(&mut pm, s, c, cc, i, &pc, usize::MAX, num(w, "ox"), num(w, "oy"), t);
+            glitch::draw(
+                &mut pm,
+                s,
+                c,
+                cc,
+                i,
+                &pc,
+                usize::MAX,
+                num(w, "ox"),
+                num(w, "oy"),
+                t,
+            );
         }
         overlay::paths(
             &mut pm,
@@ -1005,7 +1717,11 @@ pub(crate) fn render_layers_at(
             if only.is_some_and(|o| o != i) {
                 continue;
             }
-            let b = bs.as_ref().and_then(|(pl, v)| v.get(i).filter(|x| !x.done()).map(|x| (pl.walls[i].pc.clone(), x.cnt, x.fdy)));
+            let b = bs.as_ref().and_then(|(pl, v)| {
+                v.get(i)
+                    .filter(|x| !x.done())
+                    .map(|x| (pl.walls[i].pc.clone(), x.cnt, x.fdy))
+            });
             let (pc, cnt, fdy) = match b {
                 Some(b) => b,
                 None => (std::sync::Arc::new(pieces(&W::of(w))), usize::MAX, 0.0),
@@ -1014,7 +1730,17 @@ pub(crate) fn render_layers_at(
             let (x, y) = (num(w, "ox") as i32, num(w, "oy") as i32);
             if let Some(mut q) = crop(&pm, x, y, pc.bw.max(1) as u32, pc.bh.max(1) as u32) {
                 wfx::draw(&mut q, s, c, cc, i, &pc, cnt, fdy, t, &ps);
-                pm.draw_pixmap(x, y, q.as_ref(), &tiny_skia::PixmapPaint { blend_mode: tiny_skia::BlendMode::Source, ..Default::default() }, Transform::identity(), None);
+                pm.draw_pixmap(
+                    x,
+                    y,
+                    q.as_ref(),
+                    &tiny_skia::PixmapPaint {
+                        blend_mode: tiny_skia::BlendMode::Source,
+                        ..Default::default()
+                    },
+                    Transform::identity(),
+                    None,
+                );
             }
         }
     }
@@ -1073,7 +1799,14 @@ pub(crate) fn wall_mask(p: &tilesmith_core::eng::Pieces) -> Option<tiny_skia::Ma
 }
 
 /// one wall's test pattern, clipped to the wall's tiles
-fn wall(pm: &mut Pixmap, ctx: &Ctx, m: &Map<String, Value>, mask: &tiny_skia::Mask, t: f64, at: (usize, usize, f64, f64)) {
+fn wall(
+    pm: &mut Pixmap,
+    ctx: &Ctx,
+    m: &Map<String, Value>,
+    mask: &tiny_skia::Mask,
+    t: f64,
+    at: (usize, usize, f64, f64),
+) {
     let (ox, oy) = (num(m, "ox"), num(m, "oy"));
     let (ww, wh) = (mask.width() as f64, mask.height() as f64);
     // draw the pattern into its own picture, then copy it onto the canvas through a mask of the wall's tiles
@@ -1115,27 +1848,68 @@ pub fn pattern_at(c: &mut Pixmap, m: &Map<String, Value>, p: &str, w: f64, h: f6
             // row or column and the two are mixed per pixel (on every core): the same picture, many times faster
             // than filling the whole wall twice
             let (pw, ph) = (c.width(), c.height());
-            let (Some(mut hr), Some(mut vc)) = (Pixmap::new(pw, 1), Pixmap::new(1, ph)) else { return };
+            let (Some(mut hr), Some(mut vc)) = (Pixmap::new(pw, 1), Pixmap::new(1, ph)) else {
+                return;
+            };
             let stops = (0..=6)
                 .map(|i| stop(i as f64 / 6.0, hsl((i as f64 * 60.0 + t * 60.0) % 360.0)))
                 .collect();
-            if let (Some(g), Some(r)) = (lin((0.0, 0.0), (w, 0.0), stops), Rect::from_xywh(0.0, 0.0, w as f32, 1.0)) {
-                hr.fill_rect(r, &Paint { shader: g, ..Default::default() }, id, None);
+            if let (Some(g), Some(r)) = (
+                lin((0.0, 0.0), (w, 0.0), stops),
+                Rect::from_xywh(0.0, 0.0, w as f32, 1.0),
+            ) {
+                hr.fill_rect(
+                    r,
+                    &Paint {
+                        shader: g,
+                        ..Default::default()
+                    },
+                    id,
+                    None,
+                );
             }
             let v = vec![
                 stop(0.0, Color::from_rgba(1.0, 1.0, 1.0, 0.7).unwrap()),
                 stop(0.5, Color::from_rgba(1.0, 1.0, 1.0, 0.0).unwrap()),
                 stop(1.0, Color::from_rgba(0.0, 0.0, 0.0, 0.6).unwrap()),
             ];
-            if let (Some(g), Some(r)) = (lin((0.0, 0.0), (0.0, h), v), Rect::from_xywh(0.0, 0.0, 1.0, h as f32)) {
-                vc.fill_rect(r, &Paint { shader: g, ..Default::default() }, id, None);
+            if let (Some(g), Some(r)) = (
+                lin((0.0, 0.0), (0.0, h), v),
+                Rect::from_xywh(0.0, 0.0, 1.0, h as f32),
+            ) {
+                vc.fill_rect(
+                    r,
+                    &Paint {
+                        shader: g,
+                        ..Default::default()
+                    },
+                    id,
+                    None,
+                );
             }
             let (hd, vd) = (hr.data(), vc.data());
             let stride = pw as usize * 4;
+            // the rainbow is solid: what is there does not show through it, so each row is the rainbow scaled by
+            // one number plus the row's colour (a table per row; the same sums)
+            let solid = hd.chunks_exact(4).all(|p| p[3] == 255);
             par::rows(c.data_mut(), stride, par::threads(), |y0, band| {
                 for (r, row) in band.chunks_exact_mut(stride).enumerate() {
                     let v = &vd[(y0 + r) * 4..(y0 + r) * 4 + 4];
                     let va = 255 - v[3] as u32;
+                    if solid {
+                        let mut lut = [0u8; 256];
+                        for (x, l) in lut.iter_mut().enumerate() {
+                            *l = ((x as u32 * va + 127) / 255) as u8;
+                        }
+                        let (v0, v1, v2, v3) = (v[0] as u32, v[1] as u32, v[2] as u32, v[3] as u32);
+                        for (d, hp) in row.chunks_exact_mut(4).zip(hd.chunks_exact(4)) {
+                            d[0] = (v0 + lut[hp[0] as usize] as u32).min(255) as u8;
+                            d[1] = (v1 + lut[hp[1] as usize] as u32).min(255) as u8;
+                            d[2] = (v2 + lut[hp[2] as usize] as u32).min(255) as u8;
+                            d[3] = (v3 + lut[hp[3] as usize] as u32).min(255) as u8;
+                        }
+                        continue;
+                    }
                     for (d, hp) in row.chunks_exact_mut(4).zip(hd.chunks_exact(4)) {
                         // the row's colour under the column's (premultiplied source-over, twice: onto what is there)
                         let ha = 255 - hp[3] as u32;

@@ -14,21 +14,21 @@ use tilesmith_core::{tables, Project};
 mod accent;
 #[cfg(target_os = "android")]
 mod android;
+mod bug;
 #[cfg(windows)]
 mod crash;
+#[cfg(not(target_os = "android"))]
+mod feed;
 mod files;
 #[cfg(not(target_os = "android"))]
 mod gpu;
 mod icons;
-#[cfg(not(target_os = "android"))]
-mod feed;
-mod video;
-mod bug;
 mod info;
 mod lang;
 mod out;
 mod panel;
 mod tray;
+mod video;
 
 struct App {
     p: Project,
@@ -191,11 +191,26 @@ fn overlay_all(a: &App) -> ([String; 4], [String; 2]) {
             let g = |k: &str| w.get(k).and_then(|v| v.as_f64()).unwrap_or(0.0);
             let pc = tilesmith_core::eng::pieces(&tilesmith_core::eng::W::of(w));
             for (k, _) in tilesmith_render::glitch::arr(w) {
-                let Some(&j) = tilesmith_render::glitch::key_of(&k).and_then(|e| pc.by.get(&e)) else { continue };
+                let Some(&j) = tilesmith_render::glitch::key_of(&k).and_then(|e| pc.by.get(&e))
+                else {
+                    continue;
+                };
                 let p = &pc.list[j];
-                let (x, y, pw, ph) = (g("ox") + p.x as f64, g("oy") + p.y as f64, p.w as f64, p.h as f64);
+                let (x, y, pw, ph) = (
+                    g("ox") + p.x as f64,
+                    g("oy") + p.y as f64,
+                    p.w as f64,
+                    p.h as f64,
+                );
                 rect_path(&mut gf, x, y, pw, ph, None);
-                rect_path(&mut gs, x + 2.0 / z, y + 2.0 / z, pw - 4.0 / z, ph - 4.0 / z, Some((7.0 / z, 5.0 / z)));
+                rect_path(
+                    &mut gs,
+                    x + 2.0 / z,
+                    y + 2.0 / z,
+                    pw - 4.0 / z,
+                    ph - 4.0 / z,
+                    Some((7.0 / z, 5.0 / z)),
+                );
             }
         }
     }
@@ -218,8 +233,18 @@ fn show_canvas(ui: &AppWindow, a: &App) {
     show_marks(ui, a);
 }
 
+thread_local! {
+    /// the moving canvas is kept as it is through this redraw (see the LED build button)
+    static KEEP_PIC: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 /// only the canvas picture (each frame of a moving pattern)
+
 fn draw_canvas(ui: &AppWindow, a: &App) {
+    if KEEP_PIC.with(|x| x.get()) {
+        return;
+    }
+    land(a);
     let s = ui.global::<S>();
     let c = a.p.canvas();
     s.set_cw(c.cw as i32);
@@ -264,7 +289,11 @@ fn draw_canvas(ui: &AppWindow, a: &App) {
     let mut an = tilesmith_render::Anim::new(c, &a.p.s, a.p.ac, t);
     match &mut an {
         Some(x) => put_anim(ui, a.p.ac, x),
-        None => put_canvas(ui, a.p.ac, &tilesmith_render::render_at(c, &a.p.s, a.p.ac, t)),
+        None => put_canvas(
+            ui,
+            a.p.ac,
+            &tilesmith_render::render_at(c, &a.p.s, a.p.ac, t),
+        ),
     }
     *a.anim.borrow_mut() = an;
 }
@@ -359,41 +388,176 @@ fn put_canvas(ui: &AppWindow, cv: usize, pm: &tilesmith_render::tiny_skia::Pixma
 }
 
 thread_local! {
-    /// the moving canvas's frames handed to the window: two pictures used in turn, each redrawn in place where walls
-    /// move (the other picture is still on screen); the Anim and canvas they belong to
-    static FB: RefCell<(u64, usize, usize, [Option<slint::SharedPixelBuffer<slint::Rgba8Pixel>>; 2])> = const { RefCell::new((0, 0, 0, [None, None])) };
+    /// the moving canvas's frames handed to the window: three pictures used in turn, each redrawn in place where walls
+    /// move (one is on screen, the one just taken off may still be held by the window); the Anim and canvas they
+    /// belong to, and which one is on screen
+    static FB: RefCell<(u64, usize, usize, [Option<slint::SharedPixelBuffer<slint::Rgba8Pixel>>; tilesmith_render::PICS])> = const { RefCell::new((0, 0, 0, [None, None, None])) };
 }
 
-/// a new moving canvas to the window: its first frame becomes both pictures, and the Anim keeps no copy of its own
+/// a new moving canvas to the window: its first frame becomes all three pictures, and the Anim keeps no copy of its own
 fn put_anim(ui: &AppWindow, cv: usize, an: &mut tilesmith_render::Anim) {
     let pm = an.take_frame();
     let (w, h) = (pm.width(), pm.height());
     let b = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(pm.data(), w, h);
-    let b2 = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(pm.data(), w, h);
-    FB.with(|fb| *fb.borrow_mut() = (an.id, 0, cv, [Some(b.clone()), Some(b2)]));
+    let more =
+        || Some(slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(pm.data(), w, h));
+    FB.with(|fb| *fb.borrow_mut() = (an.id, 0, cv, [Some(b.clone()), more(), more()]));
     set_pic(ui, cv, slint::Image::from_rgba8_premultiplied(b));
 }
 
-/// the next frame of a moving canvas, drawn into the picture not on screen; false when the pictures are not this
-/// Anim's (set it up again)
-fn step_anim(ui: &AppWindow, cv: usize, an: &mut tilesmith_render::Anim, c: &tilesmith_core::project::Canvas, s: &serde_json::Map<String, serde_json::Value>, t: f64) -> bool {
-    let img = FB.with(|fb| {
+/// a frame being drawn on the drawing thread while the window shows the last one: the Anim, the picture it draws
+/// into (which one of the two) and the canvas
+struct Job {
+    an: tilesmith_render::Anim,
+    buf: slint::SharedPixelBuffer<slint::Rgba8Pixel>,
+    k: usize,
+    cv: usize,
+    snap: std::sync::Arc<(
+        tilesmith_core::project::Canvas,
+        serde_json::Map<String, serde_json::Value>,
+    )>,
+    t: f64,
+}
+
+thread_local! {
+    /// the drawing thread (kept, so what it keeps between frames stays), the frame on it, and the canvas and
+    /// settings it draws (copied once for each set-up of the moving canvas)
+    static WORKER: RefCell<Option<(std::sync::mpsc::Sender<Job>, std::sync::mpsc::Receiver<Job>)>> = const { RefCell::new(None) };
+    static FLY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static SNAP: RefCell<Option<(u64, std::sync::Arc<(tilesmith_core::project::Canvas, serde_json::Map<String, serde_json::Value>)>)>> = const { RefCell::new(None) };
+}
+
+fn worker() -> bool {
+    WORKER.with(|w| {
+        let mut w = w.borrow_mut();
+        if w.is_none() {
+            let (tx, rx) = std::sync::mpsc::channel::<Job>();
+            let (tx2, rx2) = std::sync::mpsc::channel::<Job>();
+            let ok = std::thread::Builder::new()
+                .name("canvas frames".into())
+                .spawn(move || {
+                    while let Ok(mut j) = rx.recv() {
+                        let (w, h) = (j.buf.width(), j.buf.height());
+                        // copied first if something still holds this picture (a display showing it)
+                        j.an.step_into(&j.snap.0, &j.snap.1, j.t, j.buf.make_mut_bytes(), w, h);
+                        if tx2.send(j).is_err() {
+                            break;
+                        }
+                    }
+                });
+            if ok.is_err() {
+                return false;
+            }
+            *w = Some((tx, rx2));
+        }
+        true
+    })
+}
+
+/// the frame on the drawing thread, back: the Anim back in its place and the picture back in FB; Some(picture) when
+/// it is this canvas's next frame
+fn land(a: &App) -> Option<(usize, usize)> {
+    if !FLY.with(|f| f.replace(false)) {
+        return None;
+    }
+    let j = WORKER.with(|w| w.borrow().as_ref().and_then(|(_, rx)| rx.recv().ok()))?;
+    let (k, cv, id) = (j.k, j.cv, j.an.id);
+    let ok = FB.with(|fb| {
+        let mut fb = fb.borrow_mut();
+        if fb.0 == id && fb.2 == cv && fb.3[k].is_none() {
+            fb.3[k] = Some(j.buf);
+            true
+        } else {
+            false
+        }
+    });
+    let dead = j.an.dead();
+    if let Ok(mut x) = a.anim.try_borrow_mut() {
+        if x.is_none() {
+            *x = Some(j.an);
+        }
+    }
+    (ok && !dead).then_some((k, cv))
+}
+
+/// the next frame of a moving canvas: the one drawn while the window showed the last goes on screen, and the one
+/// after it is drawn on the drawing thread (into the picture not on screen) while the window shows it. False when
+/// the pictures are not this Anim's or nothing moves any more (set it up again)
+fn step_anim(ui: &AppWindow, a: &App) -> bool {
+    let cv = a.p.ac;
+    if let Some((k, c)) = land(a) {
+        let img = FB.with(|fb| {
+            let mut fb = fb.borrow_mut();
+            fb.1 = k;
+            fb.3[k].clone()
+        });
+        if let (Some(b), true) = (img, c == cv) {
+            set_pic(ui, cv, slint::Image::from_rgba8_premultiplied(b));
+        }
+    }
+    let Some(an) = a.anim.borrow_mut().take() else {
+        return false;
+    };
+    if an.dead() {
+        return false;
+    }
+    let job = FB.with(|fb| {
         let mut fb = fb.borrow_mut();
         if fb.0 != an.id || fb.2 != cv {
-            return None;
+            return Err(an);
         }
-        let k = 1 - fb.1;
-        fb.1 = k;
-        let buf = fb.3[k].as_mut()?;
-        let (w, h) = (buf.width(), buf.height());
-        // copied first if something still holds this picture (a display showing it)
-        an.step_into(c, s, t, buf.make_mut_bytes(), w, h);
-        Some(slint::Image::from_rgba8_premultiplied(buf.clone()))
+        let k = (fb.1 + 1) % tilesmith_render::PICS;
+        match fb.3[k].take() {
+            Some(buf) => Ok((buf, k, an)),
+            None => Err(an),
+        }
     });
-    match img {
-        Some(img) => {
-            set_pic(ui, cv, img);
+    let (buf, k, an) = match job {
+        Ok(j) => j,
+        Err(an) => {
+            *a.anim.borrow_mut() = Some(an);
+            return false;
+        }
+    };
+    let snap = SNAP.with(|sn| {
+        let mut sn = sn.borrow_mut();
+        match sn.as_ref() {
+            Some((id, x)) if *id == an.id => x.clone(),
+            _ => {
+                let x = std::sync::Arc::new((a.p.canvas().clone(), a.p.s.clone()));
+                *sn = Some((an.id, x.clone()));
+                x
+            }
+        }
+    });
+    if !worker() {
+        *a.anim.borrow_mut() = Some(an);
+        return false;
+    }
+    let sent = WORKER.with(|w| {
+        w.borrow().as_ref().map(|(tx, _)| {
+            tx.send(Job {
+                an,
+                buf,
+                k,
+                cv,
+                snap,
+                t: clock(),
+            })
+        })
+    });
+    match sent {
+        Some(Ok(())) => {
+            FLY.with(|f| f.set(true));
             true
+        }
+        Some(Err(e)) => {
+            // the drawing thread is gone: back to drawing here next time
+            let j = e.0;
+            FB.with(|fb| fb.borrow_mut().3[j.k] = Some(j.buf));
+            *a.anim.borrow_mut() = Some(j.an);
+            WORKER.with(|w| *w.borrow_mut() = None);
+            false
         }
         None => false,
     }
@@ -419,19 +583,8 @@ fn step_canvas(ui: &AppWindow, a: &App) {
             return;
         }
     }
-    let mut an = a.anim.borrow_mut();
-    match an.as_mut() {
-        Some(x) => {
-            if !step_anim(ui, a.p.ac, x, a.p.canvas(), &a.p.s, clock()) {
-                *an = None;
-                drop(an);
-                draw_canvas(ui, a);
-            }
-        }
-        None => {
-            drop(an);
-            draw_canvas(ui, a);
-        }
+    if !step_anim(ui, a) {
+        draw_canvas(ui, a);
     }
 }
 
@@ -601,7 +754,9 @@ fn vp_drag(a: &mut App, x: f64, y: f64, alt: bool) {
 
 /// glDrag(): picking faulty tiles along the drag from the last point to x, y on the selected wall
 fn gl_drag(a: &mut App, d: &mut Drag, x: f64, y: f64) {
-    let Drag::Glk(last, tile, brush) = d else { return };
+    let Drag::Glk(last, tile, brush) = d else {
+        return;
+    };
     let (cc, i) = (a.p.ac, a.p.canvas().cur);
     let m = a.p.wall().clone();
     let pc = tilesmith_core::eng::pieces(&tilesmith_core::eng::W::of(&m));
@@ -610,8 +765,14 @@ fn gl_drag(a: &mut App, d: &mut Drag, x: f64, y: f64) {
     let q = g("tw").min(g("th")).max(1.0) / 4.0;
     let n = ((x - x0).hypot(y - y0) / q).ceil().max(1.0) as usize;
     for k in 1..=n {
-        let (px, py) = (x0 + (x - x0) * k as f64 / n as f64, y0 + (y - y0) * k as f64 / n as f64);
-        let Some((_, j)) = tilesmith_core::view::piece_at(&m, &pc, px - g("ox"), py - g("oy")) else { continue };
+        let (px, py) = (
+            x0 + (x - x0) * k as f64 / n as f64,
+            y0 + (y - y0) * k as f64 / n as f64,
+        );
+        let Some((_, j)) = tilesmith_core::view::piece_at(&m, &pc, px - g("ox"), py - g("oy"))
+        else {
+            continue;
+        };
         let key = pc.list[j].key.clone();
         if tile.as_deref() == Some(key.as_str()) {
             continue;
@@ -842,7 +1003,13 @@ fn keep_sync(p: &Project) {
         .cvs
         .iter()
         .enumerate()
-        .map(|(i, c)| if i == p.ac { tilesmith_render::build::end_of(p.canvas(), i) } else { tilesmith_render::build::end_of(c, i) })
+        .map(|(i, c)| {
+            if i == p.ac {
+                tilesmith_render::build::end_of(p.canvas(), i)
+            } else {
+                tilesmith_render::build::end_of(c, i)
+            }
+        })
         .fold(0.0, f64::max);
     tilesmith_render::build::sync(clock(), &p.s, end);
     tilesmith_render::repair::sync(clock(), &p.s);
@@ -1505,7 +1672,9 @@ fn do_act(a: &mut App, act: &str, v: &str) -> Option<String> {
                 }
                 "cradd" => {
                     let n = cr.len();
-                    let hair = ["#2b1d14", "#4a3020", "#6b4a2b", "#14100c", "#0f0f0f", "#1c1410"][n % 6];
+                    let hair = [
+                        "#2b1d14", "#4a3020", "#6b4a2b", "#14100c", "#0f0f0f", "#1c1410",
+                    ][n % 6];
                     cr.push(json!(["", "#e0ac69", null, hair, ""]));
                 }
                 _ => cr = vec![],
@@ -1521,8 +1690,14 @@ fn do_act(a: &mut App, act: &str, v: &str) -> Option<String> {
         "glrnd" => gl_roll(p),
         "glfix" => {
             let t = clock();
-            if p.cvs.iter().enumerate().any(|(i, c)| tilesmith_render::build::state(c, i, t).is_some()) {
-                return Some("Let the LED build finish (or press Stop) before fixing tiles.".into());
+            if p.cvs
+                .iter()
+                .enumerate()
+                .any(|(i, c)| tilesmith_render::build::state(c, i, t).is_some())
+            {
+                return Some(
+                    "Let the LED build finish (or press Stop) before fixing tiles.".into(),
+                );
             }
             if a.ui.edit == Edit::Glk {
                 a.ui.edit = Edit::None;
@@ -1605,7 +1780,10 @@ fn rec_act(a: &mut App) -> Option<String> {
     }
     // with both ticked and the DVD loop not set up, the LED build video is still made
     let dvd = dvd && p.get_b("dvdOn") && p.get_b("dvdLoop");
-    if dvd && p.get_s("dvdSrc") == "Uploaded image" && p.keep.get("dvd").and_then(|v| v.as_str()).is_none() {
+    if dvd
+        && p.get_s("dvdSrc") == "Uploaded image"
+        && p.keep.get("dvd").and_then(|v| v.as_str()).is_none()
+    {
         return say(a, "Upload a logo first (DVD screensaver).".into());
     }
     #[cfg(not(target_os = "android"))]
@@ -1617,19 +1795,45 @@ fn rec_act(a: &mut App) -> Option<String> {
     // phones: Android's own H.264 encoder
     #[cfg(target_os = "android")]
     let (fmt, ff) = (video::format("H.264 (.mp4)"), std::path::PathBuf::new());
-    let cvs: Vec<(usize, tilesmith_core::project::Canvas)> = p.cvs.iter().cloned().enumerate().collect();
-    video::start(video::Req { led, dvd, cvs, s: p.s.clone(), fmt: fmt.0.into(), hap: p.get_s("hapFmt"), ff, t0: clock() });
+    let cvs: Vec<(usize, tilesmith_core::project::Canvas)> =
+        p.cvs.iter().cloned().enumerate().collect();
+    video::start(video::Req {
+        led,
+        dvd,
+        cvs,
+        s: p.s.clone(),
+        fmt: fmt.0.into(),
+        hap: p.get_s("hapFmt"),
+        ff,
+        t0: clock(),
+    });
     a.ui.vid_busy = true;
-    say(a, if led { "Exporting the LED build video…" } else { "Exporting perfect loop…" }.into())
+    say(
+        a,
+        if led {
+            "Exporting the LED build video…"
+        } else {
+            "Exporting perfect loop…"
+        }
+        .into(),
+    )
 }
-
 
 /// the NDI® and Spout / Syphon settings as they apply while running (the name only when it starts)
 #[cfg(not(target_os = "android"))]
 fn ndi_cfg(p: &Project, name: Option<String>) -> feed::NdiCfg {
     let (n, d) = feed::ndi_rate(&p.get_s("ndiFps"));
     let nm = p.get_s("ndiName").trim().to_string();
-    feed::NdiCfg { name: name.unwrap_or(if nm.is_empty() { "TileSmith-LED-Out".into() } else { nm }), n, d, idle: p.get_b("ndiIdle") }
+    feed::NdiCfg {
+        name: name.unwrap_or(if nm.is_empty() {
+            "TileSmith-LED-Out".into()
+        } else {
+            nm
+        }),
+        n,
+        d,
+        idle: p.get_b("ndiIdle"),
+    }
 }
 
 #[cfg(not(target_os = "android"))]
@@ -1638,10 +1842,23 @@ fn sh_cfg(p: &Project, ui: &panel::Ui, name: Option<String>) -> feed::ShCfg {
     let fps = p.get_f("shFps");
     let g = p.get_s("shGpu");
     feed::ShCfg {
-        name: name.unwrap_or(if nm.is_empty() { "TileSmith".into() } else { nm }),
-        fps: if [60.0, 50.0, 30.0, 25.0].contains(&fps) { fps } else { 60.0 },
+        name: name.unwrap_or(if nm.is_empty() {
+            "TileSmith".into()
+        } else {
+            nm
+        }),
+        fps: if [60.0, 50.0, 30.0, 25.0].contains(&fps) {
+            fps
+        } else {
+            60.0
+        },
         idle: p.get_b("shIdle"),
-        gpu: ui.sh_gpus.iter().position(|x| *x == g).map(|i| i as i32).unwrap_or(-1),
+        gpu: ui
+            .sh_gpus
+            .iter()
+            .position(|x| *x == g)
+            .map(|i| i as i32)
+            .unwrap_or(-1),
     }
 }
 
@@ -1659,7 +1876,10 @@ fn feed_cfg(p: &Project) {
         }
         if let Some(nm) = &n.1 {
             let gpus = SH_GPUS.with(|g| g.borrow().clone());
-            let ui = panel::Ui { sh_gpus: gpus, ..Default::default() };
+            let ui = panel::Ui {
+                sh_gpus: gpus,
+                ..Default::default()
+            };
             let _ = feed::set_sh(Some(sh_cfg(p, &ui, Some(nm.clone()))), &p.cvs, &p.s);
         }
     });
@@ -1687,7 +1907,10 @@ fn feed_act(a: &mut App, k: &str) -> Option<String> {
         return match feed::set_ndi(Some(c.clone()), &p.cvs, &p.s) {
             Ok(from) => {
                 FEED_NAMES.with(|n| n.borrow_mut().0 = Some(c.name.clone()));
-                a.ui.ndi_msg = (format!("● Broadcasting NDI® source: {} ({from})", c.name), false);
+                a.ui.ndi_msg = (
+                    format!("● Broadcasting NDI® source: {} ({from})", c.name),
+                    false,
+                );
                 Some(format!("● NDI® source {} is live.", c.name))
             }
             Err(e) => {
@@ -1745,18 +1968,30 @@ fn feed_status(a: &mut App) -> bool {
             a.ui.ndi_msg = m;
         }
     } else if a.ui.ndi_on {
-        let name = FEED_NAMES.with(|n| n.borrow().0.clone()).unwrap_or_default();
-        let from = feed::ndi::load().map(|l| l.from.clone()).unwrap_or_default();
+        let name = FEED_NAMES
+            .with(|n| n.borrow().0.clone())
+            .unwrap_or_default();
+        let from = feed::ndi::load()
+            .map(|l| l.from.clone())
+            .unwrap_or_default();
         let m = (
             format!(
                 "● NDI® {name}{} · {} fps · {}×{} · per frame: render {} ms, send {} ms{} · {from}",
-                if st.sources > 1 { format!(" + {} more (one per canvas)", st.sources - 1) } else { String::new() },
+                if st.sources > 1 {
+                    format!(" + {} more (one per canvas)", st.sources - 1)
+                } else {
+                    String::new()
+                },
                 st.fps,
                 st.w,
                 st.h,
                 f(st.render_ms),
                 f(st.send_ms),
-                if a.p.get_b("ndiIdle") && st.still { " · still picture, saving CPU" } else { "" }
+                if a.p.get_b("ndiIdle") && st.still {
+                    " · still picture, saving CPU"
+                } else {
+                    ""
+                }
             ),
             false,
         );
@@ -1776,13 +2011,25 @@ fn feed_status(a: &mut App) -> bool {
             format!(
                 "● {shn} sender \"{}\"{} · {} fps · {}×{} · per frame: send {} ms{}{}",
                 st.sh_name,
-                if st.sources > 1 { format!(" + {} more (one per canvas)", st.sources - 1) } else { String::new() },
+                if st.sources > 1 {
+                    format!(" + {} more (one per canvas)", st.sources - 1)
+                } else {
+                    String::new()
+                },
                 st.sh_fps,
                 st.w,
                 st.h,
                 f(st.sh_send_ms),
-                if a.p.get_b("shIdle") && st.still { " · still picture, saving CPU" } else { "" },
-                if st.sh_gpu.is_empty() { String::new() } else { format!(" · {}", st.sh_gpu) }
+                if a.p.get_b("shIdle") && st.still {
+                    " · still picture, saving CPU"
+                } else {
+                    ""
+                },
+                if st.sh_gpu.is_empty() {
+                    String::new()
+                } else {
+                    format!(" · {}", st.sh_gpu)
+                }
             ),
             false,
         );
@@ -1801,7 +2048,13 @@ fn outs_sync(ui: &AppWindow, a: &mut App) {
 }
 
 /// Take over Display n / Release Display n
-fn disp_act(ui: &AppWindow, ab: &Rc<RefCell<App>>, tick: &Rc<dyn Fn(bool)>, k: &str, id: &str) -> Option<String> {
+fn disp_act(
+    ui: &AppWindow,
+    ab: &Rc<RefCell<App>>,
+    tick: &Rc<dyn Fn(bool)>,
+    k: &str,
+    id: &str,
+) -> Option<String> {
     if k == "dispoff" {
         out::close(id);
         return Some("Display released.".into());
@@ -1809,7 +2062,9 @@ fn disp_act(ui: &AppWindow, ab: &Rc<RefCell<App>>, tick: &Rc<dyn Fn(bool)>, k: &
     let a = ab.borrow();
     let ds = out::displays(ui);
     // (tests: "#2" is the second display in the list)
-    let i = ds.iter().position(|d| d.id == id || format!("#{}", ds.iter().position(|x| x.id == d.id).unwrap_or(0) + 1) == id)?;
+    let i = ds.iter().position(|d| {
+        d.id == id || format!("#{}", ds.iter().position(|x| x.id == d.id).unwrap_or(0) + 1) == id
+    })?;
     let id = ds[i].id.as_str();
     let d = ds[i].clone();
     let cv = out::pick_for(id, &a.ui.disp_pick, &a.p);
@@ -1822,7 +2077,14 @@ fn disp_act(ui: &AppWindow, ab: &Rc<RefCell<App>>, tick: &Rc<dyn Fn(bool)>, k: &
         }
     };
     let t = tick.clone();
-    match out::open(&d, cv, &a.p, Some(ui.global::<S>().get_canvas()), esc, move || t(false)) {
+    match out::open(
+        &d,
+        cv,
+        &a.p,
+        Some(ui.global::<S>().get_canvas()),
+        esc,
+        move || t(false),
+    ) {
         Ok(()) => Some(format!(
             "{} is on {}. Press Esc on that display to release it.",
             a.p.cvs[cv].name,
@@ -1838,7 +2100,10 @@ pub fn run() -> Result<(), slint::PlatformError> {
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     {
         unsafe extern "C" {
-            fn mallopt(param: std::os::raw::c_int, value: std::os::raw::c_int) -> std::os::raw::c_int;
+            fn mallopt(
+                param: std::os::raw::c_int,
+                value: std::os::raw::c_int,
+            ) -> std::os::raw::c_int;
         }
         // M_MMAP_THRESHOLD: 1 MB
         unsafe { mallopt(-3, 1 << 20) };
@@ -1937,7 +2202,9 @@ pub fn run() -> Result<(), slint::PlatformError> {
             ));
             // no graphics card, only the system drawing "card" on the processor (llvmpipe, WARP, SwiftShader): the
             // app's own CPU drawing is faster, so use that (SLINT_WGPU_CPU keeps it, for testing the card's drawing)
-            if i.device_type == wgpu::DeviceType::Cpu && std::env::var_os("SLINT_WGPU_CPU").is_none() {
+            if i.device_type == wgpu::DeviceType::Cpu
+                && std::env::var_os("SLINT_WGPU_CPU").is_none()
+            {
                 return Err("no graphics card, only drawing on the processor: the app's own CPU drawing is used".into());
             }
             let r = poll_now(ad.request_device(&wgpu::DeviceDescriptor {
@@ -2079,7 +2346,10 @@ pub fn run() -> Result<(), slint::PlatformError> {
     #[cfg(target_os = "android")]
     s.set_phone(true);
     // for screenshots only: MOCK_PHONE=WxH shows the phone layout in a window that size
-    if let Some((w, h)) = std::env::var("MOCK_PHONE").ok().and_then(|v| v.split_once('x').and_then(|(a, b)| Some((a.parse::<f32>().ok()?, b.parse::<f32>().ok()?)))) {
+    if let Some((w, h)) = std::env::var("MOCK_PHONE").ok().and_then(|v| {
+        v.split_once('x')
+            .and_then(|(a, b)| Some((a.parse::<f32>().ok()?, b.parse::<f32>().ok()?)))
+    }) {
         s.set_phone(true);
         ui.window().set_size(slint::LogicalSize::new(w, h));
     }
@@ -2094,17 +2364,25 @@ pub fn run() -> Result<(), slint::PlatformError> {
         });
         let (ab, wk) = (a.clone(), ui.as_weak());
         let t = std::rc::Rc::new(std::cell::Cell::new(false));
-        gpu_t.start(slint::TimerMode::Repeated, std::time::Duration::from_millis(500), move || {
-            if t.get() {
-                return;
-            }
-            let (Some(g), Some(ui)) = (G.get(), wk.upgrade()) else { return };
-            let Ok(mut a) = ab.try_borrow_mut() else { return };
-            t.set(true);
-            SH_GPUS.with(|x| *x.borrow_mut() = g.clone());
-            a.ui.sh_gpus = g.clone();
-            feed_show(&ui, &a);
-        });
+        gpu_t.start(
+            slint::TimerMode::Repeated,
+            std::time::Duration::from_millis(500),
+            move || {
+                if t.get() {
+                    return;
+                }
+                let (Some(g), Some(ui)) = (G.get(), wk.upgrade()) else {
+                    return;
+                };
+                let Ok(mut a) = ab.try_borrow_mut() else {
+                    return;
+                };
+                t.set(true);
+                SH_GPUS.with(|x| *x.borrow_mut() = g.clone());
+                a.ui.sh_gpus = g.clone();
+                feed_show(&ui, &a);
+            },
+        );
     }
     if let Some(mut p) = files::autoload() {
         tilesmith_core::ds::ds_sync(&mut p);
@@ -2255,8 +2533,15 @@ pub fn run() -> Result<(), slint::PlatformError> {
             return;
         }
         let l = act_label(&ab.borrow(), &k, &v);
+        // starting the LED build over a moving canvas: it is set up again beside the frames (the next frame sees
+        // the build start), not drawn again here, which would stop the picture for a moment
+        let starts = k == "bldgo"
+            && !tilesmith_render::build::active(clock())
+            && (FLY.with(|f| f.get()) || ab.borrow().anim.borrow().is_some());
         let msg = do_act(&mut ab.borrow_mut(), &k, &v);
+        KEEP_PIC.with(|x| x.set(starts));
         r(l);
+        KEEP_PIC.with(|x| x.set(false));
         if let Some(m) = msg {
             wk.unwrap().global::<S>().set_status(m.into());
         }
@@ -2518,7 +2803,9 @@ pub fn run() -> Result<(), slint::PlatformError> {
                 let t = clock();
                 // Fix glitch: finished repairs; when every faulty tile is fixed the faults switch off
                 {
-                    let Ok(mut am) = ab.try_borrow_mut() else { return };
+                    let Ok(mut am) = ab.try_borrow_mut() else {
+                        return;
+                    };
                     let am = &mut *am;
                     if tilesmith_render::repair::tick(t, &am.p.s, &am.p.cvs) {
                         am.p.set_value("glOn", json!(false));
@@ -2530,25 +2817,45 @@ pub fn run() -> Result<(), slint::PlatformError> {
                     }
                 }
                 let Ok(a) = ab.try_borrow() else { return };
-                let on = a.drag.is_none() && tilesmith_render::anim_kind(a.p.canvas(), &a.p.s, a.p.ac, t) > 0;
+                let on = a.drag.is_none()
+                    && tilesmith_render::anim_kind(a.p.canvas(), &a.p.s, a.p.ac, t) > 0;
                 out::set_moving(&a.p, a.drag.is_some());
                 // the LED build: walls starting or finishing, pause and play set the picture up again; the toolbar
                 // button follows the build, and whether it runs is remembered for the next start
                 let sig = tilesmith_render::sig(a.p.canvas(), &a.p.s, a.p.ac, t);
-                let others = a
-                    .p
-                    .cvs
-                    .iter()
-                    .enumerate()
-                    .filter(|(i, _)| *i != a.p.ac)
-                    .fold(0u64, |k, (i, c)| k.wrapping_mul(31).wrapping_add(tilesmith_render::sig(c, &a.p.s, i, t)));
+                let others =
+                    a.p.cvs
+                        .iter()
+                        .enumerate()
+                        .filter(|(i, _)| *i != a.p.ac)
+                        .fold(0u64, |k, (i, c)| {
+                            k.wrapping_mul(31)
+                                .wrapping_add(tilesmith_render::sig(c, &a.p.s, i, t))
+                        });
                 let run = tilesmith_render::build::active(t);
                 if let Some(ui) = wk.upgrade() {
                     if bsig.get() != (sig, others) {
                         let first = bsig.get() == (u64::MAX, u64::MAX);
+                        let was = bsig.get();
                         bsig.set((sig, others));
                         if !first && a.drag.is_none() {
-                            draw_canvas(&ui, &a);
+                            // walls starting or finishing while the build plays: the moving picture is set up again
+                            // beside the frames (no pause); anything else draws the canvas again now
+                            if was.0 != sig {
+                                land(&a);
+                            }
+                            let renewed = was.0 != sig
+                                && run
+                                && a.anim
+                                    .try_borrow_mut()
+                                    .ok()
+                                    .and_then(|mut x| {
+                                        x.as_mut().map(|an| an.renew(a.p.canvas(), &a.p.s, t))
+                                    })
+                                    .is_some();
+                            if was.0 != sig && !renewed {
+                                draw_canvas(&ui, &a);
+                            }
                             out::redraw_others(&a.p);
                         }
                     }
@@ -2573,71 +2880,85 @@ pub fn run() -> Result<(), slint::PlatformError> {
         for (i, x) in acts.split(';').filter(|x| !x.is_empty()).enumerate() {
             let (k, v) = x.split_once('=').unwrap_or((x, ""));
             let (k, v, wk) = (k.to_string(), v.to_string(), ui.as_weak());
-            slint::Timer::single_shot(std::time::Duration::from_millis(2000 + 1000 * i as u64), move || {
-                if let Some(ui) = wk.upgrade() {
-                    if let Some(key) = k.strip_prefix("set:") {
-                        ui.global::<P>().invoke_set(key.into(), v.as_str().into());
-                    } else if let Some(key) = k.strip_prefix("i:") {
-                        // the Info window and Report a bug: i:show, i:bug, i:upd-check, i:pref=font,1 …
-                        let ig = ui.global::<I>();
-                        match key {
-                            "show" => ig.invoke_show(true),
-                            "bug" => ig.invoke_bug(),
-                            "send" => ig.invoke_bug_send(v.as_str().into()),
-                            "upd-check" => ig.invoke_upd_check(),
-                            "y" => ig.set_info_y(v.parse().unwrap_or(0.0)),
-                            "pref" => {
-                                let (a, b) = v.split_once(',').unwrap_or((v.as_str(), ""));
-                                ig.invoke_pref(a.into(), b.into());
-                            }
-                            "line" => {
-                                let n: Vec<f32> = v.split(',').filter_map(|x| x.parse().ok()).collect();
-                                if n.len() >= 4 {
-                                    ig.invoke_bug_down(n[0], n[1]);
-                                    ig.invoke_bug_move((n[0] + n[2]) / 2.0, (n[1] + n[3]) / 2.0 + 30.0);
-                                    ig.invoke_bug_move(n[2], n[3]);
-                                    ig.invoke_bug_up();
+            slint::Timer::single_shot(
+                std::time::Duration::from_millis(2000 + 1000 * i as u64),
+                move || {
+                    if let Some(ui) = wk.upgrade() {
+                        if let Some(key) = k.strip_prefix("set:") {
+                            ui.global::<P>().invoke_set(key.into(), v.as_str().into());
+                        } else if let Some(key) = k.strip_prefix("i:") {
+                            // the Info window and Report a bug: i:show, i:bug, i:upd-check, i:pref=font,1 …
+                            let ig = ui.global::<I>();
+                            match key {
+                                "show" => ig.invoke_show(true),
+                                "bug" => ig.invoke_bug(),
+                                "send" => ig.invoke_bug_send(v.as_str().into()),
+                                "upd-check" => ig.invoke_upd_check(),
+                                "y" => ig.set_info_y(v.parse().unwrap_or(0.0)),
+                                "pref" => {
+                                    let (a, b) = v.split_once(',').unwrap_or((v.as_str(), ""));
+                                    ig.invoke_pref(a.into(), b.into());
                                 }
+                                "line" => {
+                                    let n: Vec<f32> =
+                                        v.split(',').filter_map(|x| x.parse().ok()).collect();
+                                    if n.len() >= 4 {
+                                        ig.invoke_bug_down(n[0], n[1]);
+                                        ig.invoke_bug_move(
+                                            (n[0] + n[2]) / 2.0,
+                                            (n[1] + n[3]) / 2.0 + 30.0,
+                                        );
+                                        ig.invoke_bug_move(n[2], n[3]);
+                                        ig.invoke_bug_up();
+                                    }
+                                }
+                                _ => {}
                             }
-                            _ => {}
+                        } else {
+                            ui.global::<P>()
+                                .invoke_act(k.as_str().into(), v.as_str().into());
                         }
-                    } else {
-                        ui.global::<P>().invoke_act(k.as_str().into(), v.as_str().into());
                     }
-                }
-            });
+                },
+            );
         }
     }
     // the DVD screensaver's status line: corner hits so far, or the loop's numbers
     let dvd_t = slint::Timer::default();
     {
         let ab = a.clone();
-        dvd_t.start(slint::TimerMode::Repeated, std::time::Duration::from_millis(500), move || {
-            let Ok(mut a) = ab.try_borrow_mut() else { return };
-            // video export: its progress line, and the saved file shown in its folder when it finishes
-            if let Some(j) = video::current() {
-                let m = j.msg.lock().unwrap().clone();
-                let busy = !j.done.load(std::sync::atomic::Ordering::SeqCst);
-                if m != a.ui.vid_msg || busy != a.ui.vid_busy {
-                    if a.ui.vid_busy && !busy {
-                        if let Some(p) = j.out.lock().unwrap().take() {
-                            video::show_in_folder(&p);
+        dvd_t.start(
+            slint::TimerMode::Repeated,
+            std::time::Duration::from_millis(500),
+            move || {
+                let Ok(mut a) = ab.try_borrow_mut() else {
+                    return;
+                };
+                // video export: its progress line, and the saved file shown in its folder when it finishes
+                if let Some(j) = video::current() {
+                    let m = j.msg.lock().unwrap().clone();
+                    let busy = !j.done.load(std::sync::atomic::Ordering::SeqCst);
+                    if m != a.ui.vid_msg || busy != a.ui.vid_busy {
+                        if a.ui.vid_busy && !busy {
+                            if let Some(p) = j.out.lock().unwrap().take() {
+                                video::show_in_folder(&p);
+                            }
                         }
+                        a.ui.vid_msg = m;
+                        a.ui.vid_busy = busy;
+                        put_items(&a.items, panel::items(&a.p, &a.ui, &a.icons));
                     }
-                    a.ui.vid_msg = m;
-                    a.ui.vid_busy = busy;
+                }
+                if !a.p.get_b("dvdOn") {
+                    return;
+                }
+                let m = tilesmith_render::dvd::stats(&a.p.s, a.p.ac, a.p.canvas().walls.len());
+                if m != a.ui.dvd_msg {
+                    a.ui.dvd_msg = m;
                     put_items(&a.items, panel::items(&a.p, &a.ui, &a.icons));
                 }
-            }
-            if !a.p.get_b("dvdOn") {
-                return;
-            }
-            let m = tilesmith_render::dvd::stats(&a.p.s, a.p.ac, a.p.canvas().walls.len());
-            if m != a.ui.dvd_msg {
-                a.ui.dvd_msg = m;
-                put_items(&a.items, panel::items(&a.p, &a.ui, &a.icons));
-            }
-        });
+            },
+        );
     }
     // NDI® / Spout status lines, once a second
     #[cfg(not(target_os = "android"))]
@@ -2645,35 +2966,56 @@ pub fn run() -> Result<(), slint::PlatformError> {
     #[cfg(not(target_os = "android"))]
     {
         let (ab, wk) = (a.clone(), ui.as_weak());
-        feed_t.start(slint::TimerMode::Repeated, std::time::Duration::from_millis(1000), move || {
-            let Some(ui) = wk.upgrade() else { return };
-            let Ok(mut a) = ab.try_borrow_mut() else { return };
-            if feed_status(&mut a) {
-                feed_show(&ui, &a);
-            }
-        });
+        feed_t.start(
+            slint::TimerMode::Repeated,
+            std::time::Duration::from_millis(1000),
+            move || {
+                let Some(ui) = wk.upgrade() else { return };
+                let Ok(mut a) = ab.try_borrow_mut() else {
+                    return;
+                };
+                if feed_status(&mut a) {
+                    feed_show(&ui, &a);
+                }
+            },
+        );
     }
     // a display plugged in or removed: the Output panel follows, and a display that went away is released
     let disp_t = slint::Timer::default();
     {
         let (ab, wk) = (a.clone(), ui.as_weak());
         let last = RefCell::new(String::new());
-        disp_t.start(slint::TimerMode::Repeated, std::time::Duration::from_millis(1500), move || {
-            let Some(ui) = wk.upgrade() else { return };
-            let ds = out::displays(&ui);
-            let sg = out::sig(&ds);
-            if *last.borrow() == sg {
-                return;
-            }
-            *last.borrow_mut() = sg;
-            files::log(&format!(
-                "displays: {}",
-                ds.iter().enumerate().map(|(i, d)| format!("{} = {}{}", out::disp_name(d, i), d.id, if d.primary { " (primary)" } else { "" })).collect::<Vec<_>>().join("; ")
-            ));
-            let Ok(mut a) = ab.try_borrow_mut() else { return };
-            outs_sync(&ui, &mut a);
-            show(&ui, &a);
-        });
+        disp_t.start(
+            slint::TimerMode::Repeated,
+            std::time::Duration::from_millis(1500),
+            move || {
+                let Some(ui) = wk.upgrade() else { return };
+                let ds = out::displays(&ui);
+                let sg = out::sig(&ds);
+                if *last.borrow() == sg {
+                    return;
+                }
+                *last.borrow_mut() = sg;
+                files::log(&format!(
+                    "displays: {}",
+                    ds.iter()
+                        .enumerate()
+                        .map(|(i, d)| format!(
+                            "{} = {}{}",
+                            out::disp_name(d, i),
+                            d.id,
+                            if d.primary { " (primary)" } else { "" }
+                        ))
+                        .collect::<Vec<_>>()
+                        .join("; ")
+                ));
+                let Ok(mut a) = ab.try_borrow_mut() else {
+                    return;
+                };
+                outs_sync(&ui, &mut a);
+                show(&ui, &a);
+            },
+        );
     }
     // " · 60 fps" next to the zoom while something moves, " · still" otherwise (#fpsl)
     let fps_t = slint::Timer::default();
@@ -2929,13 +3271,22 @@ fn info_prefs(ui: &AppWindow) {
     ig.set_addon_ask(pr.addon_ask);
     ig.set_font(info::FONTS.iter().position(|f| f.0 == pr.font).unwrap_or(0) as i32);
     ig.set_font_family(info::font_family(&pr.font).into());
-    let lg = if pr.lang.is_empty() { lang::system_lang() } else { pr.lang.as_str() };
+    let lg = if pr.lang.is_empty() {
+        lang::system_lang()
+    } else {
+        pr.lang.as_str()
+    };
     if lg != lang::lang() {
         lang::set_lang(lg);
         let l = ui.global::<L>();
         l.set_rev(l.get_rev() + 1);
     }
-    ig.set_lang(lang::LANGS.iter().position(|l| l.0 == lang::lang()).unwrap_or(0) as i32);
+    ig.set_lang(
+        lang::LANGS
+            .iter()
+            .position(|l| l.0 == lang::lang())
+            .unwrap_or(0) as i32,
+    );
 }
 
 fn upd_show(ui: &AppWindow, u: &info::Upd) {
@@ -2970,8 +3321,18 @@ fn upd_check(ui: &AppWindow, auto: bool) {
                 if auto && info::ver_newer(&r.tag, info::VERSION) {
                     let tag = info::tag_v(&r.tag);
                     let ig = ui.global::<I>();
-                    ig.set_note_upd(format!("TileSmith {tag} is available. You have v{}.", info::VERSION).into());
-                    ig.set_note_upd_btn(if info::plan(r).is_some() { format!("Update now ({tag})") } else { format!("Download {tag}") }.into());
+                    ig.set_note_upd(
+                        format!("TileSmith {tag} is available. You have v{}.", info::VERSION)
+                            .into(),
+                    );
+                    ig.set_note_upd_btn(
+                        if info::plan(r).is_some() {
+                            format!("Update now ({tag})")
+                        } else {
+                            format!("Download {tag}")
+                        }
+                        .into(),
+                    );
                 }
             }
             if !auto || matches!(u, info::Upd::Rel(_)) {
@@ -2983,7 +3344,9 @@ fn upd_check(ui: &AppWindow, auto: bool) {
 
 /// Update now (installs and restarts) where that works here, else the download opens in the browser
 fn upd_get(ui: &AppWindow) {
-    let Some(r) = UPD.with(|x| x.borrow().clone()) else { return };
+    let Some(r) = UPD.with(|x| x.borrow().clone()) else {
+        return;
+    };
     if info::plan(&r).is_none() {
         info::open_url(&r.url);
         return;
@@ -3026,7 +3389,9 @@ fn upd_get(ui: &AppWindow) {
 /// the Add-ons list: whether the NDI® Runtime, ffmpeg and Spout / Syphon are there, with their buttons
 #[cfg(not(target_os = "android"))]
 fn addon_rows(sc: &info::Scan) -> Vec<AddonRow> {
-    let dir = files::addon_dir().map(|d| d.display().to_string()).unwrap_or_default();
+    let dir = files::addon_dir()
+        .map(|d| d.display().to_string())
+        .unwrap_or_default();
     let rt = info::ndi_rt();
     let mut v = vec![AddonRow {
         ad: if sc.ndi.is_some() { "".into() } else { "ndi".into() },
@@ -3068,12 +3433,21 @@ fn addon_rows(sc: &info::Scan) -> Vec<AddonRow> {
         .into(),
     });
     if cfg!(windows) || cfg!(target_os = "macos") {
-        let n = if cfg!(target_os = "macos") { "Syphon output" } else { "Spout output" };
+        let n = if cfg!(target_os = "macos") {
+            "Syphon output"
+        } else {
+            "Spout output"
+        };
         v.push(AddonRow {
             ad: "".into(),
             name: n.into(),
             ok: sc.sh,
-            st: if sc.sh { "Built in" } else { "Not in this build" }.into(),
+            st: if sc.sh {
+                "Built in"
+            } else {
+                "Not in this build"
+            }
+            .into(),
             btn: "".into(),
             note: "".into(),
         });
@@ -3088,7 +3462,8 @@ fn addon_scan(ui: &AppWindow, then: impl FnOnce(&AppWindow, &info::Scan) + Send 
     std::thread::spawn(move || {
         let sc = info::scan();
         let _ = wk.upgrade_in_event_loop(move |ui| {
-            ui.global::<I>().set_addons(Rc::new(slint::VecModel::from(addon_rows(&sc))).into());
+            ui.global::<I>()
+                .set_addons(Rc::new(slint::VecModel::from(addon_rows(&sc))).into());
             then(&ui, &sc);
         });
     });
@@ -3118,7 +3493,11 @@ fn addon_get(ui: &AppWindow, ad: &str) {
                 }
             });
         };
-        let r = if ad == "ndi" { info::get_ndi(&say) } else { info::get_ff(&say) };
+        let r = if ad == "ndi" {
+            info::get_ndi(&say)
+        } else {
+            info::get_ff(&say)
+        };
         let wk2 = wk.clone();
         let _ = wk.upgrade_in_event_loop(move |ui| {
             ui.global::<I>().set_addon_busy(false);
@@ -3147,7 +3526,14 @@ fn addon_get(ui: &AppWindow, ad: &str) {
 
 fn info_wire<R: Fn(String) + Clone + 'static>(ui: &AppWindow, a: &Rc<RefCell<App>>, r: R) {
     let ig = ui.global::<I>();
-    ig.set_ver(format!("Version {} · build {}", info::VERSION, env!("TS_BUILD_DATE")).into());
+    ig.set_ver(
+        format!(
+            "Version {} · build {}",
+            info::VERSION,
+            env!("TS_BUILD_DATE")
+        )
+        .into(),
+    );
     #[cfg(not(target_os = "android"))]
     {
         ig.set_desk(true);
@@ -3185,8 +3571,20 @@ fn info_wire<R: Fn(String) + Clone + 'static>(ui: &AppWindow, a: &Rc<RefCell<App
         match k.as_str() {
             "updAuto" => pr.upd_auto = v == "true",
             "addonAsk" => pr.addon_ask = v == "true",
-            "font" => pr.font = info::FONTS.get(v.parse::<usize>().unwrap_or(0)).unwrap_or(&info::FONTS[0]).0.into(),
-            "lang" => pr.lang = lang::LANGS.get(v.parse::<usize>().unwrap_or(0)).unwrap_or(&lang::LANGS[0]).0.into(),
+            "font" => {
+                pr.font = info::FONTS
+                    .get(v.parse::<usize>().unwrap_or(0))
+                    .unwrap_or(&info::FONTS[0])
+                    .0
+                    .into()
+            }
+            "lang" => {
+                pr.lang = lang::LANGS
+                    .get(v.parse::<usize>().unwrap_or(0))
+                    .unwrap_or(&lang::LANGS[0])
+                    .0
+                    .into()
+            }
             _ => {}
         }
         let relist = k == "lang";
@@ -3214,7 +3612,8 @@ fn info_wire<R: Fn(String) + Clone + 'static>(ui: &AppWindow, a: &Rc<RefCell<App
         let ui = wk.unwrap();
         info_prefs(&ui);
         rr("Reset saved settings".into());
-        ui.global::<S>().set_status("Saved settings, crew and uploads are back to their defaults.".into());
+        ui.global::<S>()
+            .set_status("Saved settings, crew and uploads are back to their defaults.".into());
     });
     let wk = ui.as_weak();
     ig.on_copy_email(move || {
@@ -3231,13 +3630,16 @@ fn info_wire<R: Fn(String) + Clone + 'static>(ui: &AppWindow, a: &Rc<RefCell<App
     ig.on_manual(move || {
         let ui = wk.unwrap();
         info::open_url(&info::manual_url(ui.global::<S>().get_phone(), "en"));
-        ui.global::<S>().set_status("The manual opens in your browser.".into());
+        ui.global::<S>()
+            .set_status("The manual opens in your browser.".into());
     });
     let wk = ui.as_weak();
     ig.on_note(move |k| {
         let ui = wk.unwrap();
         let ig = ui.global::<I>();
-        let page = UPD.with(|x| x.borrow().as_ref().map(|r| r.page.clone())).unwrap_or(info::UPD_PAGE.into());
+        let page = UPD
+            .with(|x| x.borrow().as_ref().map(|r| r.page.clone()))
+            .unwrap_or(info::UPD_PAGE.into());
         match k.as_str() {
             "upd-dl" => {
                 upd_get(&ui);
@@ -3272,9 +3674,12 @@ fn info_wire<R: Fn(String) + Clone + 'static>(ui: &AppWindow, a: &Rc<RefCell<App
     ig.on_bug(move || {
         let ui = wk.unwrap();
         let shot = ui.window().take_snapshot();
-        let b = shot.ok().and_then(|px| bug::Bug::new(px.as_bytes().to_vec(), px.width(), px.height()));
+        let b = shot
+            .ok()
+            .and_then(|px| bug::Bug::new(px.as_bytes().to_vec(), px.width(), px.height()));
         let Some(b) = b else {
-            ui.global::<S>().set_status("Could not capture a screenshot.".into());
+            ui.global::<S>()
+                .set_status("Could not capture a screenshot.".into());
             return;
         };
         let ig = ui.global::<I>();
@@ -3301,7 +3706,9 @@ fn info_wire<R: Fn(String) + Clone + 'static>(ui: &AppWindow, a: &Rc<RefCell<App
         let c = ig.get_pen();
         // the pen width is in the screenshot's pixels, like today's app
         let w = ig.get_pen_w();
-        bug_do(&ui, |b| b.down(x, y, [c.red(), c.green(), c.blue(), 255], w));
+        bug_do(&ui, |b| {
+            b.down(x, y, [c.red(), c.green(), c.blue(), 255], w)
+        });
     });
     let wk = ui.as_weak();
     ig.on_bug_move(move |x, y| bug_do(&wk.unwrap(), |b| b.moved(x, y)));
@@ -3329,7 +3736,11 @@ fn info_wire<R: Fn(String) + Clone + 'static>(ui: &AppWindow, a: &Rc<RefCell<App
     });
     // at start: the daily update check (4 s after opening) and the missing add-ons notice (2.5 s)
     let pr = info::prefs();
-    if !cfg!(target_os = "android") && pr.upd_auto && info::now_ms() - pr.upd_last > 864e5 && std::env::var_os("MOCK_SCHEME").is_none() {
+    if !cfg!(target_os = "android")
+        && pr.upd_auto
+        && info::now_ms() - pr.upd_last > 864e5
+        && std::env::var_os("MOCK_SCHEME").is_none()
+    {
         let wk = ui.as_weak();
         slint::Timer::single_shot(std::time::Duration::from_secs(4), move || {
             if let Some(ui) = wk.upgrade() {
@@ -3352,7 +3763,11 @@ fn info_wire<R: Fn(String) + Clone + 'static>(ui: &AppWindow, a: &Rc<RefCell<App
                 }
                 if !miss.is_empty() && info::prefs().addon_ask {
                     ui.global::<I>().set_note_add(
-                        format!("Some features need free software from other companies: {}.", miss.join(", ")).into(),
+                        format!(
+                            "Some features need free software from other companies: {}.",
+                            miss.join(", ")
+                        )
+                        .into(),
                     );
                 }
             });

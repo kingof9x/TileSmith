@@ -78,7 +78,11 @@ pub fn update(cvs: &[Canvas], s: &Map<String, Value>) {
     }
     let mut g = sh().snap.lock().unwrap();
     let gen = g.as_ref().map(|x| x.gen + 1).unwrap_or(1);
-    *g = Some(Arc::new(Snap { cvs: cvs.to_vec(), s: s.clone(), gen }));
+    *g = Some(Arc::new(Snap {
+        cvs: cvs.to_vec(),
+        s: s.clone(),
+        gen,
+    }));
 }
 
 pub fn on() -> bool {
@@ -108,7 +112,11 @@ pub fn ndi_rate(v: &str) -> (i32, i32) {
 
 /// starts NDI® (loading the runtime first, so a missing runtime is said at once), changes its settings while it runs,
 /// or stops it (None)
-pub fn set_ndi(c: Option<NdiCfg>, cvs: &[Canvas], s: &Map<String, Value>) -> Result<String, String> {
+pub fn set_ndi(
+    c: Option<NdiCfg>,
+    cvs: &[Canvas],
+    s: &Map<String, Value>,
+) -> Result<String, String> {
     let from = match &c {
         Some(_) => ndi::load()?.from.clone(),
         None => String::new(),
@@ -162,7 +170,10 @@ fn start() {
     if !on() || sh().running.swap(true, Ordering::SeqCst) {
         return;
     }
-    if let Err(e) = std::thread::Builder::new().name("outputs".into()).spawn(run) {
+    if let Err(e) = std::thread::Builder::new()
+        .name("outputs".into())
+        .spawn(run)
+    {
         sh().running.store(false, Ordering::SeqCst);
         crate::files::log(&format!("output thread did not start: {e}"));
     }
@@ -184,7 +195,10 @@ struct Cv {
     sh_at: Option<Instant>,
 }
 
-#[cfg_attr(not(any(windows, target_os = "macos")), allow(unused_mut, unused_variables, unused_assignments))]
+#[cfg_attr(
+    not(any(windows, target_os = "macos")),
+    allow(unused_mut, unused_variables, unused_assignments)
+)]
 fn run() {
     crate::files::log("outputs: thread started");
     let mut cvs: Vec<Cv> = vec![];
@@ -225,7 +239,17 @@ fn run() {
         let nc_ = snap.cvs.len();
         cvs.truncate(nc_);
         while cvs.len() < nc_ {
-            cvs.push(Cv { gen: 0, bsig: 0, anim: None, still: None, key: i64::MIN, ndi_new: true, sh_new: true, ndi_at: None, sh_at: None });
+            cvs.push(Cv {
+                gen: 0,
+                bsig: 0,
+                anim: None,
+                still: None,
+                key: i64::MIN,
+                ndi_new: true,
+                sh_new: true,
+                ndi_at: None,
+                sh_at: None,
+            });
         }
         ndi_tx.resize_with(nc_, || None);
         #[cfg(any(windows, target_os = "macos"))]
@@ -247,11 +271,26 @@ fn run() {
                 _ => (t * 1000.0) as i64,
             };
             let bsig = tilesmith_render::sig(c, &snap.s, i, t);
+            // walls starting or finishing during the build: set up again beside the frames
+            if cv.gen == snap.gen && cv.bsig != bsig && tilesmith_render::build::playing() {
+                if let Some(a) = cv.anim.as_mut() {
+                    a.renew(c, &snap.s, t);
+                    cv.bsig = bsig;
+                }
+            }
+            if cv.anim.as_ref().is_some_and(|a| a.dead()) {
+                cv.bsig = 0;
+                cv.gen = cv.gen.wrapping_sub(1);
+            }
             if cv.gen != snap.gen || cv.bsig != bsig {
                 cv.gen = snap.gen;
                 cv.bsig = bsig;
                 cv.anim = tilesmith_render::Anim::new(c, &snap.s, i, t);
-                cv.still = if cv.anim.is_none() { Some(tilesmith_render::render_at(c, &snap.s, i, t)) } else { None };
+                cv.still = if cv.anim.is_none() {
+                    Some(tilesmith_render::render_at(c, &snap.s, i, t))
+                } else {
+                    None
+                };
                 cv.key = k;
                 cv.ndi_new = true;
                 cv.sh_new = true;
@@ -264,17 +303,27 @@ fn run() {
                 cv.sh_new = true;
             }
             r_ms = r_ms * 0.9 + t0.elapsed().as_secs_f64() * 100.0;
-            let Some(pm) = cv.anim.as_ref().map(|a| &a.frame).or(cv.still.as_ref()) else { continue };
+            let Some(pm) = cv.anim.as_ref().map(|a| &a.frame).or(cv.still.as_ref()) else {
+                continue;
+            };
             let (w, h) = (pm.width(), pm.height());
             if i == 0 {
                 (w0, h0) = (w, h);
             }
             // NDI®: a still picture is sent about 4 times a second with Save CPU on
             if let Some(n) = &nc {
-                let due = cv.ndi_new || !n.idle || cv.ndi_at.is_none_or(|a| a.elapsed() > Duration::from_millis(250));
+                let due = cv.ndi_new
+                    || !n.idle
+                    || cv
+                        .ndi_at
+                        .is_none_or(|a| a.elapsed() > Duration::from_millis(250));
                 if due {
                     if ndi_tx[i].is_none() {
-                        let name = if i == 0 { n.name.clone() } else { format!("{} - {}", n.name, c.name) };
+                        let name = if i == 0 {
+                            n.name.clone()
+                        } else {
+                            format!("{} - {}", n.name, c.name)
+                        };
                         match ndi::Sender::new(&name) {
                             Ok(s) => ndi_tx[i] = Some(s),
                             Err(e) => {
@@ -297,10 +346,18 @@ fn run() {
             }
             #[cfg(any(windows, target_os = "macos"))]
             if let Some(s) = &sc {
-                let due = cv.sh_new || !s.idle || cv.sh_at.is_none_or(|a| a.elapsed() > Duration::from_millis(250));
+                let due = cv.sh_new
+                    || !s.idle
+                    || cv
+                        .sh_at
+                        .is_none_or(|a| a.elapsed() > Duration::from_millis(250));
                 if due {
                     if sp[i].is_none() {
-                        let name = if i == 0 { s.name.clone() } else { format!("{} - {}", s.name, c.name) };
+                        let name = if i == 0 {
+                            s.name.clone()
+                        } else {
+                            format!("{} - {}", s.name, c.name)
+                        };
                         match shk::Sender::new(&name, s.gpu) {
                             Ok(x) => {
                                 if i == 0 {
@@ -447,17 +504,24 @@ pub mod ndi {
             }
         }
         if let Some(d) = crate::files::addon_dir() {
-            c.push((d.join("ndi").join(NAME), "NDI® runtime in TileSmith's add-ons"));
+            c.push((
+                d.join("ndi").join(NAME),
+                "NDI® runtime in TileSmith's add-ons",
+            ));
             c.push((d.join(NAME), "NDI® runtime in TileSmith's add-ons"));
         }
-        let mut env: Vec<(String, String)> =
-            std::env::vars().filter(|(k, _)| k.to_uppercase().starts_with("NDI_RUNTIME_DIR_V")).collect();
+        let mut env: Vec<(String, String)> = std::env::vars()
+            .filter(|(k, _)| k.to_uppercase().starts_with("NDI_RUNTIME_DIR_V"))
+            .collect();
         env.sort();
         env.reverse();
         for (_, v) in env {
             c.push((PathBuf::from(&v).join(NAME), "installed NDI® Runtime"));
             if cfg!(target_os = "linux") {
-                c.push((PathBuf::from(&v).join("libndi.so"), "installed NDI® Runtime"));
+                c.push((
+                    PathBuf::from(&v).join("libndi.so"),
+                    "installed NDI® Runtime",
+                ));
             }
         }
         let home = std::env::var("HOME").unwrap_or_default();
@@ -485,11 +549,17 @@ pub mod ndi {
         for d in dirs {
             c.push((PathBuf::from(&d).join(NAME), "installed NDI® Runtime"));
             if cfg!(target_os = "linux") {
-                c.push((PathBuf::from(&d).join("libndi.so"), "installed NDI® Runtime"));
+                c.push((
+                    PathBuf::from(&d).join("libndi.so"),
+                    "installed NDI® Runtime",
+                ));
             }
         }
         if cfg!(target_os = "windows") {
-            for base in ["ProgramFiles", "ProgramW6432"].iter().filter_map(|k| std::env::var(k).ok()) {
+            for base in ["ProgramFiles", "ProgramW6432"]
+                .iter()
+                .filter_map(|k| std::env::var(k).ok())
+            {
                 if let Some(f) = walk(&PathBuf::from(base).join("NDI"), 3) {
                     c.push((f, "installed NDI® Runtime"));
                 }
@@ -521,7 +591,14 @@ pub mod ndi {
     /// the NDI® runtime TileSmith would use and where it comes from, without loading it (the Info window's Add-ons)
     pub fn find() -> Option<(PathBuf, &'static str)> {
         if let Some(l) = LIB.get() {
-            return Some((PathBuf::new(), if l.from.contains("next to") { "next to TileSmith" } else { "installed" }));
+            return Some((
+                PathBuf::new(),
+                if l.from.contains("next to") {
+                    "next to TileSmith"
+                } else {
+                    "installed"
+                },
+            ));
         }
         candidates().into_iter().find(|(f, _)| f.is_file())
     }
@@ -551,14 +628,28 @@ pub mod ndi {
 
     unsafe fn open(f: &PathBuf, from: &str) -> Result<Lib, String> {
         let lib = Library::new(f).map_err(|e| format!("{}: {e}", f.display()))?;
-        let init: FnInit = *lib.get::<FnInit>(b"NDIlib_initialize\0").map_err(|e| e.to_string())?;
-        let create: FnCreate = *lib.get::<FnCreate>(b"NDIlib_send_create\0").map_err(|e| e.to_string())?;
-        let send: FnSend = *lib.get::<FnSend>(b"NDIlib_send_send_video_v2\0").map_err(|e| e.to_string())?;
-        let destroy: FnDestroy = *lib.get::<FnDestroy>(b"NDIlib_send_destroy\0").map_err(|e| e.to_string())?;
+        let init: FnInit = *lib
+            .get::<FnInit>(b"NDIlib_initialize\0")
+            .map_err(|e| e.to_string())?;
+        let create: FnCreate = *lib
+            .get::<FnCreate>(b"NDIlib_send_create\0")
+            .map_err(|e| e.to_string())?;
+        let send: FnSend = *lib
+            .get::<FnSend>(b"NDIlib_send_send_video_v2\0")
+            .map_err(|e| e.to_string())?;
+        let destroy: FnDestroy = *lib
+            .get::<FnDestroy>(b"NDIlib_send_destroy\0")
+            .map_err(|e| e.to_string())?;
         if !init() {
             return Err("NDI® could not start (this CPU may not be supported)".into());
         }
-        Ok(Lib { _lib: lib, create, send, destroy, from: from.into() })
+        Ok(Lib {
+            _lib: lib,
+            create,
+            send,
+            destroy,
+            from: from.into(),
+        })
     }
 
     /// one NDI® source; it stops when dropped
@@ -571,7 +662,12 @@ pub mod ndi {
         pub fn new(name: &str) -> Result<Sender, String> {
             let l = load()?;
             let n = CString::new(name.replace('\0', "")).map_err(|e| e.to_string())?;
-            let o = SendCreate { p_ndi_name: n.as_ptr(), p_groups: std::ptr::null(), clock_video: false, clock_audio: false };
+            let o = SendCreate {
+                p_ndi_name: n.as_ptr(),
+                p_groups: std::ptr::null(),
+                clock_video: false,
+                clock_audio: false,
+            };
             let inst = unsafe { (l.create)(&o) };
             if inst.is_null() {
                 return Err(format!("Could not create the NDI® source {name}"));
@@ -651,17 +747,21 @@ pub mod spout {
         if let Some(l) = LIB.get() {
             return Ok(l);
         }
-        let dir = crate::files::addon_dir().ok_or("no settings folder")?.join("spout");
+        let dir = crate::files::addon_dir()
+            .ok_or("no settings folder")?
+            .join("spout");
         let f = dir.join("SpoutDX.dll");
-        if std::fs::metadata(&f).map(|m| m.len() as usize) .ok() != Some(DLL.len()) {
+        if std::fs::metadata(&f).map(|m| m.len() as usize).ok() != Some(DLL.len()) {
             std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
             std::fs::write(&f, DLL).map_err(|e| format!("{}: {e}", f.display()))?;
         }
         let l = unsafe {
-            let lib = Library::new(&f).map_err(|e| format!("SpoutDX.dll failed to load ({}). {e}", f.display()))?;
+            let lib = Library::new(&f)
+                .map_err(|e| format!("SpoutDX.dll failed to load ({}). {e}", f.display()))?;
             macro_rules! f {
                 ($n:literal) => {
-                    *lib.get(concat!($n, "\0").as_bytes()).map_err(|e| format!("SpoutDX.dll: {} {e}", $n))?
+                    *lib.get(concat!($n, "\0").as_bytes())
+                        .map_err(|e| format!("SpoutDX.dll: {} {e}", $n))?
                 };
             }
             Lib {
@@ -773,11 +873,28 @@ pub mod spout {
                 let n = CString::new(name.replace('\0', "")).map_err(|e| e.to_string())?;
                 (l.set_name)(o, n.as_ptr());
                 let mut b = [0u8; 256];
-                let g = if (l.adapter_name)(o, (l.get_adapter)(o), b.as_mut_ptr() as *mut c_char, 256) { cstr(&b) } else { String::new() };
+                let g = if (l.adapter_name)(
+                    o,
+                    (l.get_adapter)(o),
+                    b.as_mut_ptr() as *mut c_char,
+                    256,
+                ) {
+                    cstr(&b)
+                } else {
+                    String::new()
+                };
                 let p = (l.get_name)(o);
-                let real = if p.is_null() { String::new() } else { CStr::from_ptr(p).to_string_lossy().into_owned() };
+                let real = if p.is_null() {
+                    String::new()
+                } else {
+                    CStr::from_ptr(p).to_string_lossy().into_owned()
+                };
                 crate::files::log(&format!("Spout sender started: {name} on {g}"));
-                Ok(Sender { o, name: if real.is_empty() { name.into() } else { real }, gpu: g })
+                Ok(Sender {
+                    o,
+                    name: if real.is_empty() { name.into() } else { real },
+                    gpu: g,
+                })
             }
         }
 
@@ -812,7 +929,9 @@ pub mod syphon {
     use std::sync::OnceLock;
 
     #[cfg(target_os = "macos")]
-    static FW: &[u8] = include_bytes!("../../../tilesmith-desktop/bin/mac/syphon/Frameworks/Syphon.framework/Versions/A/Syphon");
+    static FW: &[u8] = include_bytes!(
+        "../../../tilesmith-desktop/bin/mac/syphon/Frameworks/Syphon.framework/Versions/A/Syphon"
+    );
     #[cfg(not(target_os = "macos"))]
     static FW: &[u8] = &[];
 
@@ -871,12 +990,14 @@ pub mod syphon {
         f(o, sel(s)) != 0
     }
     unsafe fn m1(o: Id, s: &str, a: Id) -> Id {
-        let f: unsafe extern "C" fn(Id, Sel, Id) -> Id = std::mem::transmute(objc_msgSend as *const ());
+        let f: unsafe extern "C" fn(Id, Sel, Id) -> Id =
+            std::mem::transmute(objc_msgSend as *const ());
         f(o, sel(s), a)
     }
     unsafe fn nsstring(t: &str) -> Id {
         let c = CString::new(t.replace('\0', "")).unwrap_or_default();
-        let f: unsafe extern "C" fn(Id, Sel, *const c_char) -> Id = std::mem::transmute(objc_msgSend as *const ());
+        let f: unsafe extern "C" fn(Id, Sel, *const c_char) -> Id =
+            std::mem::transmute(objc_msgSend as *const ());
         f(class("NSString"), sel("stringWithUTF8String:"), c.as_ptr())
     }
 
@@ -888,13 +1009,16 @@ pub mod syphon {
             if FW.is_empty() {
                 return Err("Syphon is not built into this copy of TileSmith.".into());
             }
-            let dir = crate::files::addon_dir().ok_or("no settings folder")?.join("syphon");
+            let dir = crate::files::addon_dir()
+                .ok_or("no settings folder")?
+                .join("syphon");
             let f = dir.join("Syphon");
             if std::fs::metadata(&f).map(|m| m.len() as usize).ok() != Some(FW.len()) {
                 std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
                 std::fs::write(&f, FW).map_err(|e| format!("{}: {e}", f.display()))?;
             }
-            let l = unsafe { libloading::Library::new(&f) }.map_err(|e| format!("Syphon.framework failed to load ({}). {e}", f.display()))?;
+            let l = unsafe { libloading::Library::new(&f) }
+                .map_err(|e| format!("Syphon.framework failed to load ({}). {e}", f.display()))?;
             // the classes stay registered for the whole session
             std::mem::forget(l);
             if class("SyphonMetalServer").is_null() {
@@ -935,24 +1059,45 @@ pub mod syphon {
                 }
                 let queue = m0(dev, "newCommandQueue");
                 let alloc = m0(class("SyphonMetalServer"), "alloc");
-                let f: unsafe extern "C" fn(Id, Sel, Id, Id, Id) -> Id = std::mem::transmute(objc_msgSend as *const ());
-                let srv = f(alloc, sel("initWithName:device:options:"), nsstring(name), dev, std::ptr::null_mut());
+                let f: unsafe extern "C" fn(Id, Sel, Id, Id, Id) -> Id =
+                    std::mem::transmute(objc_msgSend as *const ());
+                let srv = f(
+                    alloc,
+                    sel("initWithName:device:options:"),
+                    nsstring(name),
+                    dev,
+                    std::ptr::null_mut(),
+                );
                 let gname = m0(dev, "name");
                 let gpu = if gname.is_null() {
                     String::new()
                 } else {
                     let p: *const c_char = {
-                        let g: unsafe extern "C" fn(Id, Sel) -> *const c_char = std::mem::transmute(objc_msgSend as *const ());
+                        let g: unsafe extern "C" fn(Id, Sel) -> *const c_char =
+                            std::mem::transmute(objc_msgSend as *const ());
                         g(gname, sel("UTF8String"))
                     };
-                    if p.is_null() { String::new() } else { std::ffi::CStr::from_ptr(p).to_string_lossy().into_owned() }
+                    if p.is_null() {
+                        String::new()
+                    } else {
+                        std::ffi::CStr::from_ptr(p).to_string_lossy().into_owned()
+                    }
                 };
                 objc_autoreleasePoolPop(pool);
                 if srv.is_null() {
                     return Err("Syphon could not start the server.".into());
                 }
                 crate::files::log(&format!("Syphon server started: {name} on {gpu}"));
-                Ok(Sender { dev, queue, srv, tex: std::ptr::null_mut(), tw: 0, th: 0, name: name.into(), gpu })
+                Ok(Sender {
+                    dev,
+                    queue,
+                    srv,
+                    tex: std::ptr::null_mut(),
+                    tw: 0,
+                    th: 0,
+                    name: name.into(),
+                    gpu,
+                })
             }
         }
 
@@ -971,8 +1116,16 @@ pub mod syphon {
                         m0(self.tex, "release");
                     }
                     // MTLPixelFormatRGBA8Unorm = 70: the canvas byte order
-                    let f: unsafe extern "C" fn(Id, Sel, usize, usize, usize, i8) -> Id = std::mem::transmute(objc_msgSend as *const ());
-                    let desc = f(class("MTLTextureDescriptor"), sel("texture2DDescriptorWithPixelFormat:width:height:mipmapped:"), 70, w as usize, h as usize, 0);
+                    let f: unsafe extern "C" fn(Id, Sel, usize, usize, usize, i8) -> Id =
+                        std::mem::transmute(objc_msgSend as *const ());
+                    let desc = f(
+                        class("MTLTextureDescriptor"),
+                        sel("texture2DDescriptorWithPixelFormat:width:height:mipmapped:"),
+                        70,
+                        w as usize,
+                        h as usize,
+                        0,
+                    );
                     self.tex = m1(self.dev, "newTextureWithDescriptor:", desc);
                     self.tw = w;
                     self.th = h;
@@ -981,11 +1134,39 @@ pub mod syphon {
                     objc_autoreleasePoolPop(pool);
                     return false;
                 }
-                let rp: unsafe extern "C" fn(Id, Sel, Region, usize, *const u8, usize) = std::mem::transmute(objc_msgSend as *const ());
-                rp(self.tex, sel("replaceRegion:mipmapLevel:withBytes:bytesPerRow:"), Region { x: 0, y: 0, z: 0, w: w as usize, h: h as usize, d: 1 }, 0, px.as_ptr(), (w * 4) as usize);
+                let rp: unsafe extern "C" fn(Id, Sel, Region, usize, *const u8, usize) =
+                    std::mem::transmute(objc_msgSend as *const ());
+                rp(
+                    self.tex,
+                    sel("replaceRegion:mipmapLevel:withBytes:bytesPerRow:"),
+                    Region {
+                        x: 0,
+                        y: 0,
+                        z: 0,
+                        w: w as usize,
+                        h: h as usize,
+                        d: 1,
+                    },
+                    0,
+                    px.as_ptr(),
+                    (w * 4) as usize,
+                );
                 let cb = m0(self.queue, "commandBuffer");
-                let pb: unsafe extern "C" fn(Id, Sel, Id, Id, Rect, i8) = std::mem::transmute(objc_msgSend as *const ());
-                pb(self.srv, sel("publishFrameTexture:onCommandBuffer:imageRegion:flipped:"), self.tex, cb, Rect { x: 0.0, y: 0.0, w: w as f64, h: h as f64 }, 0);
+                let pb: unsafe extern "C" fn(Id, Sel, Id, Id, Rect, i8) =
+                    std::mem::transmute(objc_msgSend as *const ());
+                pb(
+                    self.srv,
+                    sel("publishFrameTexture:onCommandBuffer:imageRegion:flipped:"),
+                    self.tex,
+                    cb,
+                    Rect {
+                        x: 0.0,
+                        y: 0.0,
+                        w: w as f64,
+                        h: h as f64,
+                    },
+                    0,
+                );
                 m0(cb, "commit");
                 objc_autoreleasePoolPop(pool);
                 true
